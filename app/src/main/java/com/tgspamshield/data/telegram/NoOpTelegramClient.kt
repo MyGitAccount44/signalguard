@@ -1,0 +1,44 @@
+package com.tgspamshield.data.telegram
+
+import com.tgspamshield.domain.model.IncomingEvent
+import com.tgspamshield.domain.model.UserProfile
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.emptyFlow
+
+class NoOpTelegramClient : TelegramClient {
+    private val _authState = MutableStateFlow<AuthState>(AuthState.Uninitialized)
+    override val authState: StateFlow<AuthState> = _authState
+
+    private val _connectionState = MutableStateFlow<ConnectionState>(ConnectionState.WAITING_FOR_NETWORK)
+    override val connectionState: StateFlow<ConnectionState> = _connectionState
+
+    override val incomingEvents: Flow<IncomingEvent> = emptyFlow()
+
+    override suspend fun initialize() {}
+    override suspend fun submitPhoneNumber(phoneNumber: String) {}
+    override suspend fun submitAuthCode(code: String) {}
+    override suspend fun submitPassword(password: String) {}
+    override suspend fun logOut() {
+        _authState.value = AuthState.Uninitialized
+    }
+    override suspend fun close() {
+        _authState.value = AuthState.Closed
+    }
+
+    override suspend fun getCurrentUser(): UserProfile = UserProfile(id = 0L, firstName = "")
+    override suspend fun getContacts(): List<UserProfile> = emptyList()
+    override suspend fun getUser(userId: Long): UserProfile? = null
+    override suspend fun hasPriorOutgoingMessage(chatId: Long): Boolean = false
+    override suspend fun getGroupsInCommonCount(userId: Long): Int = 0
+    override suspend fun getInvitePrivacyContactsOnly(): Boolean = false
+
+    override suspend fun blockSender(userId: Long) {}
+    override suspend fun unblockSender(userId: Long) {}
+    override suspend fun deleteChatLocal(chatId: Long) {}
+    override suspend fun muteAndArchiveChat(chatId: Long) {}
+    override suspend fun unmuteAndUnarchiveChat(chatId: Long) {}
+    override suspend fun leaveChat(chatId: Long) {}
+    override suspend fun setInvitePrivacyContactsOnly() {}
+}
