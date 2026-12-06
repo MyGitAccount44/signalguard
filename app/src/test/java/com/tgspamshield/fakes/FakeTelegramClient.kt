@@ -1,0 +1,199 @@
+package com.tgspamshield.fakes
+
+import com.tgspamshield.data.telegram.AuthState
+import com.tgspamshield.data.telegram.ConnectionState
+import com.tgspamshield.data.telegram.TelegramClient
+import com.tgspamshield.domain.model.IncomingEvent
+import com.tgspamshield.domain.model.UserProfile
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+
+data class CallRecord(
+    val method: String,
+    val targetId: Long? = null,
+)
+
+class FakeTelegramClient(
+    var currentUser: UserProfile = UserProfile(
+        id = 1001L,
+        firstName = "Test",
+        lastName = "User",
+        username = "test_user",
+    ),
+    val users: MutableMap<Long, UserProfile> = mutableMapOf(),
+    val priorOutgoingChatIds: MutableSet<Long> = mutableSetOf(),
+    val mutualGroupsByUser: MutableMap<Long, Int> = mutableMapOf(),
+    var invitePrivacyContactsOnly: Boolean = false,
+) : TelegramClient {
+
+    val authStateFlow = MutableStateFlow<AuthState>(AuthState.Uninitialized)
+    val connectionStateFlow = MutableStateFlow(ConnectionState.CONNECTED)
+    val incomingEventsFlow = MutableSharedFlow<IncomingEvent>(extraBufferCapacity = 64)
+
+    override val authState: StateFlow<AuthState> get() = authStateFlow
+    override val connectionState: StateFlow<ConnectionState> get() = connectionStateFlow
+    override val incomingEvents: Flow<IncomingEvent> get() = incomingEventsFlow
+
+    val callRecords: MutableList<CallRecord> = mutableListOf()
+    val operations: MutableList<String> = mutableListOf()
+
+    val blockedUserIds: MutableList<Long> = mutableListOf()
+    val unblockedUserIds: MutableList<Long> = mutableListOf()
+    val deletedChatIds: MutableList<Long> = mutableListOf()
+    val mutedAndArchivedChatIds: MutableList<Long> = mutableListOf()
+    val unmutedAndUnarchivedChatIds: MutableList<Long> = mutableListOf()
+    val leftChatIds: MutableList<Long> = mutableListOf()
+    val getUserCalls: MutableList<Long> = mutableListOf()
+    val hasPriorOutgoingCalls: MutableList<Long> = mutableListOf()
+    val mutualGroupsCalls: MutableList<Long> = mutableListOf()
+
+    var failNextBlockSender: Throwable? = null
+    var failNextUnblockSender: Throwable? = null
+    var failNextDeleteChat: Throwable? = null
+    var failNextMuteAndArchiveChat: Throwable? = null
+    var failNextUnmuteAndUnarchiveChat: Throwable? = null
+    var failNextLeaveChat: Throwable? = null
+
+    var onMutation: (suspend (String) -> Unit)? = null
+
+    private fun record(method: String, targetId: Long? = null) {
+        callRecords.add(CallRecord(method = method, targetId = targetId))
+        val op = if (targetId != null) "$method($targetId)" else method
+        operations.add(op)
+    }
+
+    override suspend fun initialize() {
+        record("initialize")
+    }
+
+    override suspend fun submitPhoneNumber(phoneNumber: String) {
+        record("submitPhoneNumber")
+    }
+
+    override suspend fun submitAuthCode(code: String) {
+        record("submitAuthCode")
+    }
+
+    override suspend fun submitPassword(password: String) {
+        record("submitPassword")
+    }
+
+    override suspend fun logOut() {
+        record("logOut")
+    }
+
+    override suspend fun close() {
+        record("close")
+    }
+
+    override suspend fun getCurrentUser(): UserProfile {
+        record("getCurrentUser")
+        return currentUser
+    }
+
+    override suspend fun getContacts(): List<UserProfile> {
+        record("getContacts")
+        return users.values.filter { it.isContact || it.isMutualContact }
+    }
+
+    override suspend fun getUser(userId: Long): UserProfile? {
+        record("getUser", userId)
+        getUserCalls.add(userId)
+        return users[userId]
+    }
+
+    override suspend fun hasPriorOutgoingMessage(chatId: Long): Boolean {
+        record("hasPriorOutgoingMessage", chatId)
+        hasPriorOutgoingCalls.add(chatId)
+        return chatId in priorOutgoingChatIds
+    }
+
+    override suspend fun getGroupsInCommonCount(userId: Long): Int {
+        record("getGroupsInCommonCount", userId)
+        mutualGroupsCalls.add(userId)
+        return mutualGroupsByUser[userId] ?: 0
+    }
+
+    override suspend fun getInvitePrivacyContactsOnly(): Boolean {
+        record("getInvitePrivacyContactsOnly")
+        return invitePrivacyContactsOnly
+    }
+
+    override suspend fun blockSender(userId: Long) {
+        onMutation?.invoke("blockSender($userId)")
+        failNextBlockSender?.let { error ->
+            failNextBlockSender = null
+            throw error
+        }
+        record("blockSender", userId)
+        blockedUserIds.add(userId)
+    }
+
+    override suspend fun unblockSender(userId: Long) {
+        onMutation?.invoke("unblockSender($userId)")
+        failNextUnblockSender?.let { error ->
+            failNextUnblockSender = null
+            throw error
+        }
+        record("unblockSender", userId)
+        unblockedUserIds.add(userId)
+    }
+
+    override suspend fun deleteChatLocal(chatId: Long) {
+        onMutation?.invoke("deleteChatLocal($chatId)")
+        failNextDeleteChat?.let { error ->
+            failNextDeleteChat = null
+            throw error
+        }
+        record("deleteChatLocal", chatId)
+        deletedChatIds.add(chatId)
+    }
+
+    override suspend fun muteAndArchiveChat(chatId: Long) {
+        onMutation?.invoke("muteAndArchiveChat($chatId)")
+        failNextMuteAndArchiveChat?.let { error ->
+            failNextMuteAndArchiveChat = null
+            throw error
+        }
+        record("muteAndArchiveChat", chatId)
+        mutedAndArchivedChatIds.add(chatId)
+    }
+
+    override suspend fun unmuteAndUnarchiveChat(chatId: Long) {
+        onMutation?.invoke("unmuteAndUnarchiveChat($chatId)")
+        failNextUnmuteAndUnarchiveChat?.let { error ->
+            failNextUnmuteAndUnarchiveChat = null
+            throw error
+        }
+        record("unmuteAndUnarchiveChat", chatId)
+        unmutedAndUnarchivedChatIds.add(chatId)
+    }
+
+    override suspend fun leaveChat(chatId: Long) {
+        onMutation?.invoke("leaveChat($chatId)")
+        failNextLeaveChat?.let { error ->
+            failNextLeaveChat = null
+            throw error
+        }
+        record("leaveChat", chatId)
+        leftChatIds.add(chatId)
+    }
+
+    override suspend fun setInvitePrivacyContactsOnly() {
+        onMutation?.invoke("setInvitePrivacyContactsOnly")
+        record("setInvitePrivacyContactsOnly")
+        invitePrivacyContactsOnly = true
+    }
+
+    fun mutationOperations(): List<String> = operations.filter { op ->
+        op.startsWith("blockSender") ||
+            op.startsWith("unblockSender") ||
+            op.startsWith("deleteChatLocal") ||
+            op.startsWith("muteAndArchiveChat") ||
+            op.startsWith("unmuteAndUnarchiveChat") ||
+            op.startsWith("leaveChat") ||
+            op.startsWith("setInvitePrivacyContactsOnly")
+    }
+}
