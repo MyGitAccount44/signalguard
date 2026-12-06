@@ -496,4 +496,68 @@ class EventProcessorTest {
 
         job.cancel()
     }
+
+    @Test
+    fun rapidInvitesToDistinctSpamGroupsLeaveBothWhileDeduplicatingSameGroupChatId() = runTest {
+        val h = TestHarness(this)
+
+        val g1First = h.processor.process(groupAdd(chatId = -100111L, messageId = 1L, inviterUserId = 6501L, chatTitle = "Spam Group 1"))
+        val g1Dup = h.processor.process(groupAdd(chatId = -100111L, messageId = 2L, inviterUserId = 6502L, chatTitle = "Spam Group 1"))
+        val g2First = h.processor.process(groupAdd(chatId = -100222L, messageId = 3L, inviterUserId = 6501L, chatTitle = "Spam Group 2"))
+
+        assertTrue(g1First is ProcessResult.Enforced)
+        assertEquals(ProcessResult.Deduplicated, g1Dup)
+        assertTrue(g2First is ProcessResult.Enforced)
+        assertEquals(listOf(-100111L, -100222L), h.client.leftChatIds)
+        assertEquals(listOf(-100111L, -100222L), h.client.deletedChatIds)
+        assertEquals(2, h.blockedEventRepo.getAll().size)
+    }
+
+    @Test
+    fun transientGroupLeaveErrorReleasesBurstLockForRetryWithoutLogging() = runTest {
+        val h = TestHarness(this)
+        h.client.failNextLeaveChat = IOException("group leave failed")
+
+        val failed = h.processor.process(groupAdd(chatId = -100333L, messageId = 1L, inviterUserId = 6600L))
+        assertTrue(failed is ProcessResult.Failed)
+        assertTrue(h.blockedEventRepo.getAll().isEmpty())
+        assertTrue(h.client.leftChatIds.isEmpty())
+
+        val retried = h.processor.process(groupAdd(chatId = -100333L, messageId = 2L, inviterUserId = 6600L))
+        assertTrue(retried is ProcessResult.Enforced)
+        assertEquals(listOf(-100333L), h.client.leftChatIds)
+        assertEquals(listOf(-100333L), h.client.deletedChatIds)
+        assertEquals(1, h.blockedEventRepo.getAll().size)
+    }
+
+    @Test
+    fun unblockAndAllowForGroupEventAllowlistsInviterBeforeUnblockAndMarksUnblocked() = runTest {
+        val h = TestHarness(
+            testScope = this,
+            initialSettings = ShieldSettings(
+                protectionEnabled = true,
+                enforcementMode = EnforcementMode.BLOCK_AND_DELETE,
+                autoLeaveStrangerGroups = true,
+                blockStrangerGroupInviter = true,
+                activatedAtEpochSec = activatedAt,
+            ),
+        )
+        val enforced = h.processor.process(groupAdd(chatId = -100444L, inviterUserId = 6700L)) as ProcessResult.Enforced
+        val saved = enforced.blockedEvent
+        assertEquals(ActionTaken.LEFT_GROUP, saved.actionTaken)
+
+        var allowlistedAtUnblock = false
+        h.client.onMutation = { op ->
+            if (op == "unblockSender(6700)") {
+                allowlistedAtUnblock = h.allowlistRepo.isAllowed(6700L)
+            }
+        }
+
+        h.processor.unblockAndAllow(saved)
+
+        assertTrue(allowlistedAtUnblock)
+        assertTrue(h.allowlistRepo.isAllowed(6700L))
+        assertEquals(listOf(6700L), h.client.unblockedUserIds)
+        assertTrue(h.blockedEventRepo.getAll().single { it.id == saved.id }.unblocked)
+    }
 }
