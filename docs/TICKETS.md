@@ -18,7 +18,7 @@
 | Milestone | Branch | Status | Lead Prod-Test | Commit |
 | :--- | :--- | :--- | :--- | :--- |
 | M1: Scaffold & Build Config | `milestone-1` | Merged to `main` | PASS (`9a77f39`) | `9a77f39` |
-| M2: Pure Kotlin Filter Engine | `milestone-2` | QA PASS (45/45 tests) | Ready for Lead | `a2782b6` |
+| M2: Pure Kotlin Filter Engine | `milestone-2` | QA PASS (48/48 tests) | Ready for Lead (`PR #15`) | `60a30f5` |
 | M3: Persistence (Room + DataStore) | `milestone-3` | Pending | Pending | - |
 | M4: TDLib Integration & Auth Flow | `milestone-4` | Pending | Pending | - |
 | M5: Foreground Service & Reliability | `milestone-5` | Pending | Pending | - |
@@ -35,9 +35,11 @@
 | `T-204` | `#6` / `PR #12` | M2 | `inherit` | `dev_worker` | `ActionThrottler`, `EventProcessor` (DM + GroupAdd + `unblockAndAllow`), and `AppContainer` DI wiring | Merged (`528784a`) |
 | `T-205` | `#7` / `PR #13` | M2 | `flash` | `dev_worker` | Comprehensive JVM unit test suite (`FakeTelegramClient`, `FilterPipelineTest`, `ActionThrottlerTest`, `EventProcessorTest`) | Merged (`7d96cdb`) |
 | `T-206` | `#8` / `PR #14` | M2 | `flash` | `qa_worker` | Milestone 2 QA invariant audit (`domain/` purity, safety guards), `InMemoryRepositoriesTest`, `testDebugUnitTest` & `assembleDebug` | Merged (`3a3bfc6`) |
+| `T-207` | `#17` / `PR #18` | M2 | `flash` | `dev_worker` | Fix `BUG-201` (#16): fail-open `unverified_self_guard` when `currentUserId <= 0L`, official/unverified `fastBypass`, regression tests | Merged (`46c18e2`) |
 
 ## Bug Tracker (`BUG-*` synced with GitHub Issues)
 | Bug ID | GH Issue | Milestone | Found By | Summary | Status |
 | :--- | :--- | :--- | :--- | :--- | :--- |
 | `BUG-101` | `#1` | M1 | `qa_worker` (`T-104`) | `app/build.gradle.kts` uses `"Int"` instead of Java primitive `"int"` in `buildConfigField` | Closed (`fe2e8bd`) |
 | `BUG-102` | `#2` | M1 | `qa_worker` (`T-106`) | Direct `repo.maven.apache.org` hits HTTP 429 during `testDebugUnitTest`; add Google Maven Central mirror | Closed (`73a80d0`) |
+| `BUG-201` | `#16` | M2 | `Lead` (`PR #15` audit) | `SystemAndSelfRule` & `EventProcessor` missing fail-open guard when `currentUserId <= 0L` and official burst `fastBypass` | Closed (`46c18e2`, `PR #18`) |
