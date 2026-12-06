@@ -1,0 +1,141 @@
+package com.tgspamshield.data.repository
+
+import com.tgspamshield.domain.model.AllowedUser
+import com.tgspamshield.domain.model.BlockedEvent
+import com.tgspamshield.domain.model.EnforcementMode
+import com.tgspamshield.domain.model.ShieldSettings
+import com.tgspamshield.domain.repository.AllowlistRepository
+import com.tgspamshield.domain.repository.BlockedEventRepository
+import com.tgspamshield.domain.repository.SettingsRepository
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import java.util.concurrent.atomic.AtomicLong
+
+class InMemorySettingsRepository(initial: ShieldSettings = ShieldSettings()) : SettingsRepository {
+    private val stateFlow = MutableStateFlow(initial)
+
+    override val settings: StateFlow<ShieldSettings> = stateFlow.asStateFlow()
+
+    override suspend fun getSettings(): ShieldSettings = stateFlow.value
+
+    override suspend fun setProtectionEnabled(enabled: Boolean) {
+        stateFlow.update { it.copy(protectionEnabled = enabled) }
+    }
+
+    override suspend fun setEnforcementMode(mode: EnforcementMode) {
+        stateFlow.update { it.copy(enforcementMode = mode) }
+    }
+
+    override suspend fun setAllowMutualGroupMembers(allow: Boolean) {
+        stateFlow.update { it.copy(allowMutualGroupMembers = allow) }
+    }
+
+    override suspend fun setAutoLeaveStrangerGroups(autoLeave: Boolean) {
+        stateFlow.update { it.copy(autoLeaveStrangerGroups = autoLeave) }
+    }
+
+    override suspend fun setBlockStrangerGroupInviter(blockInviter: Boolean) {
+        stateFlow.update { it.copy(blockStrangerGroupInviter = blockInviter) }
+    }
+
+    override suspend fun setActivatedAtEpochSec(epochSec: Long) {
+        stateFlow.update { it.copy(activatedAtEpochSec = epochSec) }
+    }
+
+    override suspend fun updateLastProcessedMessageEpochSec(epochSec: Long) {
+        stateFlow.update { current ->
+            if (epochSec > current.lastProcessedMessageEpochSec) {
+                current.copy(lastProcessedMessageEpochSec = epochSec)
+            } else {
+                current
+            }
+        }
+    }
+
+    override suspend fun updateSettings(transform: (ShieldSettings) -> ShieldSettings) {
+        stateFlow.update(transform)
+    }
+}
+
+class InMemoryAllowlistRepository(initial: List<AllowedUser> = emptyList()) : AllowlistRepository {
+    private val usersMap = MutableStateFlow<Map<Long, AllowedUser>>(
+        initial.associateBy { it.userId }
+    )
+
+    override fun observeAll(): Flow<List<AllowedUser>> {
+        return usersMap.map { map ->
+            map.values.sortedByDescending { it.addedAtEpochMs }
+        }
+    }
+
+    override suspend fun isAllowed(userId: Long): Boolean {
+        return usersMap.value.containsKey(userId)
+    }
+
+    override suspend fun add(user: AllowedUser) {
+        usersMap.update { current ->
+            current + (user.userId to user)
+        }
+    }
+
+    override suspend fun remove(userId: Long) {
+        usersMap.update { current ->
+            current - userId
+        }
+    }
+}
+
+class InMemoryBlockedEventRepository : BlockedEventRepository {
+    private val mutex = Mutex()
+    private val nextId = AtomicLong(1L)
+    private val eventsFlow = MutableStateFlow<List<BlockedEvent>>(emptyList())
+
+    override fun observeAll(): Flow<List<BlockedEvent>> = eventsFlow.asStateFlow()
+
+    override suspend fun getAll(): List<BlockedEvent> = eventsFlow.value
+
+    override suspend fun insert(event: BlockedEvent): Long {
+        return mutex.withLock {
+            val assignedId = if (event.id > 0L) event.id else nextId.getAndIncrement()
+            if (assignedId >= nextId.get()) {
+                nextId.set(assignedId + 1L)
+            }
+            val eventToInsert = if (event.id == assignedId) event else event.copy(id = assignedId)
+
+            val updated = (eventsFlow.value + eventToInsert).sortedWith(
+                compareByDescending<BlockedEvent> { it.createdAtEpochMs }
+                    .thenByDescending { it.id }
+            )
+            eventsFlow.value = updated
+            assignedId
+        }
+    }
+
+    override suspend fun markUnblocked(eventId: Long) {
+        mutex.withLock {
+            eventsFlow.value = eventsFlow.value.map { event ->
+                if (event.id == eventId) event.copy(unblocked = true) else event
+            }
+        }
+    }
+
+    override suspend fun clearAll() {
+        mutex.withLock {
+            eventsFlow.value = emptyList()
+        }
+    }
+
+    override suspend fun prune(olderThanEpochMs: Long, maxRows: Int) {
+        mutex.withLock {
+            eventsFlow.value = eventsFlow.value
+                .filter { it.createdAtEpochMs >= olderThanEpochMs }
+                .take(maxRows.coerceAtLeast(0))
+        }
+    }
+}
