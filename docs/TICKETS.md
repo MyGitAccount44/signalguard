@@ -17,8 +17,8 @@
 ## Milestone Status
 | Milestone | Branch | Status | Lead Prod-Test | Commit |
 | :--- | :--- | :--- | :--- | :--- |
-| M1: Scaffold & Build Config | `milestone-1` | Ready for Lead Review | Pending | `73a80d0` |
-| M2: Pure Kotlin Filter Engine | `milestone-2` | Pending | Pending | - |
+| M1: Scaffold & Build Config | `milestone-1` | Merged to `main` | PASS (`9a77f39`) | `9a77f39` |
+| M2: Pure Kotlin Filter Engine | `milestone-2` | In Progress | Pending | - |
 | M3: Persistence (Room + DataStore) | `milestone-3` | Pending | Pending | - |
 | M4: TDLib Integration & Auth Flow | `milestone-4` | Pending | Pending | - |
 | M5: Foreground Service & Reliability | `milestone-5` | Pending | Pending | - |
@@ -28,14 +28,7 @@
 ## Ticket Board
 | ID | Milestone | Tier | Role | Summary | Status |
 | :--- | :--- | :--- | :--- | :--- | :--- |
-| `T-101` | M1 | `flash_lite` | `dev_worker` | Gradle Wrapper 8.10.2, `settings.gradle.kts`, `gradle.properties`, and `.github/workflows/ci.yml` | Done (`3cb61c6`) |
-| `T-102` | M1 | `flash` | `dev_worker` | Version catalog `libs.versions.toml`, root & `app/build.gradle.kts` with `BuildConfig` secrets + release guard | Done (`308c52c`) |
-| `T-103` | M1 | `flash` | `dev_worker` | `ShieldApplication`, `AppContainer`, `MainActivity` M3 scaffold, `AndroidManifest.xml`, and unit tests | Done (`7461b7c`) |
-| `T-104` | M1 | `flash` | `qa_worker` | Milestone 1 QA audit, secrets hygiene check, `testDebugUnitTest` & `assembleDebug` verification | Done (Filed `BUG-101`) |
-| `T-105` | M1 | `flash_lite` | `dev_worker` | Fix `BUG-101`: use Java primitive `"int"` in `buildConfigField` for `TELEGRAM_API_ID` | Done (`fe2e8bd`) |
-| `T-106` | M1 | `flash` | `qa_worker` | Re-verify Milestone 1 after `BUG-101` fix (`assembleDebug` & release guard PASS; filed `BUG-102`) | Done |
-| `T-107` | M1 | `flash_lite` | `dev_worker` | Fix `BUG-102`: add Google Maven Central mirror to `settings.gradle.kts` & Robolectric repo URL | Done (`73a80d0`) |
-| `T-108` | M1 | `flash` | `qa_worker` | Final Milestone 1 QA verification (`testDebugUnitTest`, `assembleDebug`, release guard) | Done (PASS) |
+| `M1-ALL` | M1 | `flash_lite` / `flash` | `dev` + `qa` | `T-101..T-108`: Gradle 8.10.2, catalog, BuildConfig secrets, AppContainer/Compose scaffold, CI, QA (`BUG-101`, `BUG-102` fixed) | Merged (`9a77f39`) |
 
 ## Bug Tracker (`BUG-*` synced with GitHub Issues)
 | Bug ID | GH Issue | Milestone | Found By | Summary | Status |
