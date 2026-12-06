@@ -28,7 +28,10 @@
 ## Ticket Board
 | ID | Milestone | Tier | Role | Summary | Status |
 | :--- | :--- | :--- | :--- | :--- | :--- |
-| *Populated per milestone by Dev Manager* | | | | | |
+| `T-101` | M1 | `flash_lite` | `dev_worker` | Gradle Wrapper 8.10.2, `settings.gradle.kts`, `gradle.properties`, and `.github/workflows/ci.yml` | In Progress |
+| `T-102` | M1 | `flash` | `dev_worker` | Version catalog `libs.versions.toml`, root & `app/build.gradle.kts` with `BuildConfig` secrets + release guard | In Progress |
+| `T-103` | M1 | `flash` | `dev_worker` | `ShieldApplication`, `AppContainer`, `MainActivity` M3 scaffold, `AndroidManifest.xml`, and unit tests | In Progress |
+| `T-104` | M1 | `flash` | `qa_worker` | Milestone 1 QA audit, secrets hygiene check, `testDebugUnitTest` & `assembleDebug` verification | Pending |
 
 ## Bug Tracker (`BUG-*` synced with GitHub Issues)
 | Bug ID | GH Issue | Milestone | Found By | Summary | Status |
