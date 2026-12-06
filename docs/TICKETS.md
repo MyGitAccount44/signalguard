@@ -26,9 +26,15 @@
 | M7: E2E QA & Release Packaging | `milestone-7` | Pending | Pending | - |
 
 ## Ticket Board
-| ID | Milestone | Tier | Role | Summary | Status |
-| :--- | :--- | :--- | :--- | :--- | :--- |
-| `M1-ALL` | M1 | `flash_lite` / `flash` | `dev` + `qa` | `T-101..T-108`: Gradle 8.10.2, catalog, BuildConfig secrets, AppContainer/Compose scaffold, CI, QA (`BUG-101`, `BUG-102` fixed) | Merged (`9a77f39`) |
+| ID | GH Issue / PR | Milestone | Tier | Role | Summary | Status |
+| :--- | :--- | :--- | :--- | :--- | :--- | :--- |
+| `M1-ALL` | - | M1 | `flash_lite` / `flash` | `dev` + `qa` | `T-101..T-108`: Gradle 8.10.2, catalog, BuildConfig secrets, AppContainer/Compose scaffold, CI, QA (`BUG-101`, `BUG-102` fixed) | Merged (`9a77f39`) |
+| `T-201` | `#3` | M2 | `flash_lite` | `dev_worker` | Pure Kotlin domain models (`domain/model/`) & repository interfaces (`domain/repository/`) | In Progress |
+| `T-202` | `#4` | M2 | `flash_lite` | `dev_worker` | `TelegramClient`, `AuthState`, `ConnectionState`, `NoOpTelegramClient` (`data/telegram/`) & in-memory repositories (`data/repository/`) | In Progress |
+| `T-203` | `#5` | M2 | `flash` | `dev_worker` | `MessageFilterRule`, lazy memoized `FilterContext`, `FilterPipeline`, and all 9 DM filter rules (`domain/filter/`) | Planned |
+| `T-204` | `#6` | M2 | `inherit` | `dev_worker` | `ActionThrottler`, `EventProcessor` (DM + GroupAdd + `unblockAndAllow`), and `AppContainer` DI wiring | Planned |
+| `T-205` | `#7` | M2 | `flash` | `dev_worker` | Comprehensive JVM unit test suite (`FakeTelegramClient`, `FilterPipelineTest`, `ActionThrottlerTest`, `EventProcessorTest`) | Planned |
+| `T-206` | `#8` | M2 | `flash` | `qa_worker` | Milestone 2 QA invariant audit (`domain/` purity, safety guards) + `testDebugUnitTest` & `assembleDebug` | Planned |
 
 ## Bug Tracker (`BUG-*` synced with GitHub Issues)
 | Bug ID | GH Issue | Milestone | Found By | Summary | Status |
