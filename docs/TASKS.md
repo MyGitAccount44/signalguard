@@ -7,11 +7,11 @@ Execute these milestones in order. Each milestone has concrete deliverables and 
 ## Milestone 1: Android Project Scaffold & Build Config
 **Goal:** A clean, compiling Kotlin + Jetpack Compose Android project with secrets wiring and test runners configured.
 
-- [ ] Initialize Gradle project (Kotlin DSL, Version Catalog `libs.versions.toml`).
-- [ ] Configure `minSdk = 26`, `targetSdk = 35`, `compileSdk = 35`, Compose Material 3, Coroutines, Room, DataStore, JUnit 5 / JUnit 4 + `kotlinx-coroutines-test`.
-- [ ] Read `TELEGRAM_API_ID` and `TELEGRAM_API_HASH` from `local.properties` (or env vars) into `BuildConfig` with safe dummy defaults for debug unit tests.
-- [ ] Add `AppContainer` and `ShieldApplication` skeleton.
-- [ ] Add GitHub Actions workflow (`.github/workflows/ci.yml`) running `./gradlew testDebugUnitTest`.
+- [x] Initialize Gradle project (Kotlin DSL, Version Catalog `libs.versions.toml`).
+- [x] Configure `minSdk = 26`, `targetSdk = 35`, `compileSdk = 35`, Compose Material 3, Coroutines, Room, DataStore, JUnit 5 / JUnit 4 + `kotlinx-coroutines-test`.
+- [x] Read `TELEGRAM_API_ID` and `TELEGRAM_API_HASH` from `local.properties` (or env vars) into `BuildConfig` with safe dummy defaults for debug unit tests.
+- [x] Add `AppContainer` and `ShieldApplication` skeleton.
+- [x] Add GitHub Actions workflow (`.github/workflows/ci.yml`) running `./gradlew testDebugUnitTest`.
 
 **Acceptance Criteria:** `./gradlew testDebugUnitTest` and `./gradlew assembleDebug` pass cleanly.
 

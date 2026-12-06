@@ -17,8 +17,8 @@
 ## Milestone Status
 | Milestone | Branch | Status | Lead Prod-Test | Commit |
 | :--- | :--- | :--- | :--- | :--- |
-| M1: Scaffold & Build Config | `milestone-1` | In Progress | Pending | - |
-| M2: Pure Kotlin Filter Engine | `milestone-2` | Pending | Pending | - |
+| M1: Scaffold & Build Config | `milestone-1` | Merged to `main` | PASS (`9a77f39`) | `9a77f39` |
+| M2: Pure Kotlin Filter Engine | `milestone-2` | In Progress | Pending | - |
 | M3: Persistence (Room + DataStore) | `milestone-3` | Pending | Pending | - |
 | M4: TDLib Integration & Auth Flow | `milestone-4` | Pending | Pending | - |
 | M5: Foreground Service & Reliability | `milestone-5` | Pending | Pending | - |
@@ -28,9 +28,10 @@
 ## Ticket Board
 | ID | Milestone | Tier | Role | Summary | Status |
 | :--- | :--- | :--- | :--- | :--- | :--- |
-| *Populated per milestone by Dev Manager* | | | | | |
+| `M1-ALL` | M1 | `flash_lite` / `flash` | `dev` + `qa` | `T-101..T-108`: Gradle 8.10.2, catalog, BuildConfig secrets, AppContainer/Compose scaffold, CI, QA (`BUG-101`, `BUG-102` fixed) | Merged (`9a77f39`) |
 
 ## Bug Tracker (`BUG-*` synced with GitHub Issues)
 | Bug ID | GH Issue | Milestone | Found By | Summary | Status |
 | :--- | :--- | :--- | :--- | :--- | :--- |
-| *None yet* | | | | | |
+| `BUG-101` | `#1` | M1 | `qa_worker` (`T-104`) | `app/build.gradle.kts` uses `"Int"` instead of Java primitive `"int"` in `buildConfigField` | Closed (`fe2e8bd`) |
+| `BUG-102` | `#2` | M1 | `qa_worker` (`T-106`) | Direct `repo.maven.apache.org` hits HTTP 429 during `testDebugUnitTest`; add Google Maven Central mirror | Closed (`73a80d0`) |
