@@ -20,13 +20,13 @@ Execute these milestones in order. Each milestone has concrete deliverables and 
 ## Milestone 2: Pure Kotlin Filter Engine & Unit Tests
 **Goal:** 100% JVM-tested filtering pipeline implementing all rules in [SPEC.md](SPEC.md) with v2 extensibility.
 
-- [ ] Define domain models (`ShieldSettings`, `EnforcementMode`, `IncomingEvent`, `UserProfile`, `FilterDecision`).
-- [ ] Implement `MessageFilterRule`, `FilterContext`, and `FilterPipeline`.
-- [ ] Implement all v1 rules in precedence order:
+- [x] Define domain models (`ShieldSettings`, `EnforcementMode`, `IncomingEvent`, `UserProfile`, `FilterDecision`).
+- [x] Implement `MessageFilterRule`, `FilterContext`, and `FilterPipeline`.
+- [x] Implement all v1 rules in precedence order:
   - `ProtectionEnabledRule`, `TimestampGuardRule`, `SystemAndSelfRule`, `LocalAllowlistRule`, `ContactRule`, `StartedBotRule`, `PriorHistoryRule`, `MutualGroupRule`, `StrangerFallbackRule`.
-- [ ] Implement `ActionThrottler` (configurable/injectable delay for fast tests + burst deduplication).
-- [ ] Implement `EventProcessor` (DM + Stranger Group flows) using a fake `TelegramClient`.
-- [ ] Write comprehensive unit tests covering:
+- [x] Implement `ActionThrottler` (configurable/injectable delay for fast tests + burst deduplication).
+- [x] Implement `EventProcessor` (DM + Stranger Group flows) using a fake `TelegramClient`.
+- [x] Write comprehensive unit tests covering:
   - Official accounts (`777000`, `42777`, `isSupport`) never blocked.
   - Pre-activation messages ignored.
   - Contacts, prior history, started bots, local allowlist, and mutual group toggle.
