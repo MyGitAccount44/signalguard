@@ -17,7 +17,7 @@
 ## Milestone Status
 | Milestone | Branch | Status | Lead Prod-Test | Commit |
 | :--- | :--- | :--- | :--- | :--- |
-| M1: Scaffold & Build Config | `milestone-1` | In Progress | Pending | - |
+| M1: Scaffold & Build Config | `milestone-1` | Ready for Lead Review | Pending | `73a80d0` |
 | M2: Pure Kotlin Filter Engine | `milestone-2` | Pending | Pending | - |
 | M3: Persistence (Room + DataStore) | `milestone-3` | Pending | Pending | - |
 | M4: TDLib Integration & Auth Flow | `milestone-4` | Pending | Pending | - |
@@ -34,11 +34,11 @@
 | `T-104` | M1 | `flash` | `qa_worker` | Milestone 1 QA audit, secrets hygiene check, `testDebugUnitTest` & `assembleDebug` verification | Done (Filed `BUG-101`) |
 | `T-105` | M1 | `flash_lite` | `dev_worker` | Fix `BUG-101`: use Java primitive `"int"` in `buildConfigField` for `TELEGRAM_API_ID` | Done (`fe2e8bd`) |
 | `T-106` | M1 | `flash` | `qa_worker` | Re-verify Milestone 1 after `BUG-101` fix (`assembleDebug` & release guard PASS; filed `BUG-102`) | Done |
-| `T-107` | M1 | `flash_lite` | `dev_worker` | Fix `BUG-102`: add Google Maven Central mirror to `settings.gradle.kts` & Robolectric repo URL | In Progress |
-| `T-108` | M1 | `flash` | `qa_worker` | Final Milestone 1 QA verification (`testDebugUnitTest`, `assembleDebug`, release guard) | Pending |
+| `T-107` | M1 | `flash_lite` | `dev_worker` | Fix `BUG-102`: add Google Maven Central mirror to `settings.gradle.kts` & Robolectric repo URL | Done (`73a80d0`) |
+| `T-108` | M1 | `flash` | `qa_worker` | Final Milestone 1 QA verification (`testDebugUnitTest`, `assembleDebug`, release guard) | Done (PASS) |
 
 ## Bug Tracker (`BUG-*` synced with GitHub Issues)
 | Bug ID | GH Issue | Milestone | Found By | Summary | Status |
 | :--- | :--- | :--- | :--- | :--- | :--- |
 | `BUG-101` | `#1` | M1 | `qa_worker` (`T-104`) | `app/build.gradle.kts` uses `"Int"` instead of Java primitive `"int"` in `buildConfigField` | Closed (`fe2e8bd`) |
-| `BUG-102` | `#2` | M1 | `qa_worker` (`T-106`) | Direct `repo.maven.apache.org` hits HTTP 429 during `testDebugUnitTest`; add Google Maven Central mirror | Open |
+| `BUG-102` | `#2` | M1 | `qa_worker` (`T-106`) | Direct `repo.maven.apache.org` hits HTTP 429 during `testDebugUnitTest`; add Google Maven Central mirror | Closed (`73a80d0`) |
