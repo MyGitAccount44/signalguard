@@ -1,0 +1,499 @@
+package com.tgspamshield.domain.processor
+
+import com.tgspamshield.data.repository.InMemoryAllowlistRepository
+import com.tgspamshield.data.repository.InMemoryBlockedEventRepository
+import com.tgspamshield.data.repository.InMemorySettingsRepository
+import com.tgspamshield.domain.filter.FilterPipeline
+import com.tgspamshield.domain.model.ActionTaken
+import com.tgspamshield.domain.model.AllowedUser
+import com.tgspamshield.domain.model.BlockedEvent
+import com.tgspamshield.domain.model.EnforcementMode
+import com.tgspamshield.domain.model.EventType
+import com.tgspamshield.domain.model.GroupAddEvent
+import com.tgspamshield.domain.model.PrivateMessageEvent
+import com.tgspamshield.domain.model.ShieldSettings
+import com.tgspamshield.domain.model.UserProfile
+import com.tgspamshield.domain.model.UserType
+import com.tgspamshield.fakes.FakeTelegramClient
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.test.TestScope
+import kotlinx.coroutines.test.advanceUntilIdle
+import kotlinx.coroutines.test.currentTime
+import kotlinx.coroutines.test.runTest
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import java.io.IOException
+
+@OptIn(ExperimentalCoroutinesApi::class)
+class EventProcessorTest {
+
+    private val currentUserId = 1001L
+    private val activatedAt = 1_700_000_000L
+
+    private class TestHarness(
+        testScope: TestScope,
+        initialSettings: ShieldSettings = ShieldSettings(
+            protectionEnabled = true,
+            enforcementMode = EnforcementMode.BLOCK_AND_DELETE,
+            allowMutualGroupMembers = false,
+            autoLeaveStrangerGroups = true,
+            blockStrangerGroupInviter = false,
+            activatedAtEpochSec = 1_700_000_000L,
+        ),
+        initialAllowlist: List<AllowedUser> = emptyList(),
+    ) {
+        val client = FakeTelegramClient(
+            currentUser = UserProfile(id = 1001L, firstName = "Self", username = "self_user"),
+        )
+        val settingsRepo = InMemorySettingsRepository(initialSettings)
+        val allowlistRepo = InMemoryAllowlistRepository(initialAllowlist)
+        val blockedEventRepo = InMemoryBlockedEventRepository()
+        val throttler = ActionThrottler(
+            dedupWindowMs = 30_000L,
+            nowEpochMs = { testScope.testScheduler.currentTime },
+            jitterDelayMsProvider = { 1_000L },
+        )
+        val processor = EventProcessor(
+            telegramClient = client,
+            settingsRepository = settingsRepo,
+            allowlistRepository = allowlistRepo,
+            blockedEventRepository = blockedEventRepo,
+            filterPipeline = FilterPipeline(),
+            actionThrottler = throttler,
+            nowEpochMs = { 1_700_000_500_000L + testScope.testScheduler.currentTime },
+        )
+    }
+
+    private fun dm(
+        senderId: Long = 5000L,
+        chatId: Long = senderId,
+        messageId: Long = 1L,
+        epochSec: Long = activatedAt + 10L,
+        isOutgoing: Boolean = false,
+        text: String = "Buy cheap crypto!",
+        hasReadOutboxHistory: Boolean = false,
+    ) = PrivateMessageEvent(
+        chatId = chatId,
+        messageId = messageId,
+        senderUserId = senderId,
+        messageEpochSec = epochSec,
+        isOutgoing = isOutgoing,
+        messageText = text,
+        hasReadOutboxHistory = hasReadOutboxHistory,
+    )
+
+    private fun groupAdd(
+        chatId: Long = -100999L,
+        messageId: Long = 55L,
+        inviterUserId: Long = 6000L,
+        addedUserIds: List<Long> = listOf(currentUserId),
+        chatTitle: String = "Crypto Pump VIP",
+        epochSec: Long = activatedAt + 20L,
+    ) = GroupAddEvent(
+        chatId = chatId,
+        messageId = messageId,
+        inviterUserId = inviterUserId,
+        addedUserIds = addedUserIds,
+        chatTitle = chatTitle,
+        messageEpochSec = epochSec,
+    )
+
+    @Test
+    fun protectedAndAllowedDirectMessagesAreNeverBlockedOrLogged() = runTest {
+        val h = TestHarness(
+            testScope = this,
+            initialAllowlist = listOf(
+                AllowedUser(userId = 5004L, displayName = "Allowlisted", addedAtEpochMs = 1L),
+            ),
+        )
+        h.client.users[5001L] = UserProfile(id = 5001L, firstName = "Support", isSupport = true)
+        h.client.users[5002L] = UserProfile(id = 5002L, firstName = "Contact", isContact = true)
+        h.client.users[5003L] = UserProfile(id = 5003L, firstName = "PriorUser")
+        h.client.priorOutgoingChatIds.add(5003L)
+        h.client.users[5005L] = UserProfile(id = 5005L, firstName = "StartedBot", type = UserType.BOT)
+        h.client.priorOutgoingChatIds.add(5005L)
+        h.client.users[5006L] = UserProfile(id = 5006L, firstName = "OldStranger")
+
+        val allowedCases = listOf(
+            dm(senderId = 777000L, messageId = 1L) to "telegram_official",
+            dm(senderId = 42777L, messageId = 2L) to "telegram_official",
+            dm(senderId = 5001L, messageId = 3L) to "telegram_official",
+            dm(senderId = currentUserId, messageId = 4L) to "saved_messages",
+            dm(senderId = 5006L, messageId = 5L, isOutgoing = true) to "outgoing",
+            dm(senderId = 5002L, messageId = 6L) to "telegram_contact",
+            dm(senderId = 5003L, messageId = 7L) to "prior_history",
+            dm(senderId = 5005L, messageId = 8L) to "started_bot",
+            dm(senderId = 5004L, messageId = 9L) to "local_allowlist",
+            dm(senderId = 5006L, messageId = 10L, epochSec = activatedAt - 1L) to "pre_activation_message",
+        )
+
+        for ((event, expectedReason) in allowedCases) {
+            val result = h.processor.process(event)
+            assertEquals(ProcessResult.Allowed(expectedReason), result)
+        }
+
+        assertTrue(h.client.mutationOperations().isEmpty())
+        assertTrue(h.blockedEventRepo.getAll().isEmpty())
+    }
+
+    @Test
+    fun dmEnforcementBlockAndDeleteCallsBlockAndDeleteAndLogsEvent() = runTest {
+        val h = TestHarness(this)
+        h.client.users[5100L] = UserProfile(
+            id = 5100L,
+            firstName = "Spam",
+            lastName = "Sender",
+            username = "spammer",
+        )
+
+        val result = h.processor.process(dm(senderId = 5100L, chatId = 5100L, text = "Hello"))
+
+        assertTrue(result is ProcessResult.Enforced)
+        val blocked = (result as ProcessResult.Enforced).blockedEvent
+        assertEquals(EventType.STRANGER_DM, blocked.eventType)
+        assertEquals(ActionTaken.BLOCKED_AND_DELETED, blocked.actionTaken)
+        assertEquals("stranger_dm", blocked.reason)
+        assertEquals("Spam Sender", blocked.senderDisplayName)
+        assertEquals("spammer", blocked.senderUsername)
+        assertEquals(listOf("blockSender(5100)", "deleteChatLocal(5100)"), h.client.mutationOperations())
+        assertEquals(listOf(blocked), h.blockedEventRepo.getAll())
+    }
+
+    @Test
+    fun dmEnforcementArchiveAndMuteCallsMuteAndArchiveAndLogsEvent() = runTest {
+        val h = TestHarness(
+            testScope = this,
+            initialSettings = ShieldSettings(
+                protectionEnabled = true,
+                enforcementMode = EnforcementMode.ARCHIVE_AND_MUTE,
+                activatedAtEpochSec = activatedAt,
+            ),
+        )
+        h.client.users[5200L] = UserProfile(id = 5200L, firstName = "Unknown")
+
+        val result = h.processor.process(dm(senderId = 5200L, chatId = 5200L))
+
+        assertTrue(result is ProcessResult.Enforced)
+        val blocked = (result as ProcessResult.Enforced).blockedEvent
+        assertEquals(ActionTaken.ARCHIVED_AND_MUTED, blocked.actionTaken)
+        assertEquals(listOf("muteAndArchiveChat(5200)"), h.client.mutationOperations())
+        assertEquals(1, h.blockedEventRepo.getAll().size)
+    }
+
+    @Test
+    fun dmEnforcementShadowMakesZeroMutationsAndLogsShadowEvent() = runTest {
+        val h = TestHarness(
+            testScope = this,
+            initialSettings = ShieldSettings(
+                protectionEnabled = true,
+                enforcementMode = EnforcementMode.SHADOW,
+                activatedAtEpochSec = activatedAt,
+            ),
+        )
+        h.client.users[5300L] = UserProfile(id = 5300L, firstName = "ShadowTarget")
+
+        val result = h.processor.process(dm(senderId = 5300L, chatId = 5300L))
+
+        assertTrue(result is ProcessResult.Enforced)
+        val blocked = (result as ProcessResult.Enforced).blockedEvent
+        assertEquals(ActionTaken.SHADOW_WOULD_BLOCK, blocked.actionTaken)
+        assertTrue(h.client.mutationOperations().isEmpty())
+        assertEquals(1, h.blockedEventRepo.getAll().size)
+    }
+
+    @Test
+    fun dmSnippetTruncatesAt200CharsAndMapsBlankToMedia() = runTest {
+        val h = TestHarness(this)
+
+        val longText = "x".repeat(250)
+        val longResult = h.processor.process(dm(senderId = 5401L, text = longText)) as ProcessResult.Enforced
+        assertEquals(200, longResult.blockedEvent.messageSnippet.length)
+        assertEquals("x".repeat(200), longResult.blockedEvent.messageSnippet)
+
+        val blankResult = h.processor.process(dm(senderId = 5402L, text = "   ")) as ProcessResult.Enforced
+        assertEquals("[Media]", blankResult.blockedEvent.messageSnippet)
+
+        val emptyResult = h.processor.process(dm(senderId = 5403L, text = "")) as ProcessResult.Enforced
+        assertEquals("[Media]", emptyResult.blockedEvent.messageSnippet)
+    }
+
+    @Test
+    fun strangerGroupLeavesChatAndDeletesLocalWithoutBlockingInviterByDefault() = runTest {
+        val h = TestHarness(this)
+        h.client.users[6000L] = UserProfile(id = 6000L, firstName = "Stranger", lastName = "Inviter")
+
+        val result = h.processor.process(groupAdd(chatId = -100777L, inviterUserId = 6000L, chatTitle = "Spam Group"))
+
+        assertTrue(result is ProcessResult.Enforced)
+        val blocked = (result as ProcessResult.Enforced).blockedEvent
+        assertEquals(EventType.STRANGER_GROUP, blocked.eventType)
+        assertEquals(ActionTaken.LEFT_GROUP, blocked.actionTaken)
+        assertEquals("Spam Group", blocked.chatTitle)
+        assertEquals("", blocked.messageSnippet)
+        assertEquals("stranger_group_invite", blocked.reason)
+        assertEquals(
+            listOf("leaveChat(-100777)", "deleteChatLocal(-100777)"),
+            h.client.mutationOperations(),
+        )
+        assertTrue(h.client.blockedUserIds.isEmpty())
+    }
+
+    @Test
+    fun strangerGroupAlsoBlocksInviterWhenConfigured() = runTest {
+        val h = TestHarness(
+            testScope = this,
+            initialSettings = ShieldSettings(
+                protectionEnabled = true,
+                enforcementMode = EnforcementMode.BLOCK_AND_DELETE,
+                autoLeaveStrangerGroups = true,
+                blockStrangerGroupInviter = true,
+                activatedAtEpochSec = activatedAt,
+            ),
+        )
+
+        val result = h.processor.process(groupAdd(chatId = -100888L, inviterUserId = 6001L))
+
+        assertTrue(result is ProcessResult.Enforced)
+        assertEquals(
+            listOf("leaveChat(-100888)", "deleteChatLocal(-100888)", "blockSender(6001)"),
+            h.client.mutationOperations(),
+        )
+        assertEquals(listOf(6001L), h.client.blockedUserIds)
+    }
+
+    @Test
+    fun strangerGroupInShadowModeMakesZeroMutationsAndLogsShadowLeave() = runTest {
+        val h = TestHarness(
+            testScope = this,
+            initialSettings = ShieldSettings(
+                protectionEnabled = true,
+                enforcementMode = EnforcementMode.SHADOW,
+                autoLeaveStrangerGroups = true,
+                blockStrangerGroupInviter = true,
+                activatedAtEpochSec = activatedAt,
+            ),
+        )
+
+        val result = h.processor.process(groupAdd(chatId = -100999L, inviterUserId = 6002L))
+
+        assertTrue(result is ProcessResult.Enforced)
+        val blocked = (result as ProcessResult.Enforced).blockedEvent
+        assertEquals(ActionTaken.SHADOW_WOULD_LEAVE_GROUP, blocked.actionTaken)
+        assertEquals(EventType.STRANGER_GROUP, blocked.eventType)
+        assertEquals("", blocked.messageSnippet)
+        assertTrue(h.client.mutationOperations().isEmpty())
+    }
+
+    @Test
+    fun groupAddAllowedCasesPerformZeroMutationsAndZeroLogs() = runTest {
+        val h = TestHarness(
+            testScope = this,
+            initialAllowlist = listOf(
+                AllowedUser(userId = 6012L, displayName = "AllowlistedInviter", addedAtEpochMs = 1L),
+            ),
+        )
+        h.client.users[6010L] = UserProfile(id = 6010L, firstName = "Contact", isContact = true)
+        h.client.users[6011L] = UserProfile(id = 6011L, firstName = "Support", isSupport = true)
+
+        assertEquals(
+            ProcessResult.Allowed("self_joined"),
+            h.processor.process(groupAdd(inviterUserId = currentUserId)),
+        )
+        assertEquals(
+            ProcessResult.Allowed("telegram_contact"),
+            h.processor.process(groupAdd(inviterUserId = 6010L)),
+        )
+        assertEquals(
+            ProcessResult.Allowed("local_allowlist"),
+            h.processor.process(groupAdd(inviterUserId = 6012L)),
+        )
+        assertEquals(
+            ProcessResult.Allowed("telegram_official"),
+            h.processor.process(groupAdd(inviterUserId = 777000L)),
+        )
+        assertEquals(
+            ProcessResult.Allowed("telegram_official"),
+            h.processor.process(groupAdd(inviterUserId = 42777L)),
+        )
+        assertEquals(
+            ProcessResult.Allowed("telegram_official"),
+            h.processor.process(groupAdd(inviterUserId = 6011L)),
+        )
+        assertEquals(
+            ProcessResult.Allowed("current_user_not_added"),
+            h.processor.process(groupAdd(inviterUserId = 6099L, addedUserIds = listOf(8888L))),
+        )
+        assertEquals(
+            ProcessResult.Allowed("pre_activation_message"),
+            h.processor.process(groupAdd(inviterUserId = 6099L, epochSec = activatedAt - 5L)),
+        )
+
+        h.settingsRepo.setAutoLeaveStrangerGroups(false)
+        assertEquals(
+            ProcessResult.Allowed("auto_leave_disabled"),
+            h.processor.process(groupAdd(inviterUserId = 6099L)),
+        )
+
+        h.settingsRepo.setAutoLeaveStrangerGroups(true)
+        h.settingsRepo.setProtectionEnabled(false)
+        assertEquals(
+            ProcessResult.Allowed("protection_disabled"),
+            h.processor.process(groupAdd(inviterUserId = 6099L)),
+        )
+
+        assertTrue(h.client.mutationOperations().isEmpty())
+        assertTrue(h.blockedEventRepo.getAll().isEmpty())
+    }
+
+    @Test
+    fun burstDeduplicationSequentialRapidMessagesEnforcesOnlyOnce() = runTest {
+        val h = TestHarness(this)
+
+        val r1 = h.processor.process(dm(senderId = 7001L, messageId = 1L))
+        val r2 = h.processor.process(dm(senderId = 7001L, messageId = 2L))
+        val r3 = h.processor.process(dm(senderId = 7001L, messageId = 3L))
+
+        assertTrue(r1 is ProcessResult.Enforced)
+        assertEquals(ProcessResult.Deduplicated, r2)
+        assertEquals(ProcessResult.Deduplicated, r3)
+        assertEquals(listOf(7001L), h.client.blockedUserIds)
+        assertEquals(listOf(7001L), h.client.deletedChatIds)
+        assertEquals(1, h.blockedEventRepo.getAll().size)
+    }
+
+    @Test
+    fun burstDeduplicationConcurrentLaunchesEnforcesOnlyOnce() = runTest {
+        val h = TestHarness(this)
+
+        val results = (1..3).map { msgId ->
+            async {
+                h.processor.process(dm(senderId = 7002L, messageId = msgId.toLong()))
+            }
+        }.awaitAll()
+
+        assertEquals(1, results.count { it is ProcessResult.Enforced })
+        assertEquals(2, results.count { it == ProcessResult.Deduplicated })
+        assertEquals(listOf(7002L), h.client.blockedUserIds)
+        assertEquals(listOf(7002L), h.client.deletedChatIds)
+        assertEquals(1, h.blockedEventRepo.getAll().size)
+    }
+
+    @Test
+    fun transientNetworkErrorReturnsFailedWithoutLoggingAndReleasesBurstLockForRetry() = runTest {
+        val h = TestHarness(this)
+        h.client.failNextBlockSender = IOException("network lost")
+
+        val failed = h.processor.process(dm(senderId = 7500L, messageId = 1L))
+        assertTrue(failed is ProcessResult.Failed)
+        assertTrue((failed as ProcessResult.Failed).error is IOException)
+        assertTrue(h.blockedEventRepo.getAll().isEmpty())
+        assertTrue(h.client.blockedUserIds.isEmpty())
+        assertTrue(h.client.deletedChatIds.isEmpty())
+
+        // Retry with next message from same sender should succeed because burst lock was released
+        val retried = h.processor.process(dm(senderId = 7500L, messageId = 2L))
+        assertTrue(retried is ProcessResult.Enforced)
+        assertEquals(listOf(7500L), h.client.blockedUserIds)
+        assertEquals(listOf(7500L), h.client.deletedChatIds)
+        assertEquals(1, h.blockedEventRepo.getAll().size)
+    }
+
+    @Test
+    fun unblockAndAllowAddsToAllowlistBeforeTelegramUnblockAndMarksUnblocked() = runTest {
+        val h = TestHarness(this)
+        val enforced = h.processor.process(dm(senderId = 8001L, chatId = 8001L)) as ProcessResult.Enforced
+        val savedEvent = enforced.blockedEvent
+        assertFalse(h.allowlistRepo.isAllowed(8001L))
+        assertFalse(savedEvent.unblocked)
+
+        var allowlistedAtMomentOfUnblock = false
+        h.client.onMutation = { op ->
+            if (op == "unblockSender(8001)") {
+                allowlistedAtMomentOfUnblock = h.allowlistRepo.isAllowed(8001L)
+            }
+        }
+
+        h.processor.unblockAndAllow(savedEvent)
+
+        assertTrue(allowlistedAtMomentOfUnblock)
+        assertTrue(h.allowlistRepo.isAllowed(8001L))
+        assertEquals(listOf(8001L), h.client.unblockedUserIds)
+        val updated = h.blockedEventRepo.getAll().single { it.id == savedEvent.id }
+        assertTrue(updated.unblocked)
+    }
+
+    @Test
+    fun unblockAndAllowForArchivedAndMutedAddsToAllowlistBeforeUnmuteAndUnarchive() = runTest {
+        val h = TestHarness(
+            testScope = this,
+            initialSettings = ShieldSettings(
+                protectionEnabled = true,
+                enforcementMode = EnforcementMode.ARCHIVE_AND_MUTE,
+                activatedAtEpochSec = activatedAt,
+            ),
+        )
+        val enforced = h.processor.process(dm(senderId = 8002L, chatId = 8002L)) as ProcessResult.Enforced
+        val savedEvent = enforced.blockedEvent
+        assertEquals(ActionTaken.ARCHIVED_AND_MUTED, savedEvent.actionTaken)
+
+        var allowlistedAtMomentOfUnmute = false
+        h.client.onMutation = { op ->
+            if (op == "unmuteAndUnarchiveChat(8002)") {
+                allowlistedAtMomentOfUnmute = h.allowlistRepo.isAllowed(8002L)
+            }
+        }
+
+        h.processor.unblockAndAllow(savedEvent)
+
+        assertTrue(allowlistedAtMomentOfUnmute)
+        assertTrue(h.allowlistRepo.isAllowed(8002L))
+        assertEquals(listOf(8002L), h.client.unmutedAndUnarchivedChatIds)
+        assertTrue(h.blockedEventRepo.getAll().single { it.id == savedEvent.id }.unblocked)
+    }
+
+    @Test
+    fun unblockAndAllowForShadowEventAllowlistsAndMarksUnblockedWithoutTelegramMutations() = runTest {
+        val h = TestHarness(
+            testScope = this,
+            initialSettings = ShieldSettings(
+                protectionEnabled = true,
+                enforcementMode = EnforcementMode.SHADOW,
+                activatedAtEpochSec = activatedAt,
+            ),
+        )
+        val enforced = h.processor.process(dm(senderId = 8003L, chatId = 8003L)) as ProcessResult.Enforced
+        val savedEvent: BlockedEvent = enforced.blockedEvent
+        assertEquals(ActionTaken.SHADOW_WOULD_BLOCK, savedEvent.actionTaken)
+
+        h.processor.unblockAndAllow(savedEvent)
+
+        assertTrue(h.allowlistRepo.isAllowed(8003L))
+        assertTrue(h.client.mutationOperations().isEmpty())
+        assertTrue(h.blockedEventRepo.getAll().single { it.id == savedEvent.id }.unblocked)
+    }
+
+    @Test
+    fun startCollectsLiveIncomingEventsFromTelegramClient() = runTest {
+        val h = TestHarness(this)
+        h.client.users[9001L] = UserProfile(id = 9001L, firstName = "Live", lastName = "Spammer")
+
+        val job = h.processor.start(this)
+        advanceUntilIdle()
+
+        h.client.incomingEventsFlow.emit(dm(senderId = 9001L, chatId = 9001L, text = "Live spam"))
+        advanceUntilIdle()
+
+        assertEquals(listOf(9001L), h.client.blockedUserIds)
+        assertEquals(listOf(9001L), h.client.deletedChatIds)
+        val logged = h.blockedEventRepo.getAll()
+        assertEquals(1, logged.size)
+        assertEquals(9001L, logged.first().senderUserId)
+        assertEquals(currentTime, 1_000L)
+
+        job.cancel()
+    }
+}
