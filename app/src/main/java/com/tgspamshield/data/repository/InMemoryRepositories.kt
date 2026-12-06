@@ -100,6 +100,12 @@ class InMemoryBlockedEventRepository : BlockedEventRepository {
 
     override suspend fun getAll(): List<BlockedEvent> = eventsFlow.value
 
+    override fun observeCountSince(sinceEpochMs: Long): Flow<Int> =
+        eventsFlow.map { events -> events.count { it.createdAtEpochMs >= sinceEpochMs } }
+
+    override fun observeTotalCount(): Flow<Int> =
+        eventsFlow.map { it.size }
+
     override suspend fun insert(event: BlockedEvent): Long {
         return mutex.withLock {
             val assignedId = if (event.id > 0L) event.id else nextId.getAndIncrement()
