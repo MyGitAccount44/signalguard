@@ -59,7 +59,10 @@ class EventProcessor(
         var burstKeyToRelease: BurstKey? = null
         try {
             val currentUserId = resolveCurrentUserId()
-            val fastBypass = event.isOutgoing || (currentUserId != 0L && event.senderUserId == currentUserId)
+            val fastBypass = event.isOutgoing ||
+                currentUserId <= 0L ||
+                event.senderUserId == currentUserId ||
+                event.senderUserId in OFFICIAL_TELEGRAM_USER_IDS
             val acquiredBurstKey: BurstKey? = if (fastBypass) {
                 null
             } else {
@@ -156,7 +159,7 @@ class EventProcessor(
                 return ProcessResult.Allowed("pre_activation_message")
             }
             val currentUserId = resolveCurrentUserId()
-            if (currentUserId == 0L || !event.addedUserIds.contains(currentUserId)) {
+            if (currentUserId <= 0L || !event.addedUserIds.contains(currentUserId)) {
                 return ProcessResult.Allowed("current_user_not_added")
             }
             if (event.inviterUserId == currentUserId) {

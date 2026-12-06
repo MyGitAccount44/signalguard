@@ -560,4 +560,48 @@ class EventProcessorTest {
         assertEquals(listOf(6700L), h.client.unblockedUserIds)
         assertTrue(h.blockedEventRepo.getAll().single { it.id == saved.id }.unblocked)
     }
+
+    @Test
+    fun unverifiedCurrentUserIdZeroFailsOpenWithZeroMutationsAndZeroLoggedEvents() = runTest {
+        val h = TestHarness(this)
+        h.client.currentUser = UserProfile(id = 0L, firstName = "Unknown")
+
+        val result = h.processor.process(dm(senderId = 5500L, chatId = 5500L, text = "Hello"))
+
+        assertEquals(ProcessResult.Allowed("unverified_self_guard"), result)
+        assertTrue(h.client.mutationOperations().isEmpty())
+        assertTrue(h.blockedEventRepo.getAll().isEmpty())
+    }
+
+    @Test
+    fun concurrentBurstFromOfficialTelegramAccountsBypassesDeduplication() = runTest {
+        val h = TestHarness(this)
+
+        for (officialId in listOf(777000L, 42777L)) {
+            val results = (1..3).map { msgId ->
+                async {
+                    h.processor.process(
+                        dm(
+                            senderId = officialId,
+                            chatId = officialId,
+                            messageId = msgId.toLong(),
+                            text = "Login code $msgId",
+                        ),
+                    )
+                }
+            }.awaitAll()
+
+            assertEquals(
+                listOf(
+                    ProcessResult.Allowed("telegram_official"),
+                    ProcessResult.Allowed("telegram_official"),
+                    ProcessResult.Allowed("telegram_official"),
+                ),
+                results,
+            )
+        }
+
+        assertTrue(h.client.mutationOperations().isEmpty())
+        assertTrue(h.blockedEventRepo.getAll().isEmpty())
+    }
 }

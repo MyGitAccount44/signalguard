@@ -405,4 +405,44 @@ class FilterPipelineTest {
             v2Pipeline.evaluate(dmEvent(messageText = "Random hello"), ctx),
         )
     }
+
+    @Test
+    fun unverifiedCurrentUserIdFailsOpenWithoutReachingStrangerFallbackWhilePreservingExplicitAllowReasons() = runTest {
+        for (unverifiedId in listOf(0L, -1L)) {
+            var priorOutgoingCalls = 0
+            var mutualGroupCalls = 0
+            val ctx = FilterContext(
+                settings = baseSettings(allowMutualGroupMembers = true),
+                currentUserId = unverifiedId,
+                userLookup = { UserProfile(id = it, firstName = "Stranger") },
+                priorOutgoingLookup = {
+                    priorOutgoingCalls++
+                    false
+                },
+                mutualGroupsCountLookup = {
+                    mutualGroupCalls++
+                    0
+                },
+            )
+
+            assertEquals(
+                FilterDecision.Allow("unverified_self_guard"),
+                pipeline.evaluate(dmEvent(senderUserId = 5000L), ctx),
+            )
+            assertEquals(
+                FilterDecision.Allow("telegram_official"),
+                pipeline.evaluate(dmEvent(senderUserId = 777000L), ctx),
+            )
+            assertEquals(
+                FilterDecision.Allow("telegram_official"),
+                pipeline.evaluate(dmEvent(senderUserId = 42777L), ctx),
+            )
+            assertEquals(
+                FilterDecision.Allow("outgoing"),
+                pipeline.evaluate(dmEvent(senderUserId = 5000L, isOutgoing = true), ctx),
+            )
+            assertEquals(0, priorOutgoingCalls)
+            assertEquals(0, mutualGroupCalls)
+        }
+    }
 }

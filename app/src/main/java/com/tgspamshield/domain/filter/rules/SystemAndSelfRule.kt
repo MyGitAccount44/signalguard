@@ -12,7 +12,7 @@ class SystemAndSelfRule : MessageFilterRule {
         if (event.isOutgoing) {
             return RuleResult.Allow("outgoing")
         }
-        if (ctx.currentUserId != 0L && event.senderUserId == ctx.currentUserId) {
+        if (ctx.currentUserId > 0L && event.senderUserId == ctx.currentUserId) {
             return RuleResult.Allow("saved_messages")
         }
         if (event.senderUserId in OFFICIAL_TELEGRAM_USER_IDS) {
@@ -20,6 +20,9 @@ class SystemAndSelfRule : MessageFilterRule {
         }
         if (ctx.senderProfile(event.senderUserId)?.isSupport == true) {
             return RuleResult.Allow("telegram_official")
+        }
+        if (ctx.currentUserId <= 0L) {
+            return RuleResult.Allow("unverified_self_guard")
         }
         return RuleResult.Continue
     }
