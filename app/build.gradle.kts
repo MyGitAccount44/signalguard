@@ -39,7 +39,7 @@ android {
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
 
-        buildConfigField("Int", "TELEGRAM_API_ID", "$telegramApiId")
+        buildConfigField("int", "TELEGRAM_API_ID", "$telegramApiId")
         buildConfigField(
             "String",
             "TELEGRAM_API_HASH",
