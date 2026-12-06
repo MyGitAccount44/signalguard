@@ -32,10 +32,13 @@
 | `T-102` | M1 | `flash` | `dev_worker` | Version catalog `libs.versions.toml`, root & `app/build.gradle.kts` with `BuildConfig` secrets + release guard | Done (`308c52c`) |
 | `T-103` | M1 | `flash` | `dev_worker` | `ShieldApplication`, `AppContainer`, `MainActivity` M3 scaffold, `AndroidManifest.xml`, and unit tests | Done (`7461b7c`) |
 | `T-104` | M1 | `flash` | `qa_worker` | Milestone 1 QA audit, secrets hygiene check, `testDebugUnitTest` & `assembleDebug` verification | Done (Filed `BUG-101`) |
-| `T-105` | M1 | `flash_lite` | `dev_worker` | Fix `BUG-101`: use Java primitive `"int"` in `buildConfigField` for `TELEGRAM_API_ID` | In Progress |
-| `T-106` | M1 | `flash` | `qa_worker` | Re-verify Milestone 1 after `BUG-101` fix (`testDebugUnitTest` + `assembleDebug` + release guard) | Pending |
+| `T-105` | M1 | `flash_lite` | `dev_worker` | Fix `BUG-101`: use Java primitive `"int"` in `buildConfigField` for `TELEGRAM_API_ID` | Done (`fe2e8bd`) |
+| `T-106` | M1 | `flash` | `qa_worker` | Re-verify Milestone 1 after `BUG-101` fix (`assembleDebug` & release guard PASS; filed `BUG-102`) | Done |
+| `T-107` | M1 | `flash_lite` | `dev_worker` | Fix `BUG-102`: add Google Maven Central mirror to `settings.gradle.kts` & Robolectric repo URL | In Progress |
+| `T-108` | M1 | `flash` | `qa_worker` | Final Milestone 1 QA verification (`testDebugUnitTest`, `assembleDebug`, release guard) | Pending |
 
 ## Bug Tracker (`BUG-*` synced with GitHub Issues)
 | Bug ID | GH Issue | Milestone | Found By | Summary | Status |
 | :--- | :--- | :--- | :--- | :--- | :--- |
-| `BUG-101` | `#1` | M1 | `qa_worker` (`T-104`) | `app/build.gradle.kts` uses `"Int"` instead of Java primitive `"int"` in `buildConfigField` | Open |
+| `BUG-101` | `#1` | M1 | `qa_worker` (`T-104`) | `app/build.gradle.kts` uses `"Int"` instead of Java primitive `"int"` in `buildConfigField` | Closed (`fe2e8bd`) |
+| `BUG-102` | `#2` | M1 | `qa_worker` (`T-106`) | Direct `repo.maven.apache.org` hits HTTP 429 during `testDebugUnitTest`; add Google Maven Central mirror | Open |
