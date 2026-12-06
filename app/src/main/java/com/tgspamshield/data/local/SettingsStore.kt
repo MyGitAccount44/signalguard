@@ -1,0 +1,172 @@
+package com.tgspamshield.data.local
+
+import android.content.Context
+import androidx.datastore.core.DataStore
+import androidx.datastore.preferences.core.MutablePreferences
+import androidx.datastore.preferences.core.PreferenceDataStoreFactory
+import androidx.datastore.preferences.core.Preferences
+import androidx.datastore.preferences.core.booleanPreferencesKey
+import androidx.datastore.preferences.core.edit
+import androidx.datastore.preferences.core.emptyPreferences
+import androidx.datastore.preferences.core.longPreferencesKey
+import androidx.datastore.preferences.core.stringPreferencesKey
+import com.tgspamshield.domain.model.EnforcementMode
+import com.tgspamshield.domain.model.ShieldSettings
+import com.tgspamshield.domain.repository.SettingsRepository
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.catch
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.launch
+import java.io.File
+import java.io.IOException
+
+class SettingsStore(
+    private val dataStore: DataStore<Preferences>,
+    scope: CoroutineScope,
+) : SettingsRepository {
+
+    private val _settings = MutableStateFlow(ShieldSettings())
+    override val settings: StateFlow<ShieldSettings> = _settings.asStateFlow()
+
+    private val safePreferencesFlow: Flow<Preferences> = dataStore.data
+        .catch { exception ->
+            if (exception is IOException) {
+                emit(emptyPreferences())
+            } else {
+                throw exception
+            }
+        }
+
+    init {
+        scope.launch {
+            safePreferencesFlow
+                .map { prefs -> prefs.toShieldSettings() }
+                .collect { mapped ->
+                    _settings.value = mapped
+                }
+        }
+    }
+
+    override suspend fun getSettings(): ShieldSettings {
+        val current = safePreferencesFlow.first().toShieldSettings()
+        _settings.value = current
+        return current
+    }
+
+    override suspend fun setProtectionEnabled(enabled: Boolean) {
+        dataStore.edit { prefs ->
+            prefs[KEY_PROTECTION_ENABLED] = enabled
+            _settings.value = prefs.toShieldSettings()
+        }
+    }
+
+    override suspend fun setEnforcementMode(mode: EnforcementMode) {
+        dataStore.edit { prefs ->
+            prefs[KEY_ENFORCEMENT_MODE] = mode.name
+            _settings.value = prefs.toShieldSettings()
+        }
+    }
+
+    override suspend fun setAllowMutualGroupMembers(allow: Boolean) {
+        dataStore.edit { prefs ->
+            prefs[KEY_ALLOW_MUTUAL_GROUP_MEMBERS] = allow
+            _settings.value = prefs.toShieldSettings()
+        }
+    }
+
+    override suspend fun setAutoLeaveStrangerGroups(autoLeave: Boolean) {
+        dataStore.edit { prefs ->
+            prefs[KEY_AUTO_LEAVE_STRANGER_GROUPS] = autoLeave
+            _settings.value = prefs.toShieldSettings()
+        }
+    }
+
+    override suspend fun setBlockStrangerGroupInviter(blockInviter: Boolean) {
+        dataStore.edit { prefs ->
+            prefs[KEY_BLOCK_STRANGER_GROUP_INVITER] = blockInviter
+            _settings.value = prefs.toShieldSettings()
+        }
+    }
+
+    override suspend fun setActivatedAtEpochSec(epochSec: Long) {
+        dataStore.edit { prefs ->
+            prefs[KEY_ACTIVATED_AT_EPOCH_SEC] = epochSec
+            _settings.value = prefs.toShieldSettings()
+        }
+    }
+
+    override suspend fun updateLastProcessedMessageEpochSec(epochSec: Long) {
+        dataStore.edit { prefs ->
+            val current = prefs[KEY_LAST_PROCESSED_MESSAGE_EPOCH_SEC] ?: 0L
+            if (epochSec > current) {
+                prefs[KEY_LAST_PROCESSED_MESSAGE_EPOCH_SEC] = epochSec
+            }
+            _settings.value = prefs.toShieldSettings()
+        }
+    }
+
+    override suspend fun updateSettings(transform: (ShieldSettings) -> ShieldSettings) {
+        dataStore.edit { prefs ->
+            val current = prefs.toShieldSettings()
+            val updated = transform(current)
+            prefs.writeShieldSettings(updated)
+            _settings.value = updated
+        }
+    }
+
+    private fun Preferences.toShieldSettings(): ShieldSettings {
+        val raw = this[KEY_ENFORCEMENT_MODE]
+        val enforcementMode = EnforcementMode.entries.firstOrNull { it.name == raw }
+            ?: EnforcementMode.BLOCK_AND_DELETE
+
+        return ShieldSettings(
+            protectionEnabled = this[KEY_PROTECTION_ENABLED] ?: true,
+            enforcementMode = enforcementMode,
+            allowMutualGroupMembers = this[KEY_ALLOW_MUTUAL_GROUP_MEMBERS] ?: false,
+            autoLeaveStrangerGroups = this[KEY_AUTO_LEAVE_STRANGER_GROUPS] ?: true,
+            blockStrangerGroupInviter = this[KEY_BLOCK_STRANGER_GROUP_INVITER] ?: false,
+            activatedAtEpochSec = this[KEY_ACTIVATED_AT_EPOCH_SEC] ?: 0L,
+            lastProcessedMessageEpochSec = this[KEY_LAST_PROCESSED_MESSAGE_EPOCH_SEC] ?: 0L,
+        )
+    }
+
+    private fun MutablePreferences.writeShieldSettings(settings: ShieldSettings) {
+        this[KEY_PROTECTION_ENABLED] = settings.protectionEnabled
+        this[KEY_ENFORCEMENT_MODE] = settings.enforcementMode.name
+        this[KEY_ALLOW_MUTUAL_GROUP_MEMBERS] = settings.allowMutualGroupMembers
+        this[KEY_AUTO_LEAVE_STRANGER_GROUPS] = settings.autoLeaveStrangerGroups
+        this[KEY_BLOCK_STRANGER_GROUP_INVITER] = settings.blockStrangerGroupInviter
+        this[KEY_ACTIVATED_AT_EPOCH_SEC] = settings.activatedAtEpochSec
+        this[KEY_LAST_PROCESSED_MESSAGE_EPOCH_SEC] = settings.lastProcessedMessageEpochSec
+    }
+
+    companion object {
+        const val DEFAULT_FILE_NAME = "shield_settings.preferences_pb"
+
+        private val KEY_PROTECTION_ENABLED = booleanPreferencesKey("protection_enabled")
+        private val KEY_ENFORCEMENT_MODE = stringPreferencesKey("enforcement_mode")
+        private val KEY_ALLOW_MUTUAL_GROUP_MEMBERS = booleanPreferencesKey("allow_mutual_group_members")
+        private val KEY_AUTO_LEAVE_STRANGER_GROUPS = booleanPreferencesKey("auto_leave_stranger_groups")
+        private val KEY_BLOCK_STRANGER_GROUP_INVITER = booleanPreferencesKey("block_stranger_group_inviter")
+        private val KEY_ACTIVATED_AT_EPOCH_SEC = longPreferencesKey("activated_at_epoch_sec")
+        private val KEY_LAST_PROCESSED_MESSAGE_EPOCH_SEC = longPreferencesKey("last_processed_message_epoch_sec")
+
+        fun create(
+            context: Context,
+            scope: CoroutineScope,
+            fileName: String = DEFAULT_FILE_NAME,
+        ): SettingsStore {
+            val dataStore = PreferenceDataStoreFactory.create(scope = scope) {
+                File(context.applicationContext.filesDir, "datastore/$fileName")
+                    .canonicalFile
+                    .also { it.parentFile?.mkdirs() }
+            }
+            return SettingsStore(dataStore = dataStore, scope = scope)
+        }
+    }
+}
