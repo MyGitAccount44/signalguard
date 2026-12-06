@@ -28,12 +28,14 @@
 ## Ticket Board
 | ID | Milestone | Tier | Role | Summary | Status |
 | :--- | :--- | :--- | :--- | :--- | :--- |
-| `T-101` | M1 | `flash_lite` | `dev_worker` | Gradle Wrapper 8.10.2, `settings.gradle.kts`, `gradle.properties`, and `.github/workflows/ci.yml` | In Progress |
-| `T-102` | M1 | `flash` | `dev_worker` | Version catalog `libs.versions.toml`, root & `app/build.gradle.kts` with `BuildConfig` secrets + release guard | In Progress |
-| `T-103` | M1 | `flash` | `dev_worker` | `ShieldApplication`, `AppContainer`, `MainActivity` M3 scaffold, `AndroidManifest.xml`, and unit tests | In Progress |
-| `T-104` | M1 | `flash` | `qa_worker` | Milestone 1 QA audit, secrets hygiene check, `testDebugUnitTest` & `assembleDebug` verification | Pending |
+| `T-101` | M1 | `flash_lite` | `dev_worker` | Gradle Wrapper 8.10.2, `settings.gradle.kts`, `gradle.properties`, and `.github/workflows/ci.yml` | Done (`3cb61c6`) |
+| `T-102` | M1 | `flash` | `dev_worker` | Version catalog `libs.versions.toml`, root & `app/build.gradle.kts` with `BuildConfig` secrets + release guard | Done (`308c52c`) |
+| `T-103` | M1 | `flash` | `dev_worker` | `ShieldApplication`, `AppContainer`, `MainActivity` M3 scaffold, `AndroidManifest.xml`, and unit tests | Done (`7461b7c`) |
+| `T-104` | M1 | `flash` | `qa_worker` | Milestone 1 QA audit, secrets hygiene check, `testDebugUnitTest` & `assembleDebug` verification | Done (Filed `BUG-101`) |
+| `T-105` | M1 | `flash_lite` | `dev_worker` | Fix `BUG-101`: use Java primitive `"int"` in `buildConfigField` for `TELEGRAM_API_ID` | In Progress |
+| `T-106` | M1 | `flash` | `qa_worker` | Re-verify Milestone 1 after `BUG-101` fix (`testDebugUnitTest` + `assembleDebug` + release guard) | Pending |
 
 ## Bug Tracker (`BUG-*` synced with GitHub Issues)
 | Bug ID | GH Issue | Milestone | Found By | Summary | Status |
 | :--- | :--- | :--- | :--- | :--- | :--- |
-| *None yet* | | | | | |
+| `BUG-101` | `#1` | M1 | `qa_worker` (`T-104`) | `app/build.gradle.kts` uses `"Int"` instead of Java primitive `"int"` in `buildConfigField` | Open |
