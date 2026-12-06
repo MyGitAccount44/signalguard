@@ -30,6 +30,12 @@
 | :--- | :--- | :--- | :--- | :--- | :--- | :--- |
 | `M1-ALL` | `#1..#2` | M1 | `flash_lite` / `flash` | `dev` + `qa` | `T-101..T-108`: Gradle 8.10.2, catalog, BuildConfig secrets, AppContainer/Compose scaffold, CI, QA (`BUG-101`, `BUG-102` fixed) | Merged (`9a77f39`) |
 | `M2-ALL` | `#3..#18` / `PR #15` | M2 | `flash_lite` / `flash` / `inherit` | `dev` + `qa` | `T-201..T-207`: Pure Kotlin models, `TelegramClient` seam, `FilterPipeline` + 9 rules, `ActionThrottler`, `EventProcessor`, 48 JVM tests (`BUG-201` #16 fixed) | Merged (`PR #15`) |
+| `T-301` | `#19` | M3 | `flash_lite` | `dev_worker` | Room entities (`BlockedEventEntity`, `LocalAllowlistEntity`) + domain mappers | In Progress |
+| `T-302` | `#20` | M3 | `flash` | `dev_worker` | Jetpack DataStore `SettingsStore` implementing `SettingsRepository` | In Progress |
+| `T-303` | `#21` | M3 | `flash` | `dev_worker` | Room DAOs, `ShieldDatabase`, `RoomBlockedEventRepository`, `RoomAllowlistRepository` + pruning | Pending |
+| `T-304` | `#22` | M3 | `flash` | `dev_worker` | DI wiring in `DefaultAppContainer` + async startup `prune()` | Pending |
+| `T-305` | `#23` | M3 | `flash` | `dev_worker` | Robolectric SQLite + DataStore + `EventProcessor` (`unblockAndAllow` ordering) tests | Pending |
+| `T-306` | `#24` | M3 | `qa_worker` | Milestone 3 invariant audit & full `testDebugUnitTest assembleDebug` QA | Pending |
 
 ## Bug Tracker (`BUG-*` synced with GitHub Issues)
 | Bug ID | GH Issue | Milestone | Found By | Summary | Status |
