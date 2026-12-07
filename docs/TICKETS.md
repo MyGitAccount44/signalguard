@@ -21,8 +21,8 @@
 | M2: Pure Kotlin Filter Engine | `milestone-2` | Merged to `main` | PASS (`48/48` tests) | `PR #15` (`c0b4d7f`) |
 | M3: Persistence (Room + DataStore) | `milestone-3` | Merged to `main` | PASS (`68/68` tests) | `PR #31` (`85dfbb2`) |
 | M4: TDLib Integration & Auth Flow | `milestone-4` | Merged to `main` | PASS (`86/86` tests + 4 ABIs) | `PR #41` (`07a1e02`) |
-| M5: Foreground Service & Reliability | `milestone-5` | Ready for Lead Review | Pending (`107/107` tests + APK) | Milestone PR |
-| M6: Jetpack Compose UI (M3) | `milestone-6` | Pending | Pending | - |
+| M5: Foreground Service & Reliability | `milestone-5` | Merged to `main` | PASS (`107/107` tests) | `PR #53` (`d6c67cb`) |
+| M6: Jetpack Compose UI (M3) | `milestone-6` | In Progress | Pending | - |
 | M7: E2E QA & Release Packaging | `milestone-7` | Pending | Pending | - |
 
 ## Ticket Board
@@ -32,11 +32,7 @@
 | `M2-ALL` | `#3..#18` / `PR #15` | M2 | `flash_lite` / `flash` / `inherit` | `dev` + `qa` | `T-201..T-207`: Pure Kotlin models, `TelegramClient` seam, `FilterPipeline` + 9 rules, `ActionThrottler`, `EventProcessor`, 48 JVM tests (`BUG-201` #16 fixed) | Merged (`PR #15`) |
 | `M3-ALL` | `#19..#24` / `PR #25..#31` | M3 | `flash_lite` / `flash` | `dev` + `qa` | `T-301..T-306`: Room `ShieldDatabase` (`blocked_events` + 30d/500-cap prune, `local_allowlist`), DataStore `SettingsStore`, `AppContainer` DI, 68 JVM/Robolectric tests | Merged (`PR #31`) |
 | `M4-ALL` | `#32..#40` / `PR #41` | M4 | `flash_lite` / `flash` / `inherit` | `dev` + `qa` | `T-401..T-404`: TDLib `1.8.56` AAR (`libtdjni.so` 4 ABIs), `TdRawClient` seam, `TdLibClientImpl` auth/warm-up/flow/mutations, 86 tests (`BUG-401` #37 fixed) | Merged (`PR #41`) |
-| `T-501` | `#42` / `PR #47` | M5 | `flash_lite` | `dev` | `AndroidManifest.xml` (API 34/35 `specialUse` FGS + boot receiver + 6 permissions) & `BatteryOptimizationHelper` | Merged (`535082f`) |
-| `T-502` | `#43` / `PR #48` | M5 | `flash` | `dev` | `ShieldForegroundService` (`START_STICKY`, API 34+ `specialUse`, idempotent processor + 24h prune, auto-stop), `ShieldServiceController`, `AppContainer` | Merged (`39d9f41`) |
-| `T-503` | `#44` / `PR #49` | M5 | `flash` | `dev` | `BootCompletedReceiver` (`BOOT_COMPLETED`, `MY_PACKAGE_REPLACED`, `goAsync`) + receiver & battery Robolectric tests | Merged (`bce119a`) |
-| `T-504` | `#45` / `PR #50` | M5 | `flash` | `dev` | `ShieldForegroundServiceTest` Robolectric suite (idempotency, 24h prune, status text, auto-stop, controller) | Merged (`b44d7b3`) |
-| `T-505` | `#46` / `PR #51` | M5 | `flash` | `qa` | M5 QA audit, `BUG-501` test type fix, `ACTION_STOP`/retry edge cases, `107/107` tests + `assembleDebug` PASS | Merged (`ceaf030`) |
+| `M5-ALL` | `#42..#52` / `PR #53` | M5 | `flash_lite` / `flash` | `dev` + `qa` | `T-501..T-505`: `ShieldForegroundService` (API 34+ `specialUse`, `START_STICKY`, 24h prune), `BootCompletedReceiver`, `BatteryOptimizationHelper`, 107 tests (`BUG-501` #52 fixed) | Merged (`PR #53`) |
 
 ## Bug Tracker (`BUG-*` synced with GitHub Issues)
 | Bug ID | GH Issue | Milestone | Found By | Summary | Status |
