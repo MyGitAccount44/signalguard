@@ -275,6 +275,57 @@ class RoomPersistenceTest {
     }
 
     @Test
+    fun pruneExpiredEnforcesBoth30DayAgeAnd500RowCapSimultaneouslyAndHandlesZeroCap() = runTest {
+        val nowMs = 1_700_000_000_000L
+        val thirtyDaysMs = 30L * 86_400_000L
+        val cutoffMs = nowMs - thirtyDaysMs
+
+        for (i in 1..5) {
+            blockedEventRepo.insert(
+                sampleBlockedEvent(
+                    senderUserId = 1_000L + i,
+                    createdAtEpochMs = cutoffMs - i,
+                ),
+            )
+        }
+        for (i in 1..505) {
+            blockedEventRepo.insert(
+                sampleBlockedEvent(
+                    senderUserId = 20_000L + i,
+                    createdAtEpochMs = nowMs - 1_000L + i,
+                ),
+            )
+        }
+
+        blockedEventRepo.pruneExpired(nowEpochMs = nowMs)
+
+        val remaining = blockedEventRepo.getAll()
+        assertEquals(500, remaining.size)
+        assertEquals((505 downTo 6).map { 20_000L + it }, remaining.map { it.senderUserId })
+
+        blockedEventRepo.prune(olderThanEpochMs = 0L, maxRows = 0)
+        assertTrue(blockedEventRepo.getAll().isEmpty())
+    }
+
+    @Test
+    fun blockedEventsTableHasIndexOnCreatedAtEpochMs() {
+        val indexedColumns = mutableListOf<String>()
+        db.openHelper.readableDatabase.query("PRAGMA index_list('blocked_events')").use { indexCursor ->
+            val nameIdx = indexCursor.getColumnIndexOrThrow("name")
+            while (indexCursor.moveToNext()) {
+                val indexName = indexCursor.getString(nameIdx)
+                db.openHelper.readableDatabase.query("PRAGMA index_info('$indexName')").use { infoCursor ->
+                    val colIdx = infoCursor.getColumnIndexOrThrow("name")
+                    while (infoCursor.moveToNext()) {
+                        indexedColumns.add(infoCursor.getString(colIdx))
+                    }
+                }
+            }
+        }
+        assertTrue(indexedColumns.contains("createdAtEpochMs"))
+    }
+
+    @Test
     fun allowlistSupportsCheckUpsertWithoutDuplicatesDescendingSortAndRemove() = runTest {
         assertFalse(allowlistRepo.isAllowed(10L))
 

@@ -291,4 +291,39 @@ class EventProcessorPersistenceIntegrationTest {
         assertEquals(1, db.blockedEventDao().getAll().size)
         assertEquals(activatedAt + 61L, settingsStore.getSettings().lastProcessedMessageEpochSec)
     }
+
+    @Test
+    fun archiveAndMutePersistsToSqliteAndUnblockAndAllowInsertsAllowlistBeforeUnmute() = runTest {
+        val settingsStore = createSettingsStore(
+            testScope = this,
+            initial = ShieldSettings(
+                protectionEnabled = true,
+                enforcementMode = EnforcementMode.ARCHIVE_AND_MUTE,
+                activatedAtEpochSec = activatedAt,
+            ),
+        )
+        val h = IntegrationHarness(this, settingsStore)
+        h.client.users[8200L] = UserProfile(id = 8200L, firstName = "Archived", lastName = "Friend")
+
+        val enforced = h.processor.process(
+            dm(senderId = 8200L, chatId = 8200L, messageId = 1L, epochSec = activatedAt + 10L, text = "Hey"),
+        ) as ProcessResult.Enforced
+        val savedEvent = enforced.blockedEvent
+        assertEquals(ActionTaken.ARCHIVED_AND_MUTED, savedEvent.actionTaken)
+        assertEquals(listOf("muteAndArchiveChat(8200)"), h.client.mutationOperations())
+
+        var allowlistedAtUnmuteMoment = false
+        h.client.onMutation = { op ->
+            if (op == "unmuteAndUnarchiveChat(8200)") {
+                allowlistedAtUnmuteMoment = db.localAllowlistDao().exists(8200L)
+            }
+        }
+
+        h.processor.unblockAndAllow(savedEvent)
+
+        assertTrue(allowlistedAtUnmuteMoment)
+        assertTrue(db.localAllowlistDao().exists(8200L))
+        assertEquals(listOf(8200L), h.client.unmutedAndUnarchivedChatIds)
+        assertTrue(db.blockedEventDao().getAll().single { it.id == savedEvent.id }.unblocked)
+    }
 }
