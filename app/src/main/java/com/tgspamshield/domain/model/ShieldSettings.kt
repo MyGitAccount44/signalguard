@@ -14,4 +14,5 @@ data class ShieldSettings(
     val blockStrangerGroupInviter: Boolean = false,
     val activatedAtEpochSec: Long = 0L,
     val lastProcessedMessageEpochSec: Long = 0L,
+    val onboardingCompleted: Boolean = false,
 )
