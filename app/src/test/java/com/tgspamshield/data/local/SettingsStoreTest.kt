@@ -64,8 +64,21 @@ class SettingsStoreTest {
         assertFalse(settings.blockStrangerGroupInviter)
         assertEquals(0L, settings.activatedAtEpochSec)
         assertEquals(0L, settings.lastProcessedMessageEpochSec)
+        assertFalse(settings.onboardingCompleted)
         assertEquals(settings, store.settings.value)
         assertEquals(ShieldSettings(), settings)
+    }
+
+    @Test
+    fun onboardingCompletedPersistsCorrectly() = runTest {
+        val prefsFile = newTempPrefsFile()
+        val dataStore = PreferenceDataStoreFactory.create(scope = backgroundScope) { prefsFile }
+        val store = SettingsStore(dataStore = dataStore, scope = backgroundScope)
+
+        assertFalse(store.getSettings().onboardingCompleted)
+        store.setOnboardingCompleted(true)
+        assertTrue(store.getSettings().onboardingCompleted)
+        assertTrue(store.settings.value.onboardingCompleted)
     }
 
     @Test

@@ -68,6 +68,10 @@ class InMemoryRepositoriesTest {
         assertFalse(current.autoLeaveStrangerGroups)
         assertTrue(current.blockStrangerGroupInviter)
         assertEquals(1_700_000_999L, current.activatedAtEpochSec)
+        assertFalse(current.onboardingCompleted)
+
+        repo.setOnboardingCompleted(true)
+        assertTrue(repo.getSettings().onboardingCompleted)
 
         repo.updateSettings { it.copy(enforcementMode = EnforcementMode.SHADOW, protectionEnabled = true) }
         assertTrue(repo.getSettings().protectionEnabled)

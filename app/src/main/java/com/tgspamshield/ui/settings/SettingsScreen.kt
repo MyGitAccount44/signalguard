@@ -1,0 +1,411 @@
+package com.tgspamshield.ui.settings
+
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ColumnScope
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.Card
+import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedCard
+import androidx.compose.material3.Switch
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.tgspamshield.data.telegram.ConnectionState
+import java.time.Instant
+import java.time.ZoneId
+import java.time.format.DateTimeFormatter
+import java.time.format.FormatStyle
+
+@Composable
+fun SettingsRoute(
+    viewModel: SettingsViewModel,
+    onOpenLocalAllowlist: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val uiState by viewModel.uiState.collectAsStateWithLifecycle()
+
+    SettingsContent(
+        uiState = uiState,
+        onAllowMutualGroupMembersChange = viewModel::setAllowMutualGroupMembers,
+        onOpenLocalAllowlist = onOpenLocalAllowlist,
+        onAutoLeaveStrangerGroupsChange = viewModel::setAutoLeaveStrangerGroups,
+        onBlockStrangerGroupInviterChange = viewModel::setBlockStrangerGroupInviter,
+        onRestrictInvitePrivacy = viewModel::enableContactsOnlyInvitePrivacy,
+        onRequestLogOut = viewModel::requestLogOut,
+        onDismissLogOutDialog = viewModel::dismissLogOutDialog,
+        onConfirmLogOut = viewModel::confirmLogOut,
+        onDismissError = viewModel::dismissError,
+        modifier = modifier,
+    )
+}
+
+@Composable
+fun SettingsContent(
+    uiState: SettingsUiState,
+    onAllowMutualGroupMembersChange: (Boolean) -> Unit,
+    onOpenLocalAllowlist: () -> Unit,
+    onAutoLeaveStrangerGroupsChange: (Boolean) -> Unit,
+    onBlockStrangerGroupInviterChange: (Boolean) -> Unit,
+    onRestrictInvitePrivacy: () -> Unit,
+    onRequestLogOut: () -> Unit,
+    onDismissLogOutDialog: () -> Unit,
+    onConfirmLogOut: () -> Unit,
+    modifier: Modifier = Modifier,
+    onDismissError: () -> Unit = {},
+) {
+    Column(
+        modifier = modifier
+            .fillMaxSize()
+            .verticalScroll(rememberScrollState())
+            .padding(16.dp),
+        verticalArrangement = Arrangement.spacedBy(16.dp),
+    ) {
+        Text(
+            text = "Settings",
+            style = MaterialTheme.typography.headlineSmall,
+            fontWeight = FontWeight.SemiBold,
+        )
+
+        if (!uiState.errorMessage.isNullOrBlank()) {
+            Card(
+                colors = CardDefaults.cardColors(
+                    containerColor = MaterialTheme.colorScheme.errorContainer,
+                    contentColor = MaterialTheme.colorScheme.onErrorContainer,
+                ),
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp, vertical = 12.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                ) {
+                    Text(
+                        text = uiState.errorMessage,
+                        style = MaterialTheme.typography.bodyMedium,
+                        modifier = Modifier.weight(1f),
+                    )
+                    TextButton(onClick = onDismissError) {
+                        Text(text = "Dismiss")
+                    }
+                }
+            }
+        }
+
+        SettingsSectionCard(title = "Allowlist Rules") {
+            SettingsToggleRow(
+                title = "Allow mutual group members",
+                subtitle = "Allow DMs from people who share at least one Telegram group with you.",
+                checked = uiState.settings.allowMutualGroupMembers,
+                onCheckedChange = onAllowMutualGroupMembersChange,
+                switchTestTag = "settings_mutual_groups_switch",
+            )
+
+            HorizontalDivider(modifier = Modifier.padding(vertical = 8.dp))
+
+            OutlinedButton(
+                onClick = onOpenLocalAllowlist,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("settings_open_local_allowlist"),
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(text = "Local Allowlist")
+                    Text(
+                        text = "${uiState.allowedUsers.size} allowed",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+            }
+        }
+
+        SettingsSectionCard(title = "Group Protection") {
+            SettingsToggleRow(
+                title = "Auto-leave stranger groups",
+                subtitle = "Automatically leave and delete groups when added by someone not in your contacts.",
+                checked = uiState.settings.autoLeaveStrangerGroups,
+                onCheckedChange = onAutoLeaveStrangerGroupsChange,
+                switchTestTag = "settings_auto_leave_groups_switch",
+            )
+
+            HorizontalDivider(modifier = Modifier.padding(vertical = 8.dp))
+
+            SettingsToggleRow(
+                title = "Also block stranger who added me",
+                subtitle = "Block the inviter after leaving a stranger-created group.",
+                checked = uiState.settings.blockStrangerGroupInviter,
+                onCheckedChange = onBlockStrangerGroupInviterChange,
+                switchTestTag = "settings_block_inviter_switch",
+            )
+
+            HorizontalDivider(modifier = Modifier.padding(vertical = 12.dp))
+
+            Text(
+                text = "Telegram Native Invite Privacy (My Contacts)",
+                style = MaterialTheme.typography.titleSmall,
+                fontWeight = FontWeight.Medium,
+            )
+            Spacer(modifier = Modifier.height(4.dp))
+            Text(
+                text = "Status: ${formatInvitePrivacyStatus(uiState.invitePrivacyContactsOnly, uiState.connectionState)}",
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            Spacer(modifier = Modifier.height(8.dp))
+            Button(
+                onClick = onRestrictInvitePrivacy,
+                enabled = uiState.invitePrivacyContactsOnly != true && !uiState.isUpdatingInvitePrivacy,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("settings_invite_privacy_button"),
+            ) {
+                if (uiState.isUpdatingInvitePrivacy) {
+                    CircularProgressIndicator(
+                        modifier = Modifier.size(16.dp),
+                        strokeWidth = 2.dp,
+                        color = MaterialTheme.colorScheme.onPrimary,
+                    )
+                    Spacer(modifier = Modifier.width(8.dp))
+                }
+                Text(text = "Restrict to Contacts")
+            }
+        }
+
+        SettingsSectionCard(title = "Account & Session") {
+            val currentUser = uiState.currentUser
+            if (currentUser != null) {
+                Text(
+                    text = currentUser.displayName,
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.Medium,
+                )
+                val username = currentUser.username?.trim()?.removePrefix("@")
+                if (!username.isNullOrBlank()) {
+                    Text(
+                        text = "@$username",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+                val phone = currentUser.phoneNumber?.trim()
+                if (!phone.isNullOrBlank()) {
+                    val formattedPhone = if (phone.startsWith("+")) phone else "+$phone"
+                    Text(
+                        text = formattedPhone,
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+            } else {
+                Text(
+                    text = "Not signed in",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+
+            Spacer(modifier = Modifier.height(12.dp))
+
+            OutlinedButton(
+                onClick = onRequestLogOut,
+                enabled = !uiState.isLoggingOut,
+                colors = ButtonDefaults.outlinedButtonColors(
+                    contentColor = MaterialTheme.colorScheme.error,
+                ),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("settings_logout_button"),
+            ) {
+                Text(text = if (uiState.isLoggingOut) "Logging Out..." else "Log Out")
+            }
+        }
+
+        SettingsSectionCard(title = "Diagnostics") {
+            DiagnosticRow(
+                label = "Version",
+                value = uiState.appVersion,
+            )
+            HorizontalDivider(modifier = Modifier.padding(vertical = 8.dp))
+            DiagnosticRow(
+                label = "Connection",
+                value = formatConnectionState(uiState.connectionState),
+            )
+            HorizontalDivider(modifier = Modifier.padding(vertical = 8.dp))
+            DiagnosticRow(
+                label = "Activated",
+                value = formatActivatedAt(uiState.settings.activatedAtEpochSec),
+            )
+        }
+    }
+
+    if (uiState.showLogoutConfirmDialog) {
+        AlertDialog(
+            onDismissRequest = onDismissLogOutDialog,
+            title = { Text(text = "Log Out?") },
+            text = {
+                Text(
+                    text = "This will sign out of Telegram on this device and stop background spam protection.",
+                )
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = onConfirmLogOut,
+                    modifier = Modifier.testTag("confirm_logout_button"),
+                ) {
+                    Text(
+                        text = "Confirm Log Out",
+                        color = MaterialTheme.colorScheme.error,
+                    )
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = onDismissLogOutDialog) {
+                    Text(text = "Cancel")
+                }
+            },
+        )
+    }
+}
+
+@Composable
+private fun SettingsSectionCard(
+    title: String,
+    content: @Composable ColumnScope.() -> Unit,
+) {
+    OutlinedCard(modifier = Modifier.fillMaxWidth()) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(16.dp),
+        ) {
+            Text(
+                text = title,
+                style = MaterialTheme.typography.titleMedium,
+                color = MaterialTheme.colorScheme.primary,
+                fontWeight = FontWeight.SemiBold,
+            )
+            Spacer(modifier = Modifier.height(12.dp))
+            content()
+        }
+    }
+}
+
+@Composable
+private fun SettingsToggleRow(
+    title: String,
+    subtitle: String,
+    checked: Boolean,
+    onCheckedChange: (Boolean) -> Unit,
+    switchTestTag: String,
+) {
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        Column(modifier = Modifier.weight(1f)) {
+            Text(
+                text = title,
+                style = MaterialTheme.typography.bodyLarge,
+                fontWeight = FontWeight.Medium,
+            )
+            Spacer(modifier = Modifier.height(2.dp))
+            Text(
+                text = subtitle,
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+        Switch(
+            checked = checked,
+            onCheckedChange = onCheckedChange,
+            modifier = Modifier.testTag(switchTestTag),
+        )
+    }
+}
+
+@Composable
+private fun DiagnosticRow(
+    label: String,
+    value: String,
+) {
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(
+            text = label,
+            style = MaterialTheme.typography.bodyMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+        Spacer(modifier = Modifier.width(16.dp))
+        Text(
+            text = value,
+            style = MaterialTheme.typography.bodyMedium,
+            fontWeight = FontWeight.Medium,
+        )
+    }
+}
+
+private fun formatInvitePrivacyStatus(
+    contactsOnly: Boolean?,
+    connectionState: ConnectionState,
+): String = when (contactsOnly) {
+    true -> "Contacts Only"
+    false -> "Not Restricted"
+    null -> if (connectionState == ConnectionState.CONNECTED) {
+        "Checking..."
+    } else {
+        "Unavailable"
+    }
+}
+
+private fun formatConnectionState(connectionState: ConnectionState): String =
+    when (connectionState) {
+        ConnectionState.WAITING_FOR_NETWORK -> "Waiting for Network"
+        ConnectionState.CONNECTING_TO_PROXY -> "Connecting to Proxy"
+        ConnectionState.CONNECTING -> "Connecting"
+        ConnectionState.UPDATING -> "Updating"
+        ConnectionState.CONNECTED -> "Connected"
+    }
+
+private val activatedAtFormatter: DateTimeFormatter =
+    DateTimeFormatter.ofLocalizedDateTime(FormatStyle.MEDIUM, FormatStyle.SHORT)
+
+private fun formatActivatedAt(epochSec: Long): String {
+    if (epochSec <= 0L) return "Not yet activated"
+    return Instant.ofEpochSecond(epochSec)
+        .atZone(ZoneId.systemDefault())
+        .format(activatedAtFormatter)
+}
