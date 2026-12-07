@@ -11,6 +11,7 @@ import com.tgspamshield.di.DefaultAppContainer
 import com.tgspamshield.domain.model.ShieldSettings
 import com.tgspamshield.fakes.FakeTelegramClient
 import kotlinx.coroutines.test.StandardTestDispatcher
+import kotlinx.coroutines.test.TestDispatcher
 import kotlinx.coroutines.test.runTest
 import org.junit.After
 import org.junit.Assert.assertEquals
@@ -47,7 +48,7 @@ class BootCompletedReceiverTest {
 
     private fun installContainer(
         settings: ShieldSettings,
-        dispatcher: StandardTestDispatcher,
+        dispatcher: TestDispatcher,
     ): DefaultAppContainer {
         val container = DefaultAppContainer(
             context = app,

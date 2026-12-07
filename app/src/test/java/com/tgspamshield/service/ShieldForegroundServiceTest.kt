@@ -30,6 +30,7 @@ import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.TestCoroutineScheduler
+import kotlinx.coroutines.test.TestDispatcher
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -51,7 +52,7 @@ class ShieldForegroundServiceTest {
     private lateinit var app: ShieldApplication
     private lateinit var originalContainer: AppContainer
     private lateinit var testScheduler: TestCoroutineScheduler
-    private lateinit var testDispatcher: StandardTestDispatcher
+    private lateinit var testDispatcher: TestDispatcher
 
     private val createdContainers = mutableListOf<AppContainer>()
     private val createdServiceControllers = mutableListOf<ServiceController<ShieldForegroundService>>()
@@ -436,6 +437,113 @@ class ShieldForegroundServiceTest {
         assertTrue(successController.startProtectionService())
         assertEquals(ShieldForegroundService.ACTION_START, startedIntent?.action)
         successController.stopProtectionService()
+    }
+
+    @Test
+    fun actionStopIntentStopsRunningServiceCleanlyAndHandlesColdStopWithoutStartingRuntime() {
+        val settingsRepo = InMemorySettingsRepository(
+            ShieldSettings(
+                protectionEnabled = true,
+                enforcementMode = EnforcementMode.BLOCK_AND_DELETE,
+                activatedAtEpochSec = 100L,
+            ),
+        )
+        val telegramClient = FakeTelegramClient().apply {
+            authStateFlow.value = AuthState.Ready(currentUser)
+            connectionStateFlow.value = ConnectionState.CONNECTED
+            users[9002L] = UserProfile(
+                id = 9002L,
+                firstName = "Spammer2",
+                isContact = false,
+            )
+        }
+        installTestContainer(
+            settingsRepository = settingsRepo,
+            telegramClient = telegramClient,
+        )
+
+        val runningController = buildServiceController()
+            .create()
+            .startCommand(0, 1)
+        val runningService = runningController.get()
+        testScheduler.runCurrent()
+
+        val shadowRunning = Shadows.shadowOf(runningService)
+        val notificationManager = app.getSystemService(NotificationManager::class.java)!!
+        assertFalse(shadowRunning.isStoppedBySelf)
+        assertNotNull(Shadows.shadowOf(notificationManager).getNotification(ShieldForegroundService.NOTIFICATION_ID))
+
+        val stopIntent = ShieldForegroundService.createStopIntent(app)
+        val stopResult = runningService.onStartCommand(stopIntent, 0, 2)
+        assertEquals(Service.START_STICKY, stopResult)
+        testScheduler.runCurrent()
+
+        assertTrue(shadowRunning.isStoppedBySelf)
+        assertTrue(shadowRunning.isForegroundStopped)
+        assertNull(Shadows.shadowOf(notificationManager).getNotification(ShieldForegroundService.NOTIFICATION_ID))
+
+        // Event emitted after ACTION_STOP should not be processed by stopped service.
+        telegramClient.incomingEventsFlow.tryEmit(
+            PrivateMessageEvent(
+                chatId = 9002L,
+                messageId = 20L,
+                senderUserId = 9002L,
+                messageEpochSec = 200L,
+                isOutgoing = false,
+                messageText = "Post-stop spam",
+            ),
+        )
+        testScheduler.runCurrent()
+        assertTrue(telegramClient.blockedUserIds.isEmpty())
+        runningController.destroy()
+
+        // Cold start directly with ACTION_STOP must still promote to foreground before stopping,
+        // and must not initialize TDLib or start EventProcessor.
+        val coldController = Robolectric.buildService(ShieldForegroundService::class.java, stopIntent)
+            .also { createdServiceControllers.add(it) }
+        val coldService = coldController.create().get()
+        val coldResult = coldService.onStartCommand(stopIntent, 0, 1)
+        assertEquals(Service.START_STICKY, coldResult)
+        testScheduler.runCurrent()
+
+        val shadowCold = Shadows.shadowOf(coldService)
+        assertEquals(ShieldForegroundService.NOTIFICATION_ID, shadowCold.lastForegroundNotificationId)
+        assertTrue(shadowCold.isStoppedBySelf)
+        assertTrue(shadowCold.isForegroundStopped)
+        assertEquals(1, telegramClient.operations.count { it == "initialize" })
+    }
+
+    @Test
+    fun defaultAppContainerRetriesStartIfInitialStartProtectionServiceReturnsFalse() = runBlocking {
+        val settingsRepo = InMemorySettingsRepository(
+            ShieldSettings(protectionEnabled = true, activatedAtEpochSec = 100L),
+        )
+        val telegramClient = FakeTelegramClient()
+        val recordingController = RecordingShieldServiceController(startResult = false)
+
+        installTestContainer(
+            settingsRepository = settingsRepo,
+            telegramClient = telegramClient,
+            serviceController = recordingController,
+        )
+
+        telegramClient.authStateFlow.value = AuthState.Ready(telegramClient.currentUser)
+        testScheduler.runCurrent()
+        assertEquals(1, recordingController.startCalls)
+        assertEquals(0, recordingController.stopCalls)
+
+        // Since initial start returned false (wasAutoStarted stayed false), disabling should not call stop.
+        settingsRepo.setProtectionEnabled(false)
+        testScheduler.runCurrent()
+        assertEquals(1, recordingController.startCalls)
+        assertEquals(0, recordingController.stopCalls)
+
+        // Re-enabling should retry starting the service and succeed when allowed.
+        recordingController.startResult = true
+        settingsRepo.setProtectionEnabled(true)
+        testScheduler.runCurrent()
+        assertEquals(2, recordingController.startCalls)
+        assertEquals(0, recordingController.stopCalls)
     }
 
     private fun installTestContainer(
