@@ -48,7 +48,13 @@ class FakeTelegramClient(
     val getUserCalls: MutableList<Long> = mutableListOf()
     val hasPriorOutgoingCalls: MutableList<Long> = mutableListOf()
     val mutualGroupsCalls: MutableList<Long> = mutableListOf()
+    val submittedPhoneNumbers: MutableList<String> = mutableListOf()
+    val submittedAuthCodes: MutableList<String> = mutableListOf()
+    val submittedPasswords: MutableList<String> = mutableListOf()
 
+    var failNextSubmitPhoneNumber: Throwable? = null
+    var failNextSubmitAuthCode: Throwable? = null
+    var failNextSubmitPassword: Throwable? = null
     var failNextBlockSender: Throwable? = null
     var failNextUnblockSender: Throwable? = null
     var failNextDeleteChat: Throwable? = null
@@ -69,15 +75,30 @@ class FakeTelegramClient(
     }
 
     override suspend fun submitPhoneNumber(phoneNumber: String) {
+        failNextSubmitPhoneNumber?.let { error ->
+            failNextSubmitPhoneNumber = null
+            throw error
+        }
         record("submitPhoneNumber")
+        submittedPhoneNumbers.add(phoneNumber)
     }
 
     override suspend fun submitAuthCode(code: String) {
+        failNextSubmitAuthCode?.let { error ->
+            failNextSubmitAuthCode = null
+            throw error
+        }
         record("submitAuthCode")
+        submittedAuthCodes.add(code)
     }
 
     override suspend fun submitPassword(password: String) {
+        failNextSubmitPassword?.let { error ->
+            failNextSubmitPassword = null
+            throw error
+        }
         record("submitPassword")
+        submittedPasswords.add(password)
     }
 
     override suspend fun logOut() {
