@@ -8,6 +8,10 @@ import com.tgspamshield.data.local.SettingsStore
 import com.tgspamshield.data.local.ShieldDatabase
 import com.tgspamshield.data.repository.RoomAllowlistRepository
 import com.tgspamshield.data.repository.RoomBlockedEventRepository
+import com.tgspamshield.data.repository.InMemorySettingsRepository
+import com.tgspamshield.data.telegram.AuthState
+import com.tgspamshield.data.telegram.TdLibClientImpl
+import com.tgspamshield.data.telegram.TdRawClientFactory
 import com.tgspamshield.di.DefaultAppContainer
 import com.tgspamshield.domain.repository.BlockedEventRepository
 import kotlinx.coroutines.Dispatchers
@@ -102,6 +106,7 @@ class ScaffoldInitializationTest {
                 assertTrue(container.settingsRepository is SettingsStore)
                 assertTrue(container.allowlistRepository is RoomAllowlistRepository)
                 assertTrue(container.blockedEventRepository is RoomBlockedEventRepository)
+                assertTrue(container.telegramClient is TdLibClientImpl)
                 assertTrue(container.database === db)
 
                 withTimeout(5_000L) {
@@ -135,5 +140,24 @@ class ScaffoldInitializationTest {
         )
         assertNotNull(channel)
         assertEquals(NotificationManager.IMPORTANCE_MIN, channel!!.importance)
+    }
+
+    @Test
+    fun tdLibClientInitializeHandlesUnsatisfiedLinkErrorCleanly() = runTest {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val client = TdLibClientImpl(
+            appContext = context,
+            settingsRepository = InMemorySettingsRepository(),
+            externalScope = this,
+            rawClientFactory = TdRawClientFactory { _, _ ->
+                throw UnsatisfiedLinkError("libtdjni.so not found in JVM test")
+            },
+        )
+
+        client.initialize()
+
+        val state = client.authState.value
+        assertTrue(state is AuthState.Error)
+        assertTrue((state as AuthState.Error).message.contains("TDLib native library unavailable"))
     }
 }

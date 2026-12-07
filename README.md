@@ -25,6 +25,11 @@ A lightweight, self-contained **Android companion app** for Telegram that runs q
 - [docs/TDLIB_FLOW.md](docs/TDLIB_FLOW.md) — TDLib auth state machine, event handling, and edge cases.
 - [docs/TASKS.md](docs/TASKS.md) — Phased implementation milestones and acceptance criteria.
 
+## TDLib Dependency & Native Setup
+
+- **Default Setup (JitPack):** Out-of-the-box, the app resolves prebuilt Android TDLib `com.github.tdlibx:td:1.8.56` via JitPack in `app/build.gradle.kts`. This packages precompiled native `libtdjni.so` binaries for all major architectures (`arm64-v8a`, `armeabi-v7a`, `x86`, `x86_64`) automatically.
+- **Optional Local AAR Override:** If you wish to use a custom or self-built TDLib version, drop your `tdlib.aar` (or any `.aar` file) into `app/libs/`. The build configuration automatically detects files matching `app/libs/*.aar` and gives them precedence over the JitPack dependency. (`app/libs/*.aar` is ignored by git via `.gitignore`).
+
 ## Build Configuration (Secrets)
 Copy `local.properties.example` to `local.properties` and provide your Telegram API credentials from [my.telegram.org](https://my.telegram.org):
 

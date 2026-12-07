@@ -1,0 +1,712 @@
+package com.tgspamshield.data.telegram
+
+import android.content.Context
+import android.os.Build
+import com.tgspamshield.BuildConfig
+import com.tgspamshield.domain.model.GroupAddEvent
+import com.tgspamshield.domain.model.IncomingEvent
+import com.tgspamshield.domain.model.PrivateMessageEvent
+import com.tgspamshield.domain.model.UserProfile
+import com.tgspamshield.domain.repository.SettingsRepository
+import java.io.File
+import java.util.Locale
+import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.atomic.AtomicBoolean
+import kotlin.coroutines.resume
+import kotlin.coroutines.resumeWithException
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asSharedFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.suspendCancellableCoroutine
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import org.drinkless.tdlib.TdApi
+
+class TdLibClientImpl(
+    private val appContext: Context,
+    private val settingsRepository: SettingsRepository,
+    private val externalScope: CoroutineScope,
+    private val rawClientFactory: TdRawClientFactory = NativeTdRawClientFactory,
+    private val apiId: Int = BuildConfig.TELEGRAM_API_ID,
+    private val apiHash: String = BuildConfig.TELEGRAM_API_HASH,
+    private val applicationVersion: String = BuildConfig.VERSION_NAME,
+    private val nowEpochSec: () -> Long = { System.currentTimeMillis() / 1000L },
+) : TelegramClient {
+
+    private val initMutex = Mutex()
+    private val stateLock = Any()
+
+    @Volatile
+    private var rawClient: TdRawClient? = null
+
+    @Volatile
+    private var cachedCurrentUser: UserProfile? = null
+
+    private val userCache = ConcurrentHashMap<Long, UserProfile>()
+    private val chatCache = ConcurrentHashMap<Long, TdApi.Chat>()
+
+    private var authGeneration: Long = 0L
+    private var isReadyAndWarmed: Boolean = false
+    private val pendingMessages = ArrayDeque<TdApi.UpdateNewMessage>()
+    private var isDrainingMessages: Boolean = false
+    private var drainingGeneration: Long = -1L
+
+    private val _authState = MutableStateFlow<AuthState>(AuthState.Uninitialized)
+    override val authState: StateFlow<AuthState> = _authState.asStateFlow()
+
+    private val _connectionState = MutableStateFlow(ConnectionState.WAITING_FOR_NETWORK)
+    override val connectionState: StateFlow<ConnectionState> = _connectionState.asStateFlow()
+
+    private val _incomingEvents = MutableSharedFlow<IncomingEvent>(extraBufferCapacity = 256)
+    override val incomingEvents: Flow<IncomingEvent> = _incomingEvents.asSharedFlow()
+
+    override suspend fun initialize() {
+        initMutex.withLock {
+            val currentAuth = _authState.value
+            if (rawClient != null && currentAuth !is AuthState.Closed && currentAuth !is AuthState.Error) {
+                return
+            }
+
+            val earlyUpdates = mutableListOf<TdApi.Object>()
+            var callbacksLive = false
+            val callbackLock = Any()
+
+            val createdClient = try {
+                rawClientFactory.create(
+                    updateHandler = { obj ->
+                        val dispatchImmediately = synchronized(callbackLock) {
+                            if (callbacksLive) {
+                                true
+                            } else {
+                                earlyUpdates.add(obj)
+                                false
+                            }
+                        }
+                        if (dispatchImmediately) {
+                            handleRawUpdate(obj)
+                        }
+                    },
+                    exceptionHandler = ::handleRawException,
+                )
+            } catch (e: UnsatisfiedLinkError) {
+                _authState.value = AuthState.Error("TDLib native library unavailable: ${e.message}")
+                return
+            } catch (e: NoClassDefFoundError) {
+                _authState.value = AuthState.Error("TDLib native library unavailable: ${e.message}")
+                return
+            }
+
+            rawClient = createdClient
+            val bufferedUpdates = synchronized(callbackLock) {
+                callbacksLive = true
+                earlyUpdates.toList().also { earlyUpdates.clear() }
+            }
+            bufferedUpdates.forEach(::handleRawUpdate)
+        }
+    }
+
+    override suspend fun submitPhoneNumber(phoneNumber: String) {
+        sendUnitQuery(TdApi.SetAuthenticationPhoneNumber(phoneNumber.trim(), null))
+    }
+
+    override suspend fun submitAuthCode(code: String) {
+        sendUnitQuery(TdApi.CheckAuthenticationCode(code.trim()))
+    }
+
+    override suspend fun submitPassword(password: String) {
+        sendUnitQuery(TdApi.CheckAuthenticationPassword(password))
+    }
+
+    override suspend fun logOut() {
+        sendUnitQuery(TdApi.LogOut())
+    }
+
+    override suspend fun close() {
+        val client = rawClient
+        if (client != null) {
+            try {
+                sendUnitQueryWithClient(client, TdApi.Close())
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Throwable) {
+                // Best-effort Close()
+            }
+            runCatching { client.close() }
+        }
+        synchronized(stateLock) {
+            resetReadyGateLocked(clearPendingMessages = true)
+            cachedCurrentUser = null
+            userCache.clear()
+            chatCache.clear()
+            rawClient = null
+            _authState.value = AuthState.Closed
+        }
+    }
+
+    override suspend fun getCurrentUser(): UserProfile {
+        cachedCurrentUser?.let { return it }
+        val me = sendQuery<TdApi.User>(TdApi.GetMe()).toUserProfile()
+        cachedCurrentUser = me
+        userCache[me.id] = me
+        return me
+    }
+
+    override suspend fun getContacts(): List<UserProfile> {
+        val users = sendQuery<TdApi.Users>(TdApi.GetContacts())
+        val userIds = users.userIds ?: return emptyList()
+        return buildList {
+            for (userId in userIds) {
+                getUser(userId)?.let(::add)
+            }
+        }
+    }
+
+    override suspend fun getUser(userId: Long): UserProfile? {
+        userCache[userId]?.let { return it }
+        return try {
+            val profile = sendQuery<TdApi.User>(TdApi.GetUser(userId)).toUserProfile()
+            userCache[userId] = profile
+            profile
+        } catch (e: TdLibException) {
+            if (e.code == 400 || e.code == 404) {
+                null
+            } else {
+                throw e
+            }
+        }
+    }
+
+    override suspend fun hasPriorOutgoingMessage(chatId: Long): Boolean {
+        val chat = getOrFetchChat(chatId)
+        if (chat != null && chat.lastReadOutboxMessageId > 0L) {
+            return true
+        }
+        val history = sendQuery<TdApi.Messages>(
+            TdApi.GetChatHistory(
+                /* chatId = */ chatId,
+                /* fromMessageId = */ 0L,
+                /* offset = */ 0,
+                /* limit = */ 20,
+                /* onlyLocal = */ false,
+            ),
+        )
+        return history.messages?.any { it?.isOutgoing == true } == true
+    }
+
+    override suspend fun getGroupsInCommonCount(userId: Long): Int {
+        val chats = sendQuery<TdApi.Chats>(
+            TdApi.GetGroupsInCommon(
+                /* userId = */ userId,
+                /* offsetChatId = */ 0L,
+                /* limit = */ 1,
+            ),
+        )
+        return maxOf(chats.totalCount, chats.chatIds?.size ?: 0)
+    }
+
+    override suspend fun getInvitePrivacyContactsOnly(): Boolean {
+        val rules = sendQuery<TdApi.UserPrivacySettingRules>(
+            TdApi.GetUserPrivacySettingRules(TdApi.UserPrivacySettingAllowChatInvites()),
+        )
+        return rules.isContactsOnlyInvitePrivacy()
+    }
+
+    override suspend fun setInvitePrivacyContactsOnly() {
+        sendUnitQuery(
+            TdApi.SetUserPrivacySettingRules(
+                TdApi.UserPrivacySettingAllowChatInvites(),
+                TdApi.UserPrivacySettingRules(
+                    arrayOf(TdApi.UserPrivacySettingRuleAllowContacts()),
+                ),
+            ),
+        )
+    }
+
+    override suspend fun blockSender(userId: Long) {
+        sendUnitQuery(
+            TdApi.SetMessageSenderBlockList(
+                TdApi.MessageSenderUser(userId),
+                TdApi.BlockListMain(),
+            ),
+        )
+    }
+
+    override suspend fun unblockSender(userId: Long) {
+        sendUnitQuery(
+            TdApi.SetMessageSenderBlockList(
+                TdApi.MessageSenderUser(userId),
+                null,
+            ),
+        )
+    }
+
+    override suspend fun deleteChatLocal(chatId: Long) {
+        try {
+            sendUnitQuery(
+                TdApi.DeleteChatHistory(
+                    /* chatId = */ chatId,
+                    /* removeFromChatList = */ true,
+                    /* revoke = */ false,
+                ),
+            )
+        } catch (e: TdLibException) {
+            val chat = getOrFetchChat(chatId)
+            val isNonPrivateGroup = if (chat != null) {
+                chat.type !is TdApi.ChatTypePrivate
+            } else {
+                chatId < 0L
+            }
+            if (isNonPrivateGroup) {
+                sendUnitQuery(TdApi.DeleteChat(chatId))
+            } else {
+                throw e
+            }
+        }
+    }
+
+    override suspend fun muteAndArchiveChat(chatId: Long) {
+        val settings = buildNotificationSettings(chatId = chatId, muteForSeconds = Int.MAX_VALUE)
+        sendUnitQuery(TdApi.SetChatNotificationSettings(chatId, settings))
+        sendUnitQuery(TdApi.AddChatToList(chatId, TdApi.ChatListArchive()))
+    }
+
+    override suspend fun unmuteAndUnarchiveChat(chatId: Long) {
+        val settings = buildNotificationSettings(chatId = chatId, muteForSeconds = 0)
+        sendUnitQuery(TdApi.SetChatNotificationSettings(chatId, settings))
+        sendUnitQuery(TdApi.AddChatToList(chatId, TdApi.ChatListMain()))
+    }
+
+    override suspend fun leaveChat(chatId: Long) {
+        sendUnitQuery(TdApi.LeaveChat(chatId))
+    }
+
+    private fun handleRawUpdate(update: TdApi.Object) {
+        when (update) {
+            is TdApi.UpdateAuthorizationState -> {
+                val state = update.authorizationState ?: return
+                handleAuthorizationState(state)
+            }
+            is TdApi.UpdateConnectionState -> {
+                update.state?.toDomainConnectionState()?.let { mapped ->
+                    _connectionState.value = mapped
+                }
+            }
+            is TdApi.UpdateUser -> {
+                val user = update.user ?: return
+                val profile = user.toUserProfile()
+                userCache[profile.id] = profile
+                if (cachedCurrentUser?.id == profile.id) {
+                    cachedCurrentUser = profile
+                }
+            }
+            is TdApi.UpdateNewChat -> {
+                val chat = update.chat ?: return
+                chatCache[chat.id] = chat
+            }
+            is TdApi.UpdateChatReadOutbox -> {
+                chatCache.computeIfPresent(update.chatId) { _, existing ->
+                    existing.apply { lastReadOutboxMessageId = update.lastReadOutboxMessageId }
+                }
+            }
+            is TdApi.UpdateNewMessage -> {
+                handleUpdateNewMessage(update)
+            }
+        }
+    }
+
+    private fun handleRawException(throwable: Throwable) {
+        val current = _authState.value
+        if (current is AuthState.Uninitialized || current is AuthState.WaitingTdlibParameters) {
+            val code = (throwable as? TdLibException)?.code
+            val message = (throwable as? TdLibException)?.errorMessage
+                ?: throwable.message
+                ?: "TDLib client error"
+            _authState.value = AuthState.Error(message = message, code = code)
+        }
+    }
+
+    private fun handleAuthorizationState(state: TdApi.AuthorizationState) {
+        when (state) {
+            is TdApi.AuthorizationStateWaitTdlibParameters -> {
+                _authState.value = AuthState.WaitingTdlibParameters
+                val generation = synchronized(stateLock) { authGeneration }
+                externalScope.launch {
+                    sendTdlibParameters(generation)
+                }
+            }
+            is TdApi.AuthorizationStateWaitPhoneNumber -> {
+                synchronized(stateLock) {
+                    resetReadyGateLocked(clearPendingMessages = false)
+                }
+                _authState.value = AuthState.WaitPhoneNumber
+            }
+            is TdApi.AuthorizationStateWaitCode -> {
+                _authState.value = AuthState.WaitCode(
+                    phoneNumber = state.codeInfo?.phoneNumber?.takeIf { it.isNotEmpty() },
+                )
+            }
+            is TdApi.AuthorizationStateWaitPassword -> {
+                _authState.value = AuthState.WaitPassword(
+                    passwordHint = state.passwordHint.orEmpty(),
+                )
+            }
+            is TdApi.AuthorizationStateReady -> {
+                val generation = synchronized(stateLock) {
+                    isReadyAndWarmed = false
+                    ++authGeneration
+                }
+                externalScope.launch {
+                    warmUpAndOpenReadyGate(generation)
+                }
+            }
+            is TdApi.AuthorizationStateLoggingOut -> {
+                synchronized(stateLock) {
+                    resetReadyGateLocked(clearPendingMessages = true)
+                }
+                _authState.value = AuthState.LoggingOut
+            }
+            is TdApi.AuthorizationStateClosing -> {
+                synchronized(stateLock) {
+                    resetReadyGateLocked(clearPendingMessages = true)
+                }
+            }
+            is TdApi.AuthorizationStateClosed -> {
+                synchronized(stateLock) {
+                    resetReadyGateLocked(clearPendingMessages = true)
+                    cachedCurrentUser = null
+                    userCache.clear()
+                    chatCache.clear()
+                    rawClient = null
+                    _authState.value = AuthState.Closed
+                }
+            }
+        }
+    }
+
+    private suspend fun sendTdlibParameters(expectedGeneration: Long) {
+        if (!isCurrentGeneration(expectedGeneration)) return
+        val dbDir = File(appContext.filesDir, "tdlib").apply { mkdirs() }.absolutePath
+        val filesDir = File(appContext.cacheDir, "tdlib_files").apply { mkdirs() }.absolutePath
+        val params = TdApi.SetTdlibParameters(
+            /* useTestDc = */ false,
+            /* databaseDirectory = */ dbDir,
+            /* filesDirectory = */ filesDir,
+            /* databaseEncryptionKey = */ ByteArray(0),
+            /* useFileDatabase = */ false,
+            /* useChatInfoDatabase = */ true,
+            /* useMessageDatabase = */ true,
+            /* useSecretChats = */ false,
+            /* apiId = */ apiId,
+            /* apiHash = */ apiHash,
+            /* systemLanguageCode = */ Locale.getDefault().language.ifBlank { "en" },
+            /* deviceModel = */ Build.MODEL?.takeIf { it.isNotBlank() } ?: "Android",
+            /* systemVersion = */ Build.VERSION.RELEASE?.takeIf { it.isNotBlank() } ?: "Android",
+            /* applicationVersion = */ applicationVersion,
+        )
+        try {
+            sendUnitQuery(params)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: TdLibException) {
+            if (isCurrentGeneration(expectedGeneration)) {
+                _authState.value = AuthState.Error(message = e.errorMessage, code = e.code)
+            }
+        } catch (e: Throwable) {
+            if (isCurrentGeneration(expectedGeneration)) {
+                _authState.value = AuthState.Error(message = e.message ?: "Failed to set TDLib parameters")
+            }
+        }
+    }
+
+    private suspend fun warmUpAndOpenReadyGate(expectedGeneration: Long) {
+        try {
+            if (!isCurrentGeneration(expectedGeneration)) return
+
+            val me = sendQuery<TdApi.User>(TdApi.GetMe()).toUserProfile()
+            if (!isCurrentGeneration(expectedGeneration)) return
+            cachedCurrentUser = me
+            userCache[me.id] = me
+
+            val contacts = sendQuery<TdApi.Users>(TdApi.GetContacts())
+            val contactIds = contacts.userIds ?: LongArray(0)
+            for (userId in contactIds) {
+                if (!isCurrentGeneration(expectedGeneration)) return
+                if (!userCache.containsKey(userId)) {
+                    try {
+                        val profile = sendQuery<TdApi.User>(TdApi.GetUser(userId)).toUserProfile()
+                        if (!isCurrentGeneration(expectedGeneration)) return
+                        userCache[userId] = profile
+                    } catch (e: TdLibException) {
+                        if (e.code != 400 && e.code != 404) {
+                            throw e
+                        }
+                    }
+                }
+            }
+
+            if (!isCurrentGeneration(expectedGeneration)) return
+            if (settingsRepository.getSettings().activatedAtEpochSec == 0L) {
+                settingsRepository.setActivatedAtEpochSec(nowEpochSec())
+            }
+
+            val shouldDrain = synchronized(stateLock) {
+                if (authGeneration != expectedGeneration) {
+                    return
+                }
+                _authState.value = AuthState.Ready(me)
+                isReadyAndWarmed = true
+                if (pendingMessages.isNotEmpty() && !isDrainingMessages) {
+                    isDrainingMessages = true
+                    drainingGeneration = expectedGeneration
+                    true
+                } else {
+                    false
+                }
+            }
+
+            if (shouldDrain) {
+                drainPendingMessages(expectedGeneration)
+            }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: TdLibException) {
+            if (isCurrentGeneration(expectedGeneration)) {
+                _authState.value = AuthState.Error(message = e.errorMessage, code = e.code)
+            }
+        } catch (e: Throwable) {
+            if (isCurrentGeneration(expectedGeneration)) {
+                _authState.value = AuthState.Error(message = e.message ?: "Failed to initialize ready session")
+            }
+        }
+    }
+
+    private fun handleUpdateNewMessage(update: TdApi.UpdateNewMessage) {
+        val generationToDrain: Long? = synchronized(stateLock) {
+            pendingMessages.addLast(update)
+            if (!isReadyAndWarmed || isDrainingMessages) {
+                null
+            } else {
+                isDrainingMessages = true
+                drainingGeneration = authGeneration
+                authGeneration
+            }
+        }
+        if (generationToDrain != null) {
+            externalScope.launch {
+                drainPendingMessages(generationToDrain)
+            }
+        }
+    }
+
+    private suspend fun drainPendingMessages(expectedGeneration: Long) {
+        try {
+            while (true) {
+                val nextUpdate = synchronized(stateLock) {
+                    if (!isReadyAndWarmed || authGeneration != expectedGeneration || pendingMessages.isEmpty()) {
+                        if (drainingGeneration == expectedGeneration) {
+                            isDrainingMessages = false
+                            drainingGeneration = -1L
+                        }
+                        return
+                    }
+                    pendingMessages.removeFirst()
+                }
+
+                try {
+                    processMessageUpdate(nextUpdate, expectedGeneration)
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (_: Throwable) {
+                    // Isolate individual message lookup failures so subsequent buffered messages continue.
+                }
+            }
+        } finally {
+            synchronized(stateLock) {
+                if (drainingGeneration == expectedGeneration) {
+                    isDrainingMessages = false
+                    drainingGeneration = -1L
+                }
+            }
+        }
+    }
+
+    private suspend fun processMessageUpdate(
+        update: TdApi.UpdateNewMessage,
+        expectedGeneration: Long,
+    ) {
+        if (!isCurrentGeneration(expectedGeneration)) return
+        val message = update.message ?: return
+        val chat = getOrFetchChat(message.chatId) ?: return
+        if (!isCurrentGeneration(expectedGeneration)) return
+
+        when (val chatType = chat.type) {
+            is TdApi.ChatTypePrivate -> {
+                val senderUserId = (message.senderId as? TdApi.MessageSenderUser)?.userId ?: return
+                val event = PrivateMessageEvent(
+                    chatId = message.chatId,
+                    messageId = message.id,
+                    senderUserId = senderUserId,
+                    messageEpochSec = message.date.toLong(),
+                    isOutgoing = message.isOutgoing,
+                    messageText = message.content.extractMessageSnippet(),
+                    hasReadOutboxHistory = chat.lastReadOutboxMessageId > 0L,
+                )
+                _incomingEvents.emit(event)
+            }
+            is TdApi.ChatTypeBasicGroup -> {
+                emitGroupAddIfApplicable(message = message, chat = chat)
+            }
+            is TdApi.ChatTypeSupergroup -> {
+                if (chatType.isChannel) return
+                emitGroupAddIfApplicable(message = message, chat = chat)
+            }
+            else -> Unit
+        }
+    }
+
+    private suspend fun emitGroupAddIfApplicable(
+        message: TdApi.Message,
+        chat: TdApi.Chat,
+    ) {
+        val addMembers = message.content as? TdApi.MessageChatAddMembers ?: return
+        val inviterUserId = (message.senderId as? TdApi.MessageSenderUser)?.userId ?: return
+        val addedUserIds = addMembers.memberUserIds?.toList().orEmpty()
+        if (addedUserIds.isEmpty()) return
+
+        val event = GroupAddEvent(
+            chatId = message.chatId,
+            messageId = message.id,
+            inviterUserId = inviterUserId,
+            addedUserIds = addedUserIds,
+            chatTitle = chat.title.orEmpty(),
+            messageEpochSec = message.date.toLong(),
+        )
+        _incomingEvents.emit(event)
+    }
+
+    private suspend fun getOrFetchChat(chatId: Long): TdApi.Chat? {
+        chatCache[chatId]?.let { return it }
+        return try {
+            sendQuery<TdApi.Chat>(TdApi.GetChat(chatId)).also { chat ->
+                chatCache[chat.id] = chat
+            }
+        } catch (e: TdLibException) {
+            if (e.code == 400 || e.code == 404) {
+                null
+            } else {
+                throw e
+            }
+        }
+    }
+
+    private fun buildNotificationSettings(
+        chatId: Long,
+        muteForSeconds: Int,
+    ): TdApi.ChatNotificationSettings {
+        val existing = chatCache[chatId]?.notificationSettings
+        return TdApi.ChatNotificationSettings().apply {
+            useDefaultMuteFor = false
+            muteFor = muteForSeconds
+            if (existing != null) {
+                useDefaultSound = existing.useDefaultSound
+                soundId = existing.soundId
+                useDefaultShowPreview = existing.useDefaultShowPreview
+                showPreview = existing.showPreview
+                useDefaultMuteStories = existing.useDefaultMuteStories
+                muteStories = existing.muteStories
+                useDefaultStorySound = existing.useDefaultStorySound
+                storySoundId = existing.storySoundId
+                useDefaultShowStoryPoster = existing.useDefaultShowStoryPoster
+                showStoryPoster = existing.showStoryPoster
+                useDefaultDisablePinnedMessageNotifications = existing.useDefaultDisablePinnedMessageNotifications
+                disablePinnedMessageNotifications = existing.disablePinnedMessageNotifications
+                useDefaultDisableMentionNotifications = existing.useDefaultDisableMentionNotifications
+                disableMentionNotifications = existing.disableMentionNotifications
+            } else {
+                useDefaultSound = true
+                useDefaultShowPreview = true
+                useDefaultMuteStories = true
+                useDefaultStorySound = true
+                useDefaultShowStoryPoster = true
+                useDefaultDisablePinnedMessageNotifications = true
+                useDefaultDisableMentionNotifications = true
+            }
+        }
+    }
+
+    private fun resetReadyGateLocked(clearPendingMessages: Boolean) {
+        authGeneration++
+        isReadyAndWarmed = false
+        isDrainingMessages = false
+        drainingGeneration = -1L
+        if (clearPendingMessages) {
+            pendingMessages.clear()
+        }
+    }
+
+    private fun isCurrentGeneration(expectedGeneration: Long): Boolean =
+        synchronized(stateLock) { authGeneration == expectedGeneration }
+
+    private suspend inline fun <reified R : TdApi.Object> sendQuery(query: TdApi.Function<*>): R {
+        val client = rawClient ?: throw TdLibException(-1, "TDLib client is not initialized")
+        val result = sendRawObject(client, query)
+        if (result is R) {
+            return result
+        }
+        throw TdLibException(
+            code = -1,
+            errorMessage = "Unexpected TDLib response: ${result::class.java.simpleName}",
+        )
+    }
+
+    private suspend fun sendUnitQuery(query: TdApi.Function<*>) {
+        val client = rawClient ?: throw TdLibException(-1, "TDLib client is not initialized")
+        sendUnitQueryWithClient(client, query)
+    }
+
+    private suspend fun sendUnitQueryWithClient(
+        client: TdRawClient,
+        query: TdApi.Function<*>,
+    ) {
+        sendRawObject(client, query)
+    }
+
+    private suspend fun sendRawObject(
+        client: TdRawClient,
+        query: TdApi.Function<*>,
+    ): TdApi.Object = suspendCancellableCoroutine { continuation ->
+        val completed = AtomicBoolean(false)
+        try {
+            client.send(
+                query = query,
+                onResult = { result ->
+                    if (!completed.compareAndSet(false, true)) return@send
+                    if (result is TdApi.Error) {
+                        continuation.resumeWithException(
+                            TdLibException(
+                                code = result.code,
+                                errorMessage = result.message.orEmpty(),
+                            ),
+                        )
+                    } else {
+                        continuation.resume(result)
+                    }
+                },
+                onException = { ex ->
+                    if (!completed.compareAndSet(false, true)) return@send
+                    continuation.resumeWithException(ex)
+                },
+            )
+        } catch (t: Throwable) {
+            if (completed.compareAndSet(false, true)) {
+                continuation.resumeWithException(t)
+            }
+        }
+    }
+}

@@ -53,14 +53,14 @@ Execute these milestones in order. Each milestone has concrete deliverables and 
 ## Milestone 4: TDLib Integration & Auth Flow
 **Goal:** Concrete `TdLibClientImpl` implementing `TelegramClient` and full Telegram login state machine.
 
-- [ ] Add prebuilt Android TDLib AAR dependency in `app/build.gradle.kts` (with clear README instructions if manual AAR download is needed).
-- [ ] Implement `TdLibClientImpl`:
+- [x] Add prebuilt Android TDLib AAR dependency in `app/build.gradle.kts` (with clear README instructions if manual AAR download is needed).
+- [x] Implement `TdLibClientImpl`:
   - Auth state machine (`WaitTdlibParameters` -> `WaitPhoneNumber` -> `WaitCode` -> `WaitPassword` -> `Ready`).
   - `getMe()`, `getContacts()` cache warm-up, `getUser()`, `getChatHistory()`, `getGroupsInCommon()`.
   - `setMessageSenderBlockList()`, `deleteChat()`, `setChatNotificationSettings()`, `addChatToList()`, `leaveChat()`.
   - Native privacy helper: `getInvitePrivacyContactsOnly()` and `setInvitePrivacyContactsOnly()`.
   - `logOut()` and clean shutdown.
-- [ ] Map `UpdateNewMessage` (private DMs + `MessageChatAddMembers`) into domain `IncomingEvent` Flow.
+- [x] Map `UpdateNewMessage` (private DMs + `MessageChatAddMembers`) into domain `IncomingEvent` Flow.
 
 **Acceptance Criteria:** App compiles with TDLib AAR, connects to Telegram, logs in via Phone + OTP (+ optional 2FA), and receives live `UpdateNewMessage` events.
 
