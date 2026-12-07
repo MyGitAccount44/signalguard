@@ -25,3 +25,10 @@ jobs:
 
       - name: Run tests and build debug
         run: ./gradlew testDebugUnitTest assembleDebug
+
+      - name: Verify R8 release build
+        env:
+          TELEGRAM_API_ID: "123456"
+          TELEGRAM_API_HASH: "0123456789abcdef0123456789abcdef"
+        run: ./gradlew assembleRelease
+
