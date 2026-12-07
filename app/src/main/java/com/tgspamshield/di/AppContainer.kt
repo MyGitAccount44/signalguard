@@ -5,6 +5,7 @@ import com.tgspamshield.data.local.SettingsStore
 import com.tgspamshield.data.local.ShieldDatabase
 import com.tgspamshield.data.repository.RoomAllowlistRepository
 import com.tgspamshield.data.repository.RoomBlockedEventRepository
+import com.tgspamshield.data.telegram.AuthState
 import com.tgspamshield.data.telegram.TdLibClientImpl
 import com.tgspamshield.data.telegram.TelegramClient
 import com.tgspamshield.domain.filter.FilterPipeline
@@ -13,12 +14,15 @@ import com.tgspamshield.domain.processor.EventProcessor
 import com.tgspamshield.domain.repository.AllowlistRepository
 import com.tgspamshield.domain.repository.BlockedEventRepository
 import com.tgspamshield.domain.repository.SettingsRepository
+import com.tgspamshield.service.AndroidShieldServiceController
+import com.tgspamshield.service.ShieldServiceController
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.launch
 
 interface AppContainer {
@@ -32,6 +36,7 @@ interface AppContainer {
     val filterPipeline: FilterPipeline
     val actionThrottler: ActionThrottler
     val eventProcessor: EventProcessor
+    val serviceController: ShieldServiceController
     fun close()
 }
 
@@ -46,6 +51,7 @@ class DefaultAppContainer(
     override val filterPipeline: FilterPipeline = FilterPipeline(),
     override val actionThrottler: ActionThrottler = ActionThrottler(),
     eventProcessorOverride: EventProcessor? = null,
+    serviceControllerOverride: ShieldServiceController? = null,
 ) : AppContainer {
     override val appContext: Context = context.applicationContext
     override val applicationScope: CoroutineScope = CoroutineScope(SupervisorJob() + mainDispatcher)
@@ -81,6 +87,9 @@ class DefaultAppContainer(
         actionThrottler = actionThrottler,
     )
 
+    override val serviceController: ShieldServiceController =
+        serviceControllerOverride ?: AndroidShieldServiceController(appContext)
+
     init {
         applicationScope.launch {
             try {
@@ -89,6 +98,27 @@ class DefaultAppContainer(
                 throw e
             } catch (_: Throwable) {
                 // Ignore close race if container is closed immediately during startup in tests
+            }
+        }
+        applicationScope.launch {
+            var wasAutoStarted = false
+            combine(
+                this@DefaultAppContainer.telegramClient.authState,
+                this@DefaultAppContainer.settingsRepository.settings,
+            ) { authState, settings ->
+                authState to settings
+            }.collect { (authState, settings) ->
+                if (authState is AuthState.Ready && settings.protectionEnabled) {
+                    if (!wasAutoStarted && serviceController.startProtectionService()) {
+                        wasAutoStarted = true
+                    }
+                } else if (
+                    wasAutoStarted &&
+                    (!settings.protectionEnabled || authState is AuthState.LoggingOut || authState is AuthState.Closed)
+                ) {
+                    wasAutoStarted = false
+                    serviceController.stopProtectionService()
+                }
             }
         }
     }
