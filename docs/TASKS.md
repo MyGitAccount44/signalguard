@@ -81,10 +81,10 @@ Execute these milestones in order. Each milestone has concrete deliverables and 
 ## Milestone 6: Jetpack Compose UI (Material 3)
 **Goal:** Clean, intuitive UI suitable for non-technical friends & family.
 
-- [ ] **Onboarding & Auth screens:** Welcome, Phone input, OTP input, 2FA password input, Setup Checklist (Notification permission, Battery optimization exemption, 1-tap Native Invite Privacy toggle, Mode picker).
-- [ ] **Dashboard screen:** Connection status pill, Master On/Off switch, Enforcement Mode selector, weekly/total stats, battery optimization warning banner.
-- [ ] **Blocked Log screen:** Event cards with sender info, snippet, timestamp, action badge, **Unblock & Allow** button, and **Clear Log** button.
-- [ ] **Settings screen:** Mutual group toggle, Group protection toggles, Native Invite Privacy status/button, Local Allowlist management screen, Account info & Log Out.
+- [x] **Onboarding & Auth screens:** Welcome, Phone input, OTP input, 2FA password input, Setup Checklist (Notification permission, Battery optimization exemption, 1-tap Native Invite Privacy toggle, Mode picker).
+- [x] **Dashboard screen:** Connection status pill, Master On/Off switch, Enforcement Mode selector, weekly/total stats, battery optimization warning banner.
+- [x] **Blocked Log screen:** Event cards with sender info, snippet, timestamp, action badge, **Unblock & Allow** button, and **Clear Log** button.
+- [x] **Settings screen:** Mutual group toggle, Group protection toggles, Native Invite Privacy status/button, Local Allowlist management screen, Account info & Log Out.
 
 **Acceptance Criteria:** Full end-to-end flow works smoothly on a physical Android device or emulator.
 
