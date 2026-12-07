@@ -41,10 +41,10 @@ Execute these milestones in order. Each milestone has concrete deliverables and 
 ## Milestone 3: Persistence Layer (Room + DataStore)
 **Goal:** Local storage for settings, blocked event log (with 30-day / 500-row pruning), and local allowlist.
 
-- [ ] Implement `ShieldDatabase`, `BlockedEventEntity`, `BlockedEventDao` (including prune query).
-- [ ] Implement `LocalAllowlistEntity`, `LocalAllowlistDao`.
-- [ ] Implement `SettingsStore` backed by Jetpack DataStore (`Preferences`).
-- [ ] Wire persistence into `EventProcessor` and add unit tests for pruning and `Unblock & Allow` ordering.
+- [x] Implement `ShieldDatabase`, `BlockedEventEntity`, `BlockedEventDao` (including prune query).
+- [x] Implement `LocalAllowlistEntity`, `LocalAllowlistDao`.
+- [x] Implement `SettingsStore` backed by Jetpack DataStore (`Preferences`).
+- [x] Wire persistence into `EventProcessor` and add unit tests for pruning and `Unblock & Allow` ordering.
 
 **Acceptance Criteria:** Persistence unit tests pass; pruning respects 30-day and 500-entry caps.
 
