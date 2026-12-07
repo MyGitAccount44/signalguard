@@ -69,10 +69,10 @@ Execute these milestones in order. Each milestone has concrete deliverables and 
 ## Milestone 5: Foreground Service & Reliability
 **Goal:** Reliable background operation across screen-off, app swipe-away, and phone reboots.
 
-- [ ] Implement `ShieldForegroundService` (`START_STICKY`, `IMPORTANCE_MIN` notification channel, `specialUse` FGS declaration).
-- [ ] Implement `BootCompletedReceiver` (`BOOT_COMPLETED`, `MY_PACKAGE_REPLACED`).
-- [ ] Add periodic log pruning (once per 24h while service runs).
-- [ ] Add battery optimization status checker helper.
+- [x] Implement `ShieldForegroundService` (`START_STICKY`, `IMPORTANCE_MIN` notification channel, `specialUse` FGS declaration).
+- [x] Implement `BootCompletedReceiver` (`BOOT_COMPLETED`, `MY_PACKAGE_REPLACED`).
+- [x] Add periodic log pruning (once per 24h while service runs).
+- [x] Add battery optimization status checker helper.
 
 **Acceptance Criteria:** Service stays alive in background, survives app swipe-away, and restarts on device reboot when protection is enabled.
 
