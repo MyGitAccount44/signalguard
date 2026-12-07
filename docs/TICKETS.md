@@ -34,6 +34,11 @@
 | `M4-ALL` | `#32..#40` / `PR #41` | M4 | `flash_lite` / `flash` / `inherit` | `dev` + `qa` | `T-401..T-404`: TDLib `1.8.56` AAR (`libtdjni.so` 4 ABIs), `TdRawClient` seam, `TdLibClientImpl` auth/warm-up/flow/mutations, 86 tests (`BUG-401` #37 fixed) | Merged (`PR #41`) |
 | `M5-ALL` | `#42..#52` / `PR #53` | M5 | `flash_lite` / `flash` | `dev` + `qa` | `T-501..T-505`: `ShieldForegroundService` (API 34+ `specialUse`, `START_STICKY`, 24h prune), `BootCompletedReceiver`, `BatteryOptimizationHelper`, 107 tests (`BUG-501` #52 fixed) | Merged (`PR #53`) |
 | `M6-ALL` | `#54..#60` / `PR #61..#68` | M6 | `flash_lite` / `flash` | `dev` + `qa` | `T-601..T-607`: M3 Compose Auth/Onboarding, Dashboard, Blocked Log, Settings/Allowlist, Nav shell, 134 tests | Merged (`PR #68`) |
+| `T-701` | `#70` (fixes `#69`) | M7 | `flash` | `dev_worker` | Fix `BUG-601`: atomic logout reset (`activatedAtEpochSec`/`lastProcessedMessageEpochSec`/`onboardingCompleted`) + strip TDLib `READ/WRITE_EXTERNAL_STORAGE` | In Progress |
+| `T-702` | `#71` | M7 | `flash` | `dev_worker` | Release signing (`keystore.properties` + env fallbacks), R8 shrinking (`isMinifyEnabled`/`isShrinkResources`), TDLib JNI/Room/Coroutines ProGuard rules | In Progress |
+| `T-703` | `#72` | M7 | `flash_lite` | `dev_worker` | `keystore.properties.example`, CI R8 `assembleRelease` gate, `docs/RELEASE_AND_SIDELOAD.md` & `README.md` sideload/burn-in guide | In Progress |
+| `T-704` | `#73` | M7 | `flash` | `dev_worker` | Full-stack `EndToEndScenarioTest` (48h Shadow 0-FP, Block+Burst+Unblock, Archive+Unblock, Group Auto-Leave, Logout/Re-Login `#69`) | Queued |
+| `T-705` | `#74` | M7 | `flash` | `qa_worker` | Full M7 QA audit, unit/lint suite, signed R8 APK binary audit (`apksigner`, `aapt2`, `libtdjni.so`, `apkanalyzer`), credential fail-fast check | Queued |
 
 ## Bug Tracker (`BUG-*` synced with GitHub Issues)
 | Bug ID | GH Issue | Milestone | Found By | Summary | Status |
