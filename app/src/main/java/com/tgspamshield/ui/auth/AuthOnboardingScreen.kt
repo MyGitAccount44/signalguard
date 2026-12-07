@@ -119,6 +119,7 @@ fun AuthOnboardingRoute(
         },
         onRequestBatteryExemption = onRequestBatteryExemptionOverride ?: {
             BatteryOptimizationHelper.requestExemption(context)
+            Unit
         },
         onEnableInvitePrivacy = viewModel::enableInvitePrivacyContactsOnly,
         onSelectEnforcementMode = viewModel::selectEnforcementMode,
