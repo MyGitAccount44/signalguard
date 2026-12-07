@@ -153,4 +153,25 @@ class InMemoryRepositoriesTest {
         assertTrue(repo.getAll().isEmpty())
         assertTrue(repo.observeAll().first().isEmpty())
     }
+
+    @Test
+    fun blockedEventRepositoryObserveTotalAndCountSinceAreAccurate() = runTest {
+        val repo = InMemoryBlockedEventRepository()
+        assertEquals(0, repo.observeTotalCount().first())
+        assertEquals(0, repo.observeCountSince(0L).first())
+
+        repo.insert(sampleBlockedEvent(senderUserId = 1L, createdAtEpochMs = 1_000L))
+        repo.insert(sampleBlockedEvent(senderUserId = 2L, createdAtEpochMs = 2_000L))
+        repo.insert(sampleBlockedEvent(senderUserId = 3L, createdAtEpochMs = 3_000L))
+
+        assertEquals(3, repo.observeTotalCount().first())
+        assertEquals(3, repo.observeCountSince(1_000L).first())
+        assertEquals(2, repo.observeCountSince(2_000L).first())
+        assertEquals(1, repo.observeCountSince(2_001L).first())
+        assertEquals(0, repo.observeCountSince(3_001L).first())
+
+        repo.clearAll()
+        assertEquals(0, repo.observeTotalCount().first())
+        assertEquals(0, repo.observeCountSince(0L).first())
+    }
 }
