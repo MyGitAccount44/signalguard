@@ -130,4 +130,11 @@ dependencies {
     testImplementation(libs.kotlinx.coroutines.test)
     testImplementation(libs.robolectric)
     testImplementation(libs.androidx.test.core.ktx)
+
+    val localTdLibAars = fileTree("libs") { include("*.aar") }
+    if (!localTdLibAars.isEmpty) {
+        implementation(localTdLibAars)
+    } else {
+        implementation(libs.tdlib)
+    }
 }
