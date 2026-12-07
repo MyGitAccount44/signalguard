@@ -982,4 +982,308 @@ class TdLibClientImplTest {
 
         processorJob.cancel()
     }
+
+    @Test
+    fun reinitializeAfterCloseAndAuthorizationStateClosedCreatesFreshSessionAndReachesReady() = runTest {
+        val fakeRaw = FakeTdRawClient()
+        val settingsRepo = InMemorySettingsRepository(ShieldSettings(activatedAtEpochSec = 1_700_000_000L))
+        val client = createClient(fakeRaw = fakeRaw, settingsRepo = settingsRepo)
+
+        val firstUser = tdUser(id = 1001L, firstName = "FirstSession")
+        val secondUser = tdUser(id = 2002L, firstName = "SecondSession")
+        val thirdUser = tdUser(id = 3003L, firstName = "ThirdSession")
+
+        var activeUser = firstUser
+        fakeRaw.registerHandler<TdApi.GetMe> { activeUser }
+        fakeRaw.registerHandler<TdApi.GetContacts> { TdApi.Users(0, LongArray(0)) }
+
+        client.initialize()
+        assertEquals(1, fakeRaw.createCount)
+        fakeRaw.pushUpdate(TdApi.UpdateAuthorizationState(TdApi.AuthorizationStateReady()))
+        advanceUntilIdle()
+        assertEquals(1001L, (client.authState.value as AuthState.Ready).currentUser?.id)
+
+        // 1. Explicit close() followed by initialize()
+        client.close()
+        assertEquals(AuthState.Closed, client.authState.value)
+
+        activeUser = secondUser
+        fakeRaw.clearSentQueries()
+        client.initialize()
+        assertEquals(2, fakeRaw.createCount)
+        assertFalse(fakeRaw.isClosed)
+
+        fakeRaw.pushUpdate(TdApi.UpdateAuthorizationState(TdApi.AuthorizationStateWaitTdlibParameters()))
+        advanceUntilIdle()
+        assertEquals(1, fakeRaw.queriesOfType<TdApi.SetTdlibParameters>().size)
+
+        fakeRaw.pushUpdate(TdApi.UpdateAuthorizationState(TdApi.AuthorizationStateReady()))
+        advanceUntilIdle()
+        assertEquals(2002L, (client.authState.value as AuthState.Ready).currentUser?.id)
+        assertEquals(2002L, client.getCurrentUser().id)
+
+        // 2. Asynchronous AuthorizationStateClosed from TDLib followed by initialize()
+        fakeRaw.pushUpdate(TdApi.UpdateAuthorizationState(TdApi.AuthorizationStateClosed()))
+        assertEquals(AuthState.Closed, client.authState.value)
+
+        activeUser = thirdUser
+        fakeRaw.clearSentQueries()
+        client.initialize()
+        assertEquals(3, fakeRaw.createCount)
+
+        fakeRaw.pushUpdate(TdApi.UpdateAuthorizationState(TdApi.AuthorizationStateWaitTdlibParameters()))
+        advanceUntilIdle()
+        assertEquals(1, fakeRaw.queriesOfType<TdApi.SetTdlibParameters>().size)
+
+        fakeRaw.pushUpdate(TdApi.UpdateAuthorizationState(TdApi.AuthorizationStateReady()))
+        advanceUntilIdle()
+        assertEquals(3003L, (client.authState.value as AuthState.Ready).currentUser?.id)
+        assertEquals(3003L, client.getCurrentUser().id)
+    }
+
+    @Test
+    fun endToEndOfficialAccountsSelfAndPreActivationBypassThroughTdLibClientAndEventProcessor() = runTest {
+        val fakeRaw = FakeTdRawClient()
+        val activatedAt = 1_700_000_000L
+        val settingsRepo = InMemorySettingsRepository(
+            ShieldSettings(
+                protectionEnabled = true,
+                enforcementMode = EnforcementMode.BLOCK_AND_DELETE,
+                allowMutualGroupMembers = false,
+                activatedAtEpochSec = activatedAt,
+            ),
+        )
+        val allowlistRepo = InMemoryAllowlistRepository()
+        val blockedEventRepo = InMemoryBlockedEventRepository()
+        val client = createClient(
+            fakeRaw = fakeRaw,
+            settingsRepo = settingsRepo,
+            nowEpochSec = { activatedAt },
+        )
+
+        val selfUser = tdUser(id = 1001L, firstName = "Self")
+        val tgCodesUser = tdUser(id = 777000L, firstName = "Telegram")
+        val tgSupportIdUser = tdUser(id = 42777L, firstName = "Telegram Support", isSupport = true)
+        val customSupportUser = tdUser(id = 9002L, firstName = "Support Agent", isSupport = true)
+        val preActivationStranger = tdUser(id = 9003L, firstName = "Old Stranger")
+
+        fakeRaw.registerHandler<TdApi.GetMe> { selfUser }
+        fakeRaw.registerHandler<TdApi.GetContacts> { TdApi.Users(0, LongArray(0)) }
+        fakeRaw.registerHandler<TdApi.GetUser> { query ->
+            when (query.userId) {
+                1001L -> selfUser
+                777000L -> tgCodesUser
+                42777L -> tgSupportIdUser
+                9002L -> customSupportUser
+                9003L -> preActivationStranger
+                else -> TdApi.Error(404, "Not found")
+            }
+        }
+        fakeRaw.registerHandler<TdApi.GetChat> { query ->
+            tdChat(id = query.chatId, type = TdApi.ChatTypePrivate(query.chatId))
+        }
+        fakeRaw.registerHandler<TdApi.GetChatHistory> {
+            TdApi.Messages(0, emptyArray())
+        }
+
+        val throttler = ActionThrottler(
+            dedupWindowMs = 30_000L,
+            nowEpochMs = { testScheduler.currentTime },
+            jitterDelayMsProvider = { 0L },
+        )
+        val processor = EventProcessor(
+            telegramClient = client,
+            settingsRepository = settingsRepo,
+            allowlistRepository = allowlistRepo,
+            blockedEventRepository = blockedEventRepo,
+            filterPipeline = FilterPipeline(),
+            actionThrottler = throttler,
+            nowEpochMs = { 1_700_000_500_000L },
+        )
+
+        val processorJob = processor.start(this)
+        advanceUntilIdle()
+
+        client.initialize()
+        fakeRaw.pushUpdate(TdApi.UpdateAuthorizationState(TdApi.AuthorizationStateReady()))
+        advanceUntilIdle()
+        fakeRaw.clearSentQueries()
+
+        // 777000 (Telegram login codes)
+        fakeRaw.pushUpdate(
+            TdApi.UpdateNewMessage(
+                tdMessage(id = 1L, chatId = 777000L, senderUserId = 777000L, date = (activatedAt + 10L).toInt()),
+            ),
+        )
+        // 42777 (Telegram support)
+        fakeRaw.pushUpdate(
+            TdApi.UpdateNewMessage(
+                tdMessage(id = 2L, chatId = 42777L, senderUserId = 42777L, date = (activatedAt + 11L).toInt()),
+            ),
+        )
+        // Custom support account (isSupport == true)
+        fakeRaw.pushUpdate(
+            TdApi.UpdateNewMessage(
+                tdMessage(id = 3L, chatId = 9002L, senderUserId = 9002L, date = (activatedAt + 12L).toInt()),
+            ),
+        )
+        // Self (Saved Messages)
+        fakeRaw.pushUpdate(
+            TdApi.UpdateNewMessage(
+                tdMessage(id = 4L, chatId = 1001L, senderUserId = 1001L, date = (activatedAt + 13L).toInt()),
+            ),
+        )
+        // Pre-activation unread stranger message
+        fakeRaw.pushUpdate(
+            TdApi.UpdateNewMessage(
+                tdMessage(id = 5L, chatId = 9003L, senderUserId = 9003L, date = (activatedAt - 1L).toInt()),
+            ),
+        )
+        advanceUntilIdle()
+
+        assertTrue(fakeRaw.queriesOfType<TdApi.SetMessageSenderBlockList>().isEmpty())
+        assertTrue(fakeRaw.queriesOfType<TdApi.DeleteChatHistory>().isEmpty())
+        assertTrue(fakeRaw.queriesOfType<TdApi.DeleteChat>().isEmpty())
+        assertTrue(fakeRaw.queriesOfType<TdApi.SetChatNotificationSettings>().isEmpty())
+        assertTrue(fakeRaw.queriesOfType<TdApi.AddChatToList>().isEmpty())
+        assertTrue(fakeRaw.queriesOfType<TdApi.LeaveChat>().isEmpty())
+        assertTrue(blockedEventRepo.getAll().isEmpty())
+
+        processorJob.cancel()
+    }
+
+    @Test
+    fun endToEndStrangerGroupInviteAutoLeavesAndDeletesAndAllowsContactInviter() = runTest {
+        val fakeRaw = FakeTdRawClient()
+        val activatedAt = 1_700_000_000L
+        val settingsRepo = InMemorySettingsRepository(
+            ShieldSettings(
+                protectionEnabled = true,
+                enforcementMode = EnforcementMode.BLOCK_AND_DELETE,
+                autoLeaveStrangerGroups = true,
+                blockStrangerGroupInviter = true,
+                activatedAtEpochSec = activatedAt,
+            ),
+        )
+        val allowlistRepo = InMemoryAllowlistRepository()
+        val blockedEventRepo = InMemoryBlockedEventRepository()
+        val client = createClient(
+            fakeRaw = fakeRaw,
+            settingsRepo = settingsRepo,
+            nowEpochSec = { activatedAt },
+        )
+
+        val selfUser = tdUser(id = 1001L, firstName = "Self")
+        val contactInviter = tdUser(id = 200L, firstName = "Friend", isContact = true)
+        val strangerInviter = tdUser(
+            id = 9500L,
+            firstName = "Spam",
+            lastName = "Inviter",
+            activeUsernames = arrayOf("group_spammer"),
+            isContact = false,
+        )
+
+        fakeRaw.registerHandler<TdApi.GetMe> { selfUser }
+        fakeRaw.registerHandler<TdApi.GetContacts> { TdApi.Users(1, longArrayOf(200L)) }
+        fakeRaw.registerHandler<TdApi.GetUser> { query ->
+            when (query.userId) {
+                1001L -> selfUser
+                200L -> contactInviter
+                9500L -> strangerInviter
+                else -> TdApi.Error(404, "Not found")
+            }
+        }
+
+        val throttler = ActionThrottler(
+            dedupWindowMs = 30_000L,
+            nowEpochMs = { testScheduler.currentTime },
+            jitterDelayMsProvider = { 0L },
+        )
+        val processor = EventProcessor(
+            telegramClient = client,
+            settingsRepository = settingsRepo,
+            allowlistRepository = allowlistRepo,
+            blockedEventRepository = blockedEventRepo,
+            filterPipeline = FilterPipeline(),
+            actionThrottler = throttler,
+            nowEpochMs = { 1_700_000_600_000L },
+        )
+
+        val processorJob = processor.start(this)
+        advanceUntilIdle()
+
+        client.initialize()
+        fakeRaw.pushUpdate(TdApi.UpdateAuthorizationState(TdApi.AuthorizationStateReady()))
+        advanceUntilIdle()
+
+        fakeRaw.pushUpdate(
+            TdApi.UpdateNewChat(
+                tdChat(id = -100555L, type = TdApi.ChatTypeSupergroup(555L, false), title = "Crypto Pump Group"),
+            ),
+        )
+        fakeRaw.pushUpdate(
+            TdApi.UpdateNewChat(
+                tdChat(id = -100666L, type = TdApi.ChatTypeBasicGroup(666L), title = "Friends Trip"),
+            ),
+        )
+        fakeRaw.clearSentQueries()
+
+        // 1. Added by stranger -> leaveChat + deleteChatHistory(revoke = false) + block inviter + log LEFT_GROUP
+        fakeRaw.pushUpdate(
+            TdApi.UpdateNewMessage(
+                tdMessage(
+                    id = 701L,
+                    chatId = -100555L,
+                    senderUserId = 9500L,
+                    date = (activatedAt + 15L).toInt(),
+                    content = TdApi.MessageChatAddMembers(longArrayOf(1001L)),
+                ),
+            ),
+        )
+        advanceUntilIdle()
+
+        val leaveQueries = fakeRaw.queriesOfType<TdApi.LeaveChat>()
+        assertEquals(1, leaveQueries.size)
+        assertEquals(-100555L, leaveQueries.single().chatId)
+
+        val deleteQueries = fakeRaw.queriesOfType<TdApi.DeleteChatHistory>()
+        assertEquals(1, deleteQueries.size)
+        assertEquals(-100555L, deleteQueries.single().chatId)
+        assertTrue(deleteQueries.single().removeFromChatList)
+        assertFalse(deleteQueries.single().revoke)
+
+        val blockQueries = fakeRaw.queriesOfType<TdApi.SetMessageSenderBlockList>()
+        assertEquals(1, blockQueries.size)
+        assertEquals(9500L, (blockQueries.single().senderId as TdApi.MessageSenderUser).userId)
+        assertTrue(blockQueries.single().blockList is TdApi.BlockListMain)
+
+        val logged = blockedEventRepo.getAll()
+        assertEquals(1, logged.size)
+        assertEquals(ActionTaken.LEFT_GROUP, logged.single().actionTaken)
+        assertEquals("Crypto Pump Group", logged.single().chatTitle)
+        assertEquals(9500L, logged.single().senderUserId)
+
+        // 2. Added by contact -> allowed with zero mutations
+        fakeRaw.clearSentQueries()
+        fakeRaw.pushUpdate(
+            TdApi.UpdateNewMessage(
+                tdMessage(
+                    id = 702L,
+                    chatId = -100666L,
+                    senderUserId = 200L,
+                    date = (activatedAt + 20L).toInt(),
+                    content = TdApi.MessageChatAddMembers(longArrayOf(1001L)),
+                ),
+            ),
+        )
+        advanceUntilIdle()
+
+        assertTrue(fakeRaw.queriesOfType<TdApi.LeaveChat>().isEmpty())
+        assertTrue(fakeRaw.queriesOfType<TdApi.DeleteChatHistory>().isEmpty())
+        assertTrue(fakeRaw.queriesOfType<TdApi.DeleteChat>().isEmpty())
+        assertTrue(fakeRaw.queriesOfType<TdApi.SetMessageSenderBlockList>().isEmpty())
+        assertEquals(1, blockedEventRepo.getAll().size)
+
+        processorJob.cancel()
+    }
 }
