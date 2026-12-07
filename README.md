@@ -24,6 +24,7 @@ A lightweight, self-contained **Android companion app** for Telegram that runs q
 - [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) — Package architecture, data models, DI, and Android lifecycle.
 - [docs/TDLIB_FLOW.md](docs/TDLIB_FLOW.md) — TDLib auth state machine, event handling, and edge cases.
 - [docs/TASKS.md](docs/TASKS.md) — Phased implementation milestones and acceptance criteria.
+- [docs/RELEASE_AND_SIDELOAD.md](docs/RELEASE_AND_SIDELOAD.md) — Keystore template setup, CI R8 release verification, sideloading guide, and live burn-in / QA checklist.
 
 ## TDLib Dependency & Native Setup
 
@@ -39,3 +40,10 @@ TELEGRAM_API_HASH=0123456789abcdef0123456789abcdef
 ```
 
 Never commit `local.properties` or signing keystores to git.
+
+## Release APK Build & Sideloading
+To build a signed R8 release APK for distribution and sideloading:
+1. Copy `keystore.properties.example` to `keystore.properties` and configure your signing keys.
+2. Run `./gradlew assembleRelease` to compile the optimized signed APK at `app/build/outputs/apk/release/app-release.apk`.
+3. For comprehensive steps on keystore generation, signature verification, sideloading for friends & family, and physical-phone live burn-in / secondary-account QA, see [docs/RELEASE_AND_SIDELOAD.md](docs/RELEASE_AND_SIDELOAD.md).
+

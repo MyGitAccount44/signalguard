@@ -82,6 +82,7 @@ class SettingsScreenTest {
                 autoLeaveStrangerGroups = true,
                 blockStrangerGroupInviter = false,
                 activatedAtEpochSec = 1_735_000_000L,
+                lastProcessedMessageEpochSec = 1_735_000_500L,
                 onboardingCompleted = true,
             ),
         )
@@ -247,6 +248,8 @@ class SettingsScreenTest {
 
         assertEquals(1, serviceController.stopCalls)
         assertFalse(settingsRepository.settings.value.onboardingCompleted)
+        assertEquals(0L, settingsRepository.settings.value.activatedAtEpochSec)
+        assertEquals(0L, settingsRepository.settings.value.lastProcessedMessageEpochSec)
         assertTrue(fakeTelegramClient.callRecords.any { it.method == "logOut" })
     }
 

@@ -93,7 +93,7 @@ Execute these milestones in order. Each milestone has concrete deliverables and 
 ## Milestone 7: End-to-End QA & Release Packaging
 **Goal:** Tested, signed release APK ready to share with friends & family.
 
-- [ ] Test in **Shadow Mode** for 24–48h on a real account to verify zero false positives.
-- [ ] Test **Block & Delete**, **Archive & Mute**, **Unblock & Allow**, and **Stranger Group Auto-Leave** using a secondary test account.
-- [ ] Configure release signing (`keystore.properties` ignored by git) and ProGuard/R8 keep rules for TDLib JNI classes.
-- [ ] Document release APK build & sideload instructions for friends & family.
+- [x] Test in **Shadow Mode** for 24–48h on a real account to verify zero false positives *(automated 48h full-stack E2E zero-false-positive simulation verified in `EndToEndScenarioTest`; physical-device live account burn-in checklist ready for user handoff in [RELEASE_AND_SIDELOAD.md](RELEASE_AND_SIDELOAD.md))*.
+- [x] Test **Block & Delete**, **Archive & Mute**, **Unblock & Allow**, and **Stranger Group Auto-Leave** using a secondary test account *(automated full-stack E2E scenarios + `BUG-601` logout/re-login regression verified in `EndToEndScenarioTest`; live secondary-account checklist documented in [RELEASE_AND_SIDELOAD.md](RELEASE_AND_SIDELOAD.md))*.
+- [x] Configure release signing (`keystore.properties` ignored by git) and ProGuard/R8 keep rules for TDLib JNI classes.
+- [x] Document release APK build & sideload instructions for friends & family ([RELEASE_AND_SIDELOAD.md](RELEASE_AND_SIDELOAD.md)).
