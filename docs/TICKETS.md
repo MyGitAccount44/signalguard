@@ -19,7 +19,7 @@
 | :--- | :--- | :--- | :--- | :--- |
 | M1: Scaffold & Build Config | `milestone-1` | Merged to `main` | PASS (`9a77f39`) | `9a77f39` |
 | M2: Pure Kotlin Filter Engine | `milestone-2` | Merged to `main` | PASS (`48/48` tests) | `PR #15` (`c0b4d7f`) |
-| M3: Persistence (Room + DataStore) | `milestone-3` | In Progress | Pending | - |
+| M3: Persistence (Room + DataStore) | `milestone-3` | QA Passed (`68/68` tests) | Pending | `PR #31` |
 | M4: TDLib Integration & Auth Flow | `milestone-4` | Pending | Pending | - |
 | M5: Foreground Service & Reliability | `milestone-5` | Pending | Pending | - |
 | M6: Jetpack Compose UI (M3) | `milestone-6` | Pending | Pending | - |
