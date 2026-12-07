@@ -113,6 +113,13 @@ class SettingsStore(
         }
     }
 
+    override suspend fun setOnboardingCompleted(completed: Boolean) {
+        dataStore.edit { prefs ->
+            prefs[KEY_ONBOARDING_COMPLETED] = completed
+            _settings.value = prefs.toShieldSettings()
+        }
+    }
+
     override suspend fun updateSettings(transform: (ShieldSettings) -> ShieldSettings) {
         dataStore.edit { prefs ->
             val current = prefs.toShieldSettings()
@@ -135,6 +142,7 @@ class SettingsStore(
             blockStrangerGroupInviter = this[KEY_BLOCK_STRANGER_GROUP_INVITER] ?: false,
             activatedAtEpochSec = this[KEY_ACTIVATED_AT_EPOCH_SEC] ?: 0L,
             lastProcessedMessageEpochSec = this[KEY_LAST_PROCESSED_MESSAGE_EPOCH_SEC] ?: 0L,
+            onboardingCompleted = this[KEY_ONBOARDING_COMPLETED] ?: false,
         )
     }
 
@@ -146,6 +154,7 @@ class SettingsStore(
         this[KEY_BLOCK_STRANGER_GROUP_INVITER] = settings.blockStrangerGroupInviter
         this[KEY_ACTIVATED_AT_EPOCH_SEC] = settings.activatedAtEpochSec
         this[KEY_LAST_PROCESSED_MESSAGE_EPOCH_SEC] = settings.lastProcessedMessageEpochSec
+        this[KEY_ONBOARDING_COMPLETED] = settings.onboardingCompleted
     }
 
     companion object {
@@ -158,6 +167,7 @@ class SettingsStore(
         private val KEY_BLOCK_STRANGER_GROUP_INVITER = booleanPreferencesKey("block_stranger_group_inviter")
         private val KEY_ACTIVATED_AT_EPOCH_SEC = longPreferencesKey("activated_at_epoch_sec")
         private val KEY_LAST_PROCESSED_MESSAGE_EPOCH_SEC = longPreferencesKey("last_processed_message_epoch_sec")
+        private val KEY_ONBOARDING_COMPLETED = booleanPreferencesKey("onboarding_completed")
 
         private val dataStoreCache = ConcurrentHashMap<String, DataStore<Preferences>>()
 

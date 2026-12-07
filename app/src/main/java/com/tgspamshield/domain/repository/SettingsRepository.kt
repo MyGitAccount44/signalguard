@@ -14,5 +14,6 @@ interface SettingsRepository {
     suspend fun setBlockStrangerGroupInviter(blockInviter: Boolean)
     suspend fun setActivatedAtEpochSec(epochSec: Long)
     suspend fun updateLastProcessedMessageEpochSec(epochSec: Long)
+    suspend fun setOnboardingCompleted(completed: Boolean)
     suspend fun updateSettings(transform: (ShieldSettings) -> ShieldSettings)
 }

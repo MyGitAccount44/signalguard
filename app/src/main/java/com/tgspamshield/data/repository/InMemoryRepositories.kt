@@ -58,6 +58,10 @@ class InMemorySettingsRepository(initial: ShieldSettings = ShieldSettings()) : S
         }
     }
 
+    override suspend fun setOnboardingCompleted(completed: Boolean) {
+        stateFlow.update { it.copy(onboardingCompleted = completed) }
+    }
+
     override suspend fun updateSettings(transform: (ShieldSettings) -> ShieldSettings) {
         stateFlow.update(transform)
     }
