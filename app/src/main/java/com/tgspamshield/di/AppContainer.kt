@@ -5,7 +5,7 @@ import com.tgspamshield.data.local.SettingsStore
 import com.tgspamshield.data.local.ShieldDatabase
 import com.tgspamshield.data.repository.RoomAllowlistRepository
 import com.tgspamshield.data.repository.RoomBlockedEventRepository
-import com.tgspamshield.data.telegram.NoOpTelegramClient
+import com.tgspamshield.data.telegram.TdLibClientImpl
 import com.tgspamshield.data.telegram.TelegramClient
 import com.tgspamshield.domain.filter.FilterPipeline
 import com.tgspamshield.domain.processor.ActionThrottler
@@ -42,7 +42,7 @@ class DefaultAppContainer(
     settingsRepository: SettingsRepository? = null,
     allowlistRepository: AllowlistRepository? = null,
     blockedEventRepository: BlockedEventRepository? = null,
-    override val telegramClient: TelegramClient = NoOpTelegramClient(),
+    telegramClient: TelegramClient? = null,
     override val filterPipeline: FilterPipeline = FilterPipeline(),
     override val actionThrottler: ActionThrottler = ActionThrottler(),
     eventProcessorOverride: EventProcessor? = null,
@@ -66,8 +66,14 @@ class DefaultAppContainer(
     override val blockedEventRepository: BlockedEventRepository =
         blockedEventRepository ?: RoomBlockedEventRepository(this.database.blockedEventDao())
 
+    override val telegramClient: TelegramClient = telegramClient ?: TdLibClientImpl(
+        appContext = appContext,
+        settingsRepository = this.settingsRepository,
+        externalScope = applicationScope,
+    )
+
     override val eventProcessor: EventProcessor = eventProcessorOverride ?: EventProcessor(
-        telegramClient = telegramClient,
+        telegramClient = this.telegramClient,
         settingsRepository = this.settingsRepository,
         allowlistRepository = this.allowlistRepository,
         blockedEventRepository = this.blockedEventRepository,
