@@ -216,7 +216,13 @@ class SettingsViewModel(
             serviceController.stopProtectionService()
 
             try {
-                settingsRepository.setOnboardingCompleted(false)
+                settingsRepository.updateSettings { current ->
+                    current.copy(
+                        onboardingCompleted = false,
+                        activatedAtEpochSec = 0L,
+                        lastProcessedMessageEpochSec = 0L,
+                    )
+                }
             } catch (e: CancellationException) {
                 localState.update { it.copy(isLoggingOut = false) }
                 throw e
