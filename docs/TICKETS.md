@@ -23,7 +23,7 @@
 | M4: TDLib Integration & Auth Flow | `milestone-4` | Merged to `main` | PASS (`86/86` tests + 4 ABIs) | `PR #41` (`07a1e02`) |
 | M5: Foreground Service & Reliability | `milestone-5` | Merged to `main` | PASS (`107/107` tests) | `PR #53` (`d6c67cb`) |
 | M6: Jetpack Compose UI (M3) | `milestone-6` | Merged to `main` | PASS (`134/134` tests) | `PR #68` (`2420b9e`) |
-| M7: E2E QA & Release Packaging | `milestone-7` | In Progress | Pending | - |
+| M7: E2E QA & Release Packaging | `milestone-7` | Ready for Lead Prod-Test | Pending (`139/139` tests + R8 Signed APK) | Milestone PR |
 
 ## Ticket Board
 | ID | GH Issue / PR | Milestone | Tier | Role | Summary | Status |
@@ -34,11 +34,11 @@
 | `M4-ALL` | `#32..#40` / `PR #41` | M4 | `flash_lite` / `flash` / `inherit` | `dev` + `qa` | `T-401..T-404`: TDLib `1.8.56` AAR (`libtdjni.so` 4 ABIs), `TdRawClient` seam, `TdLibClientImpl` auth/warm-up/flow/mutations, 86 tests (`BUG-401` #37 fixed) | Merged (`PR #41`) |
 | `M5-ALL` | `#42..#52` / `PR #53` | M5 | `flash_lite` / `flash` | `dev` + `qa` | `T-501..T-505`: `ShieldForegroundService` (API 34+ `specialUse`, `START_STICKY`, 24h prune), `BootCompletedReceiver`, `BatteryOptimizationHelper`, 107 tests (`BUG-501` #52 fixed) | Merged (`PR #53`) |
 | `M6-ALL` | `#54..#60` / `PR #61..#68` | M6 | `flash_lite` / `flash` | `dev` + `qa` | `T-601..T-607`: M3 Compose Auth/Onboarding, Dashboard, Blocked Log, Settings/Allowlist, Nav shell, 134 tests | Merged (`PR #68`) |
-| `T-701` | `#70` (fixes `#69`) | M7 | `flash` | `dev_worker` | Fix `BUG-601`: atomic logout reset (`activatedAtEpochSec`/`lastProcessedMessageEpochSec`/`onboardingCompleted`) + strip TDLib `READ/WRITE_EXTERNAL_STORAGE` | In Progress |
-| `T-702` | `#71` | M7 | `flash` | `dev_worker` | Release signing (`keystore.properties` + env fallbacks), R8 shrinking (`isMinifyEnabled`/`isShrinkResources`), TDLib JNI/Room/Coroutines ProGuard rules | In Progress |
-| `T-703` | `#72` | M7 | `flash_lite` | `dev_worker` | `keystore.properties.example`, CI R8 `assembleRelease` gate, `docs/RELEASE_AND_SIDELOAD.md` & `README.md` sideload/burn-in guide | In Progress |
-| `T-704` | `#73` | M7 | `flash` | `dev_worker` | Full-stack `EndToEndScenarioTest` (48h Shadow 0-FP, Block+Burst+Unblock, Archive+Unblock, Group Auto-Leave, Logout/Re-Login `#69`) | Queued |
-| `T-705` | `#74` | M7 | `flash` | `qa_worker` | Full M7 QA audit, unit/lint suite, signed R8 APK binary audit (`apksigner`, `aapt2`, `libtdjni.so`, `apkanalyzer`), credential fail-fast check | Queued |
+| `T-701` | `#70` / `PR #76` (fixes `#69`) | M7 | `flash` | `dev_worker` | Fix `BUG-601`: atomic logout reset (`activatedAtEpochSec`/`lastProcessedMessageEpochSec`/`onboardingCompleted`) + strip TDLib `READ/WRITE_EXTERNAL_STORAGE` | Merged (`PR #76`) |
+| `T-702` | `#71` / `PR #77` | M7 | `flash` | `dev_worker` | Release signing (`keystore.properties` + env fallbacks), R8 shrinking (`isMinifyEnabled`/`isShrinkResources`), TDLib JNI/Room/Coroutines ProGuard rules | Merged (`PR #77`) |
+| `T-703` | `#72` / `PR #75` | M7 | `flash_lite` | `dev_worker` | `keystore.properties.example`, CI R8 `assembleRelease` gate, `docs/RELEASE_AND_SIDELOAD.md` & `README.md` sideload/burn-in guide | Merged (`PR #75`) |
+| `T-704` | `#73` / `PR #78` | M7 | `flash` | `dev_worker` | Full-stack `EndToEndScenarioTest` (48h Shadow 0-FP, Block+Burst+Unblock, Archive+Unblock, Group Auto-Leave, Logout/Re-Login `#69`) | Merged (`PR #78`) |
+| `T-705` | `#74` | M7 | `flash` | `qa_worker` | Full M7 QA audit (`139/139` tests, `lintDebug`), signed R8 APK binary audit (`apksigner`, `aapt2`, `libtdjni.so` 4 ABIs, `apkanalyzer`), credential fail-fast check | Verified (`PASS`) |
 
 ## Bug Tracker (`BUG-*` synced with GitHub Issues)
 | Bug ID | GH Issue | Milestone | Found By | Summary | Status |
@@ -48,4 +48,4 @@
 | `BUG-201` | `#16` | M2 | `Lead` (`PR #15` audit) | `SystemAndSelfRule` & `EventProcessor` missing fail-open guard when `currentUserId <= 0L` and official burst `fastBypass` | Closed (`46c18e2`, `PR #18`) |
 | `BUG-401` | `#37` | M4 | `Dev Manager` (`PR #36` diff) | Missing `tdlib = "1.8.56"` entry under `[versions]` in `gradle/libs.versions.toml` | Closed (`bf72a14`, `PR #38`) |
 | `BUG-501` | `#52` | M5 | `qa_worker` (`T-505`) | `StandardTestDispatcher` factory function used as field type instead of `TestDispatcher` in M5 Robolectric tests | Closed (`3be714f`, `PR #51`) |
-| `BUG-601` | `#69` | M6/M7 | `Lead` (`PR #68` audit) | Reset `activatedAtEpochSec` & `lastProcessedMessageEpochSec` on Log Out and strip TDLib AAR legacy storage permissions | Open (Scheduled for M7) |
+| `BUG-601` | `#69` | M6/M7 | `Lead` (`PR #68` audit) | Reset `activatedAtEpochSec` & `lastProcessedMessageEpochSec` on Log Out and strip TDLib AAR legacy storage permissions | Closed (`PR #76`, `PR #78`) |
