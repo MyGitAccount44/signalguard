@@ -14,6 +14,8 @@ import com.tgspamshield.domain.model.EnforcementMode
 import com.tgspamshield.domain.model.ShieldSettings
 import com.tgspamshield.domain.repository.SettingsRepository
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -24,6 +26,7 @@ import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 import java.io.File
 import java.io.IOException
+import java.util.concurrent.ConcurrentHashMap
 
 class SettingsStore(
     private val dataStore: DataStore<Preferences>,
@@ -155,6 +158,24 @@ class SettingsStore(
         private val KEY_BLOCK_STRANGER_GROUP_INVITER = booleanPreferencesKey("block_stranger_group_inviter")
         private val KEY_ACTIVATED_AT_EPOCH_SEC = longPreferencesKey("activated_at_epoch_sec")
         private val KEY_LAST_PROCESSED_MESSAGE_EPOCH_SEC = longPreferencesKey("last_processed_message_epoch_sec")
+
+        private val dataStoreCache = ConcurrentHashMap<String, DataStore<Preferences>>()
+
+        fun getOrCreateDefault(
+            context: Context,
+            collectorScope: CoroutineScope,
+            fileName: String = DEFAULT_FILE_NAME,
+        ): SettingsStore {
+            val file = File(context.applicationContext.filesDir, "datastore/$fileName")
+                .canonicalFile
+                .also { it.parentFile?.mkdirs() }
+            val dataStore = dataStoreCache.computeIfAbsent(file.path) {
+                PreferenceDataStoreFactory.create(
+                    scope = CoroutineScope(SupervisorJob() + Dispatchers.IO),
+                ) { file }
+            }
+            return SettingsStore(dataStore = dataStore, scope = collectorScope)
+        }
 
         fun create(
             context: Context,
