@@ -19,8 +19,8 @@
 | :--- | :--- | :--- | :--- | :--- |
 | M1: Scaffold & Build Config | `milestone-1` | Merged to `main` | PASS (`9a77f39`) | `9a77f39` |
 | M2: Pure Kotlin Filter Engine | `milestone-2` | Merged to `main` | PASS (`48/48` tests) | `PR #15` (`c0b4d7f`) |
-| M3: Persistence (Room + DataStore) | `milestone-3` | In Progress | Pending | - |
-| M4: TDLib Integration & Auth Flow | `milestone-4` | Pending | Pending | - |
+| M3: Persistence (Room + DataStore) | `milestone-3` | Merged to `main` | PASS (`68/68` tests) | `PR #31` (`85dfbb2`) |
+| M4: TDLib Integration & Auth Flow | `milestone-4` | In Progress | Pending | - |
 | M5: Foreground Service & Reliability | `milestone-5` | Pending | Pending | - |
 | M6: Jetpack Compose UI (M3) | `milestone-6` | Pending | Pending | - |
 | M7: E2E QA & Release Packaging | `milestone-7` | Pending | Pending | - |
@@ -30,6 +30,7 @@
 | :--- | :--- | :--- | :--- | :--- | :--- | :--- |
 | `M1-ALL` | `#1..#2` | M1 | `flash_lite` / `flash` | `dev` + `qa` | `T-101..T-108`: Gradle 8.10.2, catalog, BuildConfig secrets, AppContainer/Compose scaffold, CI, QA (`BUG-101`, `BUG-102` fixed) | Merged (`9a77f39`) |
 | `M2-ALL` | `#3..#18` / `PR #15` | M2 | `flash_lite` / `flash` / `inherit` | `dev` + `qa` | `T-201..T-207`: Pure Kotlin models, `TelegramClient` seam, `FilterPipeline` + 9 rules, `ActionThrottler`, `EventProcessor`, 48 JVM tests (`BUG-201` #16 fixed) | Merged (`PR #15`) |
+| `M3-ALL` | `#19..#24` / `PR #25..#31` | M3 | `flash_lite` / `flash` | `dev` + `qa` | `T-301..T-306`: Room `ShieldDatabase` (`blocked_events` + 30d/500-cap prune, `local_allowlist`), DataStore `SettingsStore`, `AppContainer` DI, 68 JVM/Robolectric tests | Merged (`PR #31`) |
 
 ## Bug Tracker (`BUG-*` synced with GitHub Issues)
 | Bug ID | GH Issue | Milestone | Found By | Summary | Status |
