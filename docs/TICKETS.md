@@ -24,6 +24,7 @@
 | M5: Foreground Service & Reliability | `milestone-5` | Merged to `main` | PASS (`107/107` tests) | `PR #53` (`d6c67cb`) |
 | M6: Jetpack Compose UI (M3) | `milestone-6` | Merged to `main` | PASS (`134/134` tests) | `PR #68` (`2420b9e`) |
 | M7: E2E QA & Release Packaging | `milestone-7` | Merged to `main` | PASS (`139/139` tests + R8 Signed APK) | `PR #79` (`4179613`) |
+| M8: Zero-Install GH Actions Release APK | `milestone-8-gh-release` | Ready for Lead PR Review | Pending (`139/139` QA pass) | `PR #82` + Milestone PR |
 
 ## Ticket Board
 | ID | GH Issue / PR | Milestone | Tier | Role | Summary | Status |
@@ -35,6 +36,8 @@
 | `M5-ALL` | `#42..#52` / `PR #53` | M5 | `flash_lite` / `flash` | `dev` + `qa` | `T-501..T-505`: `ShieldForegroundService` (API 34+ `specialUse`, `START_STICKY`, 24h prune), `BootCompletedReceiver`, `BatteryOptimizationHelper`, 107 tests (`BUG-501` #52 fixed) | Merged (`PR #53`) |
 | `M6-ALL` | `#54..#60` / `PR #61..#68` | M6 | `flash_lite` / `flash` | `dev` + `qa` | `T-601..T-607`: M3 Compose Auth/Onboarding, Dashboard, Blocked Log, Settings/Allowlist, Nav shell, 134 tests | Merged (`PR #68`) |
 | `M7-ALL` | `#69..#78` / `PR #79` | M7 | `flash_lite` / `flash` | `dev` + `qa` | `T-701..T-705`: `BUG-601` #69 logout/manifest hardening, R8 TDLib JNI keep rules + signing, full-stack `EndToEndScenarioTest`, sideload guide, 139 tests | Merged (`PR #79`) |
+| `T-801` | `#80` / `PR #82` | M8 | `flash_lite` | `dev_worker` | `.github/workflows/release-apk.yml` (1-click signed APK + keystore bootstrap + GH Release) & Option A Windows docs | Merged (`PR #82`) |
+| `T-802` | `#81` | M8 | `flash` | `qa_worker` | YAML validation, secret-masking/security audit, env-var cross-check, and `139/139` `testDebugUnitTest` check | Verified (`PASS`) |
 
 ## Bug Tracker (`BUG-*` synced with GitHub Issues)
 | Bug ID | GH Issue | Milestone | Found By | Summary | Status |

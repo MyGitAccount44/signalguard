@@ -1,0 +1,210 @@
+name: Build Signed Release APK
+
+on:
+  workflow_dispatch:
+    inputs:
+      version_tag:
+        description: "Optional release tag (e.g. v0.1.0) to publish a GitHub Release"
+        required: false
+        default: ""
+        type: string
+  push:
+    tags:
+      - "v*"
+
+permissions:
+  contents: write
+
+jobs:
+  build-release-apk:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up JDK 21
+        uses: actions/setup-java@v4
+        with:
+          distribution: 'temurin'
+          java-version: '21'
+
+      - name: Setup Gradle
+        uses: gradle/actions/setup-gradle@v4
+
+      - name: Validate required Telegram API secrets
+        env:
+          TELEGRAM_API_ID: ${{ secrets.TELEGRAM_API_ID }}
+          TELEGRAM_API_HASH: ${{ secrets.TELEGRAM_API_HASH }}
+        run: |
+          set -euo pipefail
+          if [ -z "${TELEGRAM_API_ID:-}" ] || [ -z "${TELEGRAM_API_HASH:-}" ]; then
+            {
+              echo "### ❌ Missing Telegram API Secrets"
+              echo ""
+              echo "Please add \`TELEGRAM_API_ID\` and \`TELEGRAM_API_HASH\` under **Settings -> Secrets and variables -> Actions** in your GitHub repository."
+            } >> "$GITHUB_STEP_SUMMARY"
+            echo "::error::Missing TELEGRAM_API_ID or TELEGRAM_API_HASH repository secret."
+            exit 1
+          fi
+          if ! [[ "$TELEGRAM_API_ID" =~ ^[1-9][0-9]*$ ]]; then
+            echo "::error::TELEGRAM_API_ID must be a valid positive integer."
+            exit 1
+          fi
+
+      - name: Prepare release keystore (Zero-install Windows support)
+        env:
+          RAW_KEYSTORE_B64: ${{ secrets.RELEASE_KEYSTORE_BASE64 }}
+          RAW_KEYSTORE_PASSWORD: ${{ secrets.RELEASE_KEYSTORE_PASSWORD }}
+          RAW_KEY_ALIAS: ${{ secrets.RELEASE_KEY_ALIAS }}
+          RAW_KEY_PASSWORD: ${{ secrets.RELEASE_KEY_PASSWORD }}
+        run: |
+          set -euo pipefail
+          KEYSTORE_PATH="$RUNNER_TEMP/release-keystore.jks"
+          EFF_ALIAS="${RAW_KEY_ALIAS:-tg-spam-shield}"
+          UPLOAD_KEYSTORE_BOOTSTRAP="false"
+
+          if [ -n "${RAW_KEYSTORE_B64:-}" ]; then
+            if [ -z "${RAW_KEYSTORE_PASSWORD:-}" ]; then
+              {
+                echo "### ❌ Missing Keystore Password"
+                echo ""
+                echo "\`RELEASE_KEYSTORE_PASSWORD\` secret is required when \`RELEASE_KEYSTORE_BASE64\` is set."
+              } >> "$GITHUB_STEP_SUMMARY"
+              echo "::error::RELEASE_KEYSTORE_PASSWORD secret is required when RELEASE_KEYSTORE_BASE64 is set."
+              exit 1
+            fi
+            printf '%s' "$RAW_KEYSTORE_B64" | tr -d ' \t\r\n' | base64 --decode > "$KEYSTORE_PATH"
+            EFF_STORE_PASS="$RAW_KEYSTORE_PASSWORD"
+            EFF_KEY_PASS="${RAW_KEY_PASSWORD:-$RAW_KEYSTORE_PASSWORD}"
+            UPLOAD_KEYSTORE_BOOTSTRAP="false"
+          else
+            if [ -n "${RAW_KEYSTORE_PASSWORD:-}" ]; then
+              EFF_STORE_PASS="$RAW_KEYSTORE_PASSWORD"
+              EFF_KEY_PASS="${RAW_KEY_PASSWORD:-$RAW_KEYSTORE_PASSWORD}"
+              keytool -genkeypair -v -keystore "$KEYSTORE_PATH" -keyalg RSA -keysize 2048 -validity 10000 -alias "$EFF_ALIAS" -storepass "$EFF_STORE_PASS" -keypass "$EFF_KEY_PASS" -dname "CN=TG Spam Shield, O=TGSpamShield, C=US" >/dev/null 2>&1
+              mkdir -p "$RUNNER_TEMP/keystore-bootstrap"
+              base64 -w 0 "$KEYSTORE_PATH" > "$RUNNER_TEMP/keystore-bootstrap/RELEASE_KEYSTORE_BASE64.txt"
+              cp "$KEYSTORE_PATH" "$RUNNER_TEMP/keystore-bootstrap/release-keystore.jks"
+              UPLOAD_KEYSTORE_BOOTSTRAP="true"
+              {
+                echo "### 🔑 Keystore Bootstrapped Successfully"
+                echo ""
+                echo "A new release keystore was automatically generated using your \`RELEASE_KEYSTORE_PASSWORD\` and uploaded as a 1-day artifact named **keystore-bootstrap-save-to-github-secret**."
+                echo ""
+                echo "#### Next Steps for Seamless Upgrades:"
+                echo "1. Download the **keystore-bootstrap-save-to-github-secret** artifact from this workflow run."
+                echo "2. Open the downloaded \`RELEASE_KEYSTORE_BASE64.txt\` file and copy its contents."
+                echo "3. Go to your GitHub Repository -> **Settings -> Secrets and variables -> Actions -> New repository secret**."
+                echo "4. Create a new secret named \`RELEASE_KEYSTORE_BASE64\` and paste the base64 string."
+                echo "5. Future APK builds will now use your persistent signing key, allowing seamless in-place updates on Android devices!"
+              } >> "$GITHUB_STEP_SUMMARY"
+            else
+              ONE_TIME_PASS="$(openssl rand -hex 24)"
+              echo "::add-mask::$ONE_TIME_PASS"
+              EFF_STORE_PASS="$ONE_TIME_PASS"
+              EFF_KEY_PASS="$ONE_TIME_PASS"
+              keytool -genkeypair -v -keystore "$KEYSTORE_PATH" -keyalg RSA -keysize 2048 -validity 10000 -alias "$EFF_ALIAS" -storepass "$EFF_STORE_PASS" -keypass "$EFF_KEY_PASS" -dname "CN=TG Spam Shield, O=TGSpamShield, C=US" >/dev/null 2>&1
+              UPLOAD_KEYSTORE_BOOTSTRAP="false"
+              {
+                echo "### ⚠️ Ephemeral One-Time Keystore Generated"
+                echo ""
+                echo "An ephemeral one-time signing key was automatically generated for this build because neither \`RELEASE_KEYSTORE_BASE64\` nor \`RELEASE_KEYSTORE_PASSWORD\` was set."
+                echo ""
+                echo "**Recommendation:** To allow future APK updates to install over existing builds without uninstalling, set \`RELEASE_KEYSTORE_PASSWORD\` (and optionally \`RELEASE_KEYSTORE_BASE64\` via the bootstrap artifact) in GitHub repository secrets."
+              } >> "$GITHUB_STEP_SUMMARY"
+            fi
+          fi
+
+          echo "EFF_KEYSTORE_PATH=$KEYSTORE_PATH" >> "$GITHUB_ENV"
+          echo "EFF_STORE_PASS=$EFF_STORE_PASS" >> "$GITHUB_ENV"
+          echo "EFF_KEY_ALIAS=$EFF_ALIAS" >> "$GITHUB_ENV"
+          echo "EFF_KEY_PASS=$EFF_KEY_PASS" >> "$GITHUB_ENV"
+          echo "UPLOAD_KEYSTORE_BOOTSTRAP=$UPLOAD_KEYSTORE_BOOTSTRAP" >> "$GITHUB_ENV"
+
+      - name: Run unit tests and build signed R8 release APK
+        env:
+          TELEGRAM_API_ID: ${{ secrets.TELEGRAM_API_ID }}
+          TELEGRAM_API_HASH: ${{ secrets.TELEGRAM_API_HASH }}
+          RELEASE_KEYSTORE_PATH: ${{ env.EFF_KEYSTORE_PATH }}
+          RELEASE_KEYSTORE_PASSWORD: ${{ env.EFF_STORE_PASS }}
+          RELEASE_KEY_ALIAS: ${{ env.EFF_KEY_ALIAS }}
+          RELEASE_KEY_PASSWORD: ${{ env.EFF_KEY_PASS }}
+        run: |
+          ./gradlew testDebugUnitTest assembleRelease
+
+      - name: Verify signed APK and record SHA-256 checksum
+        run: |
+          set -euo pipefail
+          APK_PATH="app/build/outputs/apk/release/app-release.apk"
+          if [ ! -f "$APK_PATH" ]; then
+            echo "::error::Release APK not found at $APK_PATH"
+            exit 1
+          fi
+          SDK_DIR="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-}}"
+          APKSIGNER="$(find "$SDK_DIR/build-tools" -name apksigner | sort -V | tail -n 1)"
+          if [ -z "$APKSIGNER" ] || [ ! -x "$APKSIGNER" ]; then
+            echo "::error::apksigner not found under $SDK_DIR/build-tools"
+            exit 1
+          fi
+          "$APKSIGNER" verify --verbose "$APK_PATH"
+          mkdir -p "$RUNNER_TEMP"
+          TARGET_APK="$RUNNER_TEMP/tg-spam-shield-release.apk"
+          cp "$APK_PATH" "$TARGET_APK"
+          SHA256="$(sha256sum "$TARGET_APK" | awk '{print $1}')"
+          {
+            echo "### ✅ Signed Release APK Built Successfully"
+            echo ""
+            echo "| Property | Value |"
+            echo "| --- | --- |"
+            echo "| **File Name** | \`tg-spam-shield-release.apk\` |"
+            echo "| **SHA-256 Checksum** | \`$SHA256\` |"
+            echo ""
+            echo "You can download the signed APK from the workflow artifacts below."
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload signed release APK artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: tg-spam-shield-release-apk
+          path: ${{ runner.temp }}/tg-spam-shield-release.apk
+          retention-days: 30
+          if-no-files-found: error
+
+      - name: Upload keystore bootstrap artifact (1-day retention)
+        if: env.UPLOAD_KEYSTORE_BOOTSTRAP == 'true'
+        uses: actions/upload-artifact@v4
+        with:
+          name: keystore-bootstrap-save-to-github-secret
+          path: ${{ runner.temp }}/keystore-bootstrap/
+          retention-days: 1
+          if-no-files-found: error
+
+      - name: Publish GitHub Release (optional)
+        if: (github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')) || (github.event_name == 'workflow_dispatch' && inputs.version_tag != '')
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          INPUT_TAG: ${{ inputs.version_tag }}
+          REF_NAME: ${{ github.ref_name }}
+          REF_TYPE: ${{ github.ref_type }}
+        run: |
+          set -euo pipefail
+          if [ "$REF_TYPE" = "tag" ]; then
+            TAG="$REF_NAME"
+          else
+            TAG="$INPUT_TAG"
+          fi
+          if ! [[ "$TAG" =~ ^[A-Za-z0-9._-]+$ ]]; then
+            echo "::error::Invalid release tag format: $TAG"
+            exit 1
+          fi
+          TARGET_APK="$RUNNER_TEMP/tg-spam-shield-release.apk"
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" "$TARGET_APK" --clobber
+          else
+            gh release create "$TAG" "$TARGET_APK" --target "$GITHUB_SHA" --title "TG Spam Shield $TAG" --generate-notes
+          fi
+
+      - name: Clean up temporary signing files
+        if: always()
+        run: |
+          rm -rf "$RUNNER_TEMP/release-keystore.jks" "$RUNNER_TEMP/keystore-bootstrap"

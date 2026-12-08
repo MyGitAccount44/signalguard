@@ -42,8 +42,14 @@ TELEGRAM_API_HASH=0123456789abcdef0123456789abcdef
 Never commit `local.properties` or signing keystores to git.
 
 ## Release APK Build & Sideloading
-To build a signed R8 release APK for distribution and sideloading:
-1. Copy `keystore.properties.example` to `keystore.properties` and configure your signing keys.
-2. Run `./gradlew assembleRelease` to compile the optimized signed APK at `app/build/outputs/apk/release/app-release.apk`.
-3. For comprehensive steps on keystore generation, signature verification, sideloading for friends & family, and physical-phone live burn-in / secondary-account QA, see [docs/RELEASE_AND_SIDELOAD.md](docs/RELEASE_AND_SIDELOAD.md).
+
+You can build signed release APKs either via 1-click GitHub Actions (recommended for Windows and zero local setup) or locally via the command line:
+
+- **Option A (Recommended — Zero Local Install via GitHub Actions / Windows-friendly):**
+  Configure repository secrets (`TELEGRAM_API_ID`, `TELEGRAM_API_HASH`, and optional `RELEASE_KEYSTORE_PASSWORD`/`RELEASE_KEYSTORE_BASE64`) in GitHub, then trigger the **Build Signed Release APK** workflow under **Actions**. The workflow compiles the app, signs it, verifies the signature, and provides the APK as a downloadable artifact (or publishes a GitHub Release if tagged or version-passed).
+- **Option B (Local CLI Build):**
+  Copy `keystore.properties.example` to `keystore.properties`, configure your signing keys, and run `./gradlew assembleRelease` to compile the optimized signed APK at `app/build/outputs/apk/release/app-release.apk`.
+
+For full step-by-step instructions on keystore generation, signature verification, zero-install keystore bootstrapping, sideloading for friends & family, and physical-phone live burn-in / QA, see [docs/RELEASE_AND_SIDELOAD.md](docs/RELEASE_AND_SIDELOAD.md).
+
 

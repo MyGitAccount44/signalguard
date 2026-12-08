@@ -4,7 +4,38 @@ This guide covers everything you need to know about obtaining Telegram API crede
 
 ---
 
-## 1. Prerequisites & Telegram API Credentials
+## Option A (Recommended for Windows / Zero Local Setup): 1-Click GitHub Actions Signed APK Build
+
+If you are on Windows or do not have Android Studio, JDK 21, or Android SDK installed locally, you can build signed release APKs instantly using GitHub Actions with zero local setup:
+
+1. **Get Telegram API Credentials:**
+   - Go to [https://my.telegram.org](https://my.telegram.org) and log in with your Telegram phone number.
+   - Navigate to **API development tools** and create an application to obtain your `api_id` (numeric) and `api_hash` (32-character hex string).
+2. **Configure GitHub Repository Secrets:**
+   - Open your fork or repository on GitHub.
+   - Go to **Settings -> Secrets and variables -> Actions -> New repository secret**.
+   - Add `TELEGRAM_API_ID` and `TELEGRAM_API_HASH`.
+3. **Configure Persistent Keystore (Recommended for Seamless Upgrades):**
+   - *Why?* To allow future APK updates to install over existing builds without uninstalling, you should sign releases with a persistent key.
+   - **Step 1:** Create a secret named `RELEASE_KEYSTORE_PASSWORD` and set it to a secure password.
+   - **Step 2:** Go to **Actions -> Build Signed Release APK -> Run workflow** and trigger it once.
+   - **Step 3:** From the completed workflow run, download the 1-day retention artifact named **keystore-bootstrap-save-to-github-secret**.
+   - **Step 4:** Open the downloaded `RELEASE_KEYSTORE_BASE64.txt` file and copy its contents.
+   - **Step 5:** Create a new repository secret named `RELEASE_KEYSTORE_BASE64` and paste the base64 string.
+   - *(Note: If `RELEASE_KEYSTORE_BASE64` is omitted, the workflow will automatically generate a secure one-time ephemeral signing key so you can still download and install the APK immediately).*
+4. **Run the Workflow & Download APK:**
+   - Go to **Actions -> Build Signed Release APK -> Run workflow**.
+   - Optionally enter a `version_tag` (e.g. `v0.1.0`) to automatically publish a GitHub Release with release notes.
+   - Once complete, download the `tg-spam-shield-release-apk` artifact (or find it on the GitHub Release page), verify its SHA-256 checksum from the workflow summary, and sideload to your Android device.
+
+---
+
+## Option B: Local CLI Build (Android SDK / JDK Required)
+
+If you prefer building locally on your machine using Gradle and the Android SDK:
+
+### 1. Prerequisites & Telegram API Credentials
+
 
 TG Spam Shield connects to Telegram via TDLib. To compile the app, you must supply a valid Telegram API ID and API Hash.
 
