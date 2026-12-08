@@ -120,6 +120,13 @@ class SettingsStore(
         }
     }
 
+    override suspend fun setShowPersistentNotification(show: Boolean) {
+        dataStore.edit { prefs ->
+            prefs[KEY_SHOW_PERSISTENT_NOTIFICATION] = show
+            _settings.value = prefs.toShieldSettings()
+        }
+    }
+
     override suspend fun updateSettings(transform: (ShieldSettings) -> ShieldSettings) {
         dataStore.edit { prefs ->
             val current = prefs.toShieldSettings()
@@ -143,6 +150,7 @@ class SettingsStore(
             activatedAtEpochSec = this[KEY_ACTIVATED_AT_EPOCH_SEC] ?: 0L,
             lastProcessedMessageEpochSec = this[KEY_LAST_PROCESSED_MESSAGE_EPOCH_SEC] ?: 0L,
             onboardingCompleted = this[KEY_ONBOARDING_COMPLETED] ?: false,
+            showPersistentNotification = this[KEY_SHOW_PERSISTENT_NOTIFICATION] ?: true,
         )
     }
 
@@ -155,6 +163,7 @@ class SettingsStore(
         this[KEY_ACTIVATED_AT_EPOCH_SEC] = settings.activatedAtEpochSec
         this[KEY_LAST_PROCESSED_MESSAGE_EPOCH_SEC] = settings.lastProcessedMessageEpochSec
         this[KEY_ONBOARDING_COMPLETED] = settings.onboardingCompleted
+        this[KEY_SHOW_PERSISTENT_NOTIFICATION] = settings.showPersistentNotification
     }
 
     companion object {
@@ -168,6 +177,7 @@ class SettingsStore(
         private val KEY_ACTIVATED_AT_EPOCH_SEC = longPreferencesKey("activated_at_epoch_sec")
         private val KEY_LAST_PROCESSED_MESSAGE_EPOCH_SEC = longPreferencesKey("last_processed_message_epoch_sec")
         private val KEY_ONBOARDING_COMPLETED = booleanPreferencesKey("onboarding_completed")
+        private val KEY_SHOW_PERSISTENT_NOTIFICATION = booleanPreferencesKey("show_persistent_notification")
 
         private val dataStoreCache = ConcurrentHashMap<String, DataStore<Preferences>>()
 

@@ -15,4 +15,5 @@ data class ShieldSettings(
     val activatedAtEpochSec: Long = 0L,
     val lastProcessedMessageEpochSec: Long = 0L,
     val onboardingCompleted: Boolean = false,
+    val showPersistentNotification: Boolean = true,
 )

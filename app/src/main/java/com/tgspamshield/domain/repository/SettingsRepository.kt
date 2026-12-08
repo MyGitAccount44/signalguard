@@ -15,5 +15,6 @@ interface SettingsRepository {
     suspend fun setActivatedAtEpochSec(epochSec: Long)
     suspend fun updateLastProcessedMessageEpochSec(epochSec: Long)
     suspend fun setOnboardingCompleted(completed: Boolean)
+    suspend fun setShowPersistentNotification(show: Boolean)
     suspend fun updateSettings(transform: (ShieldSettings) -> ShieldSettings)
 }
