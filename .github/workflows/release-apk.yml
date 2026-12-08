@@ -8,6 +8,11 @@ on:
         required: false
         default: ""
         type: string
+      run_tests:
+        description: "Also re-run debug unit tests before release build (Android CI already runs them on main)"
+        required: false
+        default: false
+        type: boolean
   push:
     tags:
       - "v*"
@@ -121,7 +126,12 @@ jobs:
           echo "EFF_KEY_PASS=$EFF_KEY_PASS" >> "$GITHUB_ENV"
           echo "UPLOAD_KEYSTORE_BOOTSTRAP=$UPLOAD_KEYSTORE_BOOTSTRAP" >> "$GITHUB_ENV"
 
-      - name: Run unit tests and build signed R8 release APK
+      - name: Run unit tests
+        if: inputs.run_tests == true
+        run: |
+          ./gradlew testDebugUnitTest
+
+      - name: Build signed R8 release APK
         env:
           TELEGRAM_API_ID: ${{ secrets.TELEGRAM_API_ID }}
           TELEGRAM_API_HASH: ${{ secrets.TELEGRAM_API_HASH }}
@@ -130,7 +140,7 @@ jobs:
           RELEASE_KEY_ALIAS: ${{ env.EFF_KEY_ALIAS }}
           RELEASE_KEY_PASSWORD: ${{ env.EFF_KEY_PASS }}
         run: |
-          ./gradlew testDebugUnitTest assembleRelease
+          ./gradlew assembleRelease --stacktrace
 
       - name: Verify signed APK and record SHA-256 checksum
         run: |
