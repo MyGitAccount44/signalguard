@@ -1,5 +1,9 @@
 package com.tgspamshield.ui.settings
 
+import android.app.Activity
+import android.content.Context
+import android.content.Intent
+import android.provider.Settings
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
@@ -30,10 +34,12 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.tgspamshield.ShieldApplication
 import com.tgspamshield.data.telegram.ConnectionState
 import java.time.Instant
 import java.time.ZoneId
@@ -59,6 +65,7 @@ fun SettingsRoute(
         onDismissLogOutDialog = viewModel::dismissLogOutDialog,
         onConfirmLogOut = viewModel::confirmLogOut,
         onDismissError = viewModel::dismissError,
+        onShowPersistentNotificationChange = viewModel::setShowPersistentNotification,
         modifier = modifier,
     )
 }
@@ -76,7 +83,11 @@ fun SettingsContent(
     onConfirmLogOut: () -> Unit,
     modifier: Modifier = Modifier,
     onDismissError: () -> Unit = {},
+    onShowPersistentNotificationChange: (Boolean) -> Unit = {},
+    onOpenNotificationChannelSettings: (() -> Unit)? = null,
 ) {
+    val context = LocalContext.current
+
     Column(
         modifier = modifier
             .fillMaxSize()
@@ -198,6 +209,49 @@ fun SettingsContent(
                     Spacer(modifier = Modifier.width(8.dp))
                 }
                 Text(text = "Restrict to Contacts")
+            }
+        }
+
+        SettingsSectionCard(title = "Background & Notifications") {
+            SettingsToggleRow(
+                title = "Persistent status notification",
+                subtitle = "Show an ongoing silent status icon while protecting. Turn off to run quietly in the background without a notification.",
+                checked = uiState.settings.showPersistentNotification,
+                onCheckedChange = onShowPersistentNotificationChange,
+                switchTestTag = "switch_persistent_notification",
+            )
+
+            if (!uiState.settings.showPersistentNotification) {
+                Spacer(modifier = Modifier.height(8.dp))
+                Card(
+                    colors = CardDefaults.cardColors(
+                        containerColor = MaterialTheme.colorScheme.surfaceVariant,
+                        contentColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                    ),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("silent_mode_battery_note"),
+                ) {
+                    Text(
+                        text = "Silent background mode is active. Keep Battery Optimization set to Unrestricted so Android does not pause background spam filtering.",
+                        style = MaterialTheme.typography.bodySmall,
+                        modifier = Modifier.padding(12.dp),
+                    )
+                }
+            }
+
+            HorizontalDivider(modifier = Modifier.padding(vertical = 8.dp))
+
+            OutlinedButton(
+                onClick = {
+                    onOpenNotificationChannelSettings?.invoke()
+                        ?: openNotificationChannelSettings(context)
+                },
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("settings_notification_channel_button"),
+            ) {
+                Text(text = "System notification channel settings")
             }
         }
 
@@ -408,4 +462,24 @@ private fun formatActivatedAt(epochSec: Long): String {
     return Instant.ofEpochSecond(epochSec)
         .atZone(ZoneId.systemDefault())
         .format(activatedAtFormatter)
+}
+
+private fun openNotificationChannelSettings(context: Context) {
+    val channelIntent = Intent(Settings.ACTION_CHANNEL_NOTIFICATION_SETTINGS).apply {
+        putExtra(Settings.EXTRA_APP_PACKAGE, context.packageName)
+        putExtra(Settings.EXTRA_CHANNEL_ID, ShieldApplication.PROTECTION_CHANNEL_ID)
+        if (context !is Activity) {
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        }
+    }
+    val openedChannel = runCatching { context.startActivity(channelIntent) }.isSuccess
+    if (!openedChannel) {
+        val appIntent = Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).apply {
+            putExtra(Settings.EXTRA_APP_PACKAGE, context.packageName)
+            if (context !is Activity) {
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+        }
+        runCatching { context.startActivity(appIntent) }
+    }
 }

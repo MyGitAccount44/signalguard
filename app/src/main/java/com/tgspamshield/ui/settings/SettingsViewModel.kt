@@ -149,6 +149,14 @@ class SettingsViewModel(
         }
     }
 
+    fun setShowPersistentNotification(show: Boolean) {
+        viewModelScope.launch {
+            runSettingsAction {
+                settingsRepository.setShowPersistentNotification(show)
+            }
+        }
+    }
+
     fun enableContactsOnlyInvitePrivacy() {
         if (localState.value.isUpdatingInvitePrivacy) return
         viewModelScope.launch {

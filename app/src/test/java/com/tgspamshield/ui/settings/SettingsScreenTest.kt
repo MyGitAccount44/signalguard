@@ -253,7 +253,50 @@ class SettingsScreenTest {
         assertTrue(fakeTelegramClient.callRecords.any { it.method == "logOut" })
     }
 
-    private fun createViewModel(appVersion: String = "0.1.0"): SettingsViewModel {
+    @Test
+    fun persistentNotificationToggleUpdatesRepositoryShowsBatteryNoteAndPreservesAcrossLogout() {
+        val viewModel = createViewModel()
+
+        composeRule.setContent {
+            TgSpamShieldTheme {
+                SettingsRoute(
+                    viewModel = viewModel,
+                    onOpenLocalAllowlist = {},
+                )
+            }
+        }
+
+        composeRule.onNodeWithTag("switch_persistent_notification")
+            .performScrollTo()
+            .assertIsOn()
+            .performClick()
+
+        assertFalse(settingsRepository.settings.value.showPersistentNotification)
+        composeRule.onNodeWithTag("switch_persistent_notification")
+            .performScrollTo()
+            .assertIsOff()
+        composeRule.onNodeWithTag("silent_mode_battery_note")
+            .performScrollTo()
+            .assertIsDisplayed()
+
+        composeRule.onNodeWithTag("settings_notification_channel_button")
+            .performScrollTo()
+            .assertIsDisplayed()
+            .performClick()
+
+        composeRule.onNodeWithTag("settings_logout_button")
+            .performScrollTo()
+            .performClick()
+
+        composeRule.onNodeWithText("Log Out?").assertIsDisplayed()
+        composeRule.onNodeWithTag("confirm_logout_button").performClick()
+
+        assertFalse(settingsRepository.settings.value.showPersistentNotification)
+        assertFalse(settingsRepository.settings.value.onboardingCompleted)
+        assertEquals(0L, settingsRepository.settings.value.activatedAtEpochSec)
+    }
+
+    private fun createViewModel(appVersion: String = "0.1.1"): SettingsViewModel {
         return SettingsViewModel(
             telegramClient = fakeTelegramClient,
             settingsRepository = settingsRepository,
