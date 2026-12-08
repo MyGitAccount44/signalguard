@@ -24,7 +24,8 @@
 | M5: Foreground Service & Reliability | `milestone-5` | Merged to `main` | PASS (`107/107` tests) | `PR #53` (`d6c67cb`) |
 | M6: Jetpack Compose UI (M3) | `milestone-6` | Merged to `main` | PASS (`134/134` tests) | `PR #68` (`2420b9e`) |
 | M7: E2E QA & Release Packaging | `milestone-7` | Merged to `main` | PASS (`139/139` tests + R8 Signed APK) | `PR #79` (`4179613`) |
-| M8: Zero-Install GH Actions Release APK | `milestone-8-gh-release` / `milestone-8-hotfix` | Hotfix Ready for Lead PR Review (`BUG-801` `#84` fixed) | PASS (`139/139` QA with real & dummy secrets) | `PR #82`, `PR #83`, `PR #86` |
+| M8: Zero-Install GH Actions Release APK | `milestone-8-gh-release` / `milestone-8-hotfix` | Merged to `main` (`BUG-801` `#84` fixed) | PASS (`139/139` QA with real & dummy secrets) | `PR #82`, `PR #83`, `PR #86`, `PR #87` |
+| M9: Silent Background Mode | `milestone-9-silent-bg` | In Progress | Pending | — |
 
 ## Ticket Board
 | ID | GH Issue / PR | Milestone | Tier | Role | Summary | Status |
@@ -39,6 +40,10 @@
 | `T-801` | `#80` / `PR #82` | M8 | `flash_lite` | `dev_worker` | `.github/workflows/release-apk.yml` (1-click signed APK + keystore bootstrap + GH Release) & Option A Windows docs | Merged (`PR #82`) |
 | `T-802` | `#81` | M8 | `flash` | `qa_worker` | YAML validation, secret-masking/security audit, env-var cross-check, and `139/139` `testDebugUnitTest` check | Verified (`PASS`) |
 | `T-803` | `#85` / `PR #86` | M8 | `flash` | `dev` + `qa` | `ScaffoldInitializationTest` secret tolerance, `-Xmx4096m` (`MaxMetaspaceSize=1024m`), isolated R8 release step (`run_tests` default `false`), and `139/139` QA pass with real secrets | Merged (`PR #86`) |
+| `T-901` | `#88` | M9 | `flash` | `dev_worker` | `showPersistentNotification` in `ShieldSettings`, `SettingsRepository`, `InMemorySettingsRepository`, `SettingsStore` + `v0.1.1` (`versionCode = 2`) | In Progress |
+| `T-902` | `#89` | M9 | `flash` | `dev_worker` | Silent Background Mode runtime, `KeepAliveScheduler`/`ShieldKeepAliveJobService`, `ShieldForegroundService`, `DefaultAppContainer`, `BootCompletedReceiver` & tests | Planned |
+| `T-903` | `#90` | M9 | `flash` | `dev_worker` | Settings UI & `SettingsViewModel` "Background & Notifications" card (`switch_persistent_notification`, battery note, channel settings button) & UI tests | Planned |
+| `T-904` | `#91` | M9 | `flash` | `qa_worker` | Milestone 9 QA audit (`0` `android.*` in `domain/`), full Robolectric/Compose/E2E suite, `assembleDebug`, and `lintDebug` | Planned |
 
 ## Bug Tracker (`BUG-*` synced with GitHub Issues)
 | Bug ID | GH Issue | Milestone | Found By | Summary | Status |
