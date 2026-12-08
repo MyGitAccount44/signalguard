@@ -65,6 +65,7 @@ class SettingsStoreTest {
         assertEquals(0L, settings.activatedAtEpochSec)
         assertEquals(0L, settings.lastProcessedMessageEpochSec)
         assertFalse(settings.onboardingCompleted)
+        assertTrue(settings.showPersistentNotification)
         assertEquals(settings, store.settings.value)
         assertEquals(ShieldSettings(), settings)
     }
@@ -79,6 +80,21 @@ class SettingsStoreTest {
         store.setOnboardingCompleted(true)
         assertTrue(store.getSettings().onboardingCompleted)
         assertTrue(store.settings.value.onboardingCompleted)
+    }
+
+    @Test
+    fun showPersistentNotificationPersistsCorrectly() = runTest {
+        val prefsFile = newTempPrefsFile()
+        val dataStore = PreferenceDataStoreFactory.create(scope = backgroundScope) { prefsFile }
+        val store = SettingsStore(dataStore = dataStore, scope = backgroundScope)
+
+        assertTrue(store.getSettings().showPersistentNotification)
+        store.setShowPersistentNotification(false)
+        assertFalse(store.getSettings().showPersistentNotification)
+        assertFalse(store.settings.value.showPersistentNotification)
+        store.setShowPersistentNotification(true)
+        assertTrue(store.getSettings().showPersistentNotification)
+        assertTrue(store.settings.value.showPersistentNotification)
     }
 
     @Test
@@ -97,6 +113,7 @@ class SettingsStoreTest {
         store1.setAutoLeaveStrangerGroups(false)
         store1.setBlockStrangerGroupInviter(true)
         store1.setActivatedAtEpochSec(1_700_000_123L)
+        store1.setShowPersistentNotification(false)
 
         val expectedAfterSetters = ShieldSettings(
             protectionEnabled = false,
@@ -106,6 +123,7 @@ class SettingsStoreTest {
             blockStrangerGroupInviter = true,
             activatedAtEpochSec = 1_700_000_123L,
             lastProcessedMessageEpochSec = 0L,
+            showPersistentNotification = false,
         )
         assertEquals(expectedAfterSetters, store1.settings.value)
         assertEquals(expectedAfterSetters, store1.getSettings())
@@ -141,6 +159,7 @@ class SettingsStoreTest {
                 blockStrangerGroupInviter = false,
                 activatedAtEpochSec = 1_700_000_999L,
                 lastProcessedMessageEpochSec = 1_700_001_500L,
+                showPersistentNotification = true,
             )
         }
         val expectedAfterUpdate = ShieldSettings(
@@ -151,6 +170,7 @@ class SettingsStoreTest {
             blockStrangerGroupInviter = false,
             activatedAtEpochSec = 1_700_000_999L,
             lastProcessedMessageEpochSec = 1_700_001_500L,
+            showPersistentNotification = true,
         )
         assertEquals(expectedAfterUpdate, store2.settings.value)
 

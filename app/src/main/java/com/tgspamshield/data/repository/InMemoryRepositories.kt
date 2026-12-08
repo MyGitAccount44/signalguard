@@ -62,6 +62,10 @@ class InMemorySettingsRepository(initial: ShieldSettings = ShieldSettings()) : S
         stateFlow.update { it.copy(onboardingCompleted = completed) }
     }
 
+    override suspend fun setShowPersistentNotification(show: Boolean) {
+        stateFlow.update { it.copy(showPersistentNotification = show) }
+    }
+
     override suspend fun updateSettings(transform: (ShieldSettings) -> ShieldSettings) {
         stateFlow.update(transform)
     }
