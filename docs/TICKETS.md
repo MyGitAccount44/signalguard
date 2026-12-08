@@ -24,7 +24,7 @@
 | M5: Foreground Service & Reliability | `milestone-5` | Merged to `main` | PASS (`107/107` tests) | `PR #53` (`d6c67cb`) |
 | M6: Jetpack Compose UI (M3) | `milestone-6` | Merged to `main` | PASS (`134/134` tests) | `PR #68` (`2420b9e`) |
 | M7: E2E QA & Release Packaging | `milestone-7` | Merged to `main` | PASS (`139/139` tests + R8 Signed APK) | `PR #79` (`4179613`) |
-| M8: Zero-Install GH Actions Release APK | `milestone-8-gh-release` / `milestone-8-hotfix` | Merged (`PR #83`); `milestone-8-hotfix` fixes `BUG-801` (`#84`) | PASS (`139/139` QA) / Hotfix pending | `PR #82`, `PR #83` (`milestone-8-hotfix` for `#84`) |
+| M8: Zero-Install GH Actions Release APK | `milestone-8-gh-release` / `milestone-8-hotfix` | Hotfix Ready for Lead PR Review (`BUG-801` `#84` fixed) | PASS (`139/139` QA with real & dummy secrets) | `PR #82`, `PR #83`, `PR #86` |
 
 ## Ticket Board
 | ID | GH Issue / PR | Milestone | Tier | Role | Summary | Status |
@@ -38,7 +38,7 @@
 | `M7-ALL` | `#69..#78` / `PR #79` | M7 | `flash_lite` / `flash` | `dev` + `qa` | `T-701..T-705`: `BUG-601` #69 logout/manifest hardening, R8 TDLib JNI keep rules + signing, full-stack `EndToEndScenarioTest`, sideload guide, 139 tests | Merged (`PR #79`) |
 | `T-801` | `#80` / `PR #82` | M8 | `flash_lite` | `dev_worker` | `.github/workflows/release-apk.yml` (1-click signed APK + keystore bootstrap + GH Release) & Option A Windows docs | Merged (`PR #82`) |
 | `T-802` | `#81` | M8 | `flash` | `qa_worker` | YAML validation, secret-masking/security audit, env-var cross-check, and `139/139` `testDebugUnitTest` check | Verified (`PASS`) |
-| `T-803` | `#85` | M8 | `flash` | `dev_worker` | `ScaffoldInitializationTest` secret tolerance, `-Xmx4096m` (`MaxMetaspaceSize=1024m`), and isolated R8 release step (`run_tests` default `false`) | Implemented (QA pending) |
+| `T-803` | `#85` / `PR #86` | M8 | `flash` | `dev` + `qa` | `ScaffoldInitializationTest` secret tolerance, `-Xmx4096m` (`MaxMetaspaceSize=1024m`), isolated R8 release step (`run_tests` default `false`), and `139/139` QA pass with real secrets | Merged (`PR #86`) |
 
 ## Bug Tracker (`BUG-*` synced with GitHub Issues)
 | Bug ID | GH Issue | Milestone | Found By | Summary | Status |
@@ -49,4 +49,4 @@
 | `BUG-401` | `#37` | M4 | `Dev Manager` (`PR #36` diff) | Missing `tdlib = "1.8.56"` entry under `[versions]` in `gradle/libs.versions.toml` | Closed (`bf72a14`, `PR #38`) |
 | `BUG-501` | `#52` | M5 | `qa_worker` (`T-505`) | `StandardTestDispatcher` factory function used as field type instead of `TestDispatcher` in M5 Robolectric tests | Closed (`3be714f`, `PR #51`) |
 | `BUG-601` | `#69` | M6/M7 | `Lead` (`PR #68` audit) | Reset `activatedAtEpochSec` & `lastProcessedMessageEpochSec` on Log Out and strip TDLib AAR legacy storage permissions | Closed (`PR #76`, `PR #78`) |
-| `BUG-801` | `#84` | M8 | `Lead (Run #47968545966)` | `release-apk.yml` `ScaffoldInitializationTest` secret failure & `-Xmx2048m` combined Gradle GC stall | Fixed in `T-803` (`#85`) |
+| `BUG-801` | `#84` | M8 | `Lead (Run #47968545966)` | `release-apk.yml` `ScaffoldInitializationTest` secret failure & `-Xmx2048m` combined Gradle GC stall | Closed (`PR #86`) |
