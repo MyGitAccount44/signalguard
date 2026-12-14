@@ -8,6 +8,8 @@ import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
 import android.net.Uri
 import android.os.Build
 import androidx.core.app.NotificationCompat
@@ -22,6 +24,10 @@ import com.tgspamshield.domain.notifier.AllowedMessageNotifier
 class AndroidAllowedMessageNotifier(context: Context) : AllowedMessageNotifier {
 
     private val appContext: Context = context.applicationContext
+
+    private val largeIconBitmap: Bitmap? by lazy {
+        BitmapFactory.decodeResource(appContext.resources, R.drawable.ic_notification_large_shield)
+    }
 
     private fun ensureChannel() {
         val notificationManager = appContext.getSystemService(NotificationManager::class.java) ?: return
@@ -81,6 +87,8 @@ class AndroidAllowedMessageNotifier(context: Context) : AllowedMessageNotifier {
             ShieldApplication.ALLOWED_DM_CHANNEL_ID,
         )
             .setSmallIcon(R.drawable.ic_shield_notification)
+            .setColor(TELEGRAM_SHIELD_BLUE)
+            .apply { largeIconBitmap?.let { setLargeIcon(it) } }
             .setContentTitle(notification.senderDisplayName)
             .setContentText(notification.messageSnippet)
             .setStyle(NotificationCompat.BigTextStyle().bigText(notification.messageSnippet))
@@ -100,6 +108,7 @@ class AndroidAllowedMessageNotifier(context: Context) : AllowedMessageNotifier {
 
     companion object {
         const val NOTIFICATION_ID_BASE = 20_000
+        const val TELEGRAM_SHIELD_BLUE = 0xFF2AABEE.toInt()
 
         fun notificationIdForChat(chatId: Long): Int =
             NOTIFICATION_ID_BASE + ((chatId xor (chatId ushr 32)).toInt() and 0x7FFF)
