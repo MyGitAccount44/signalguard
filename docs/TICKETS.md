@@ -24,7 +24,8 @@
 | M5: Foreground Service & Reliability | `milestone-5` | Merged to `main` | PASS (`107/107` tests) | `PR #53` (`d6c67cb`) |
 | M6: Jetpack Compose UI (M3) | `milestone-6` | Merged to `main` | PASS (`134/134` tests) | `PR #68` (`2420b9e`) |
 | M7: E2E QA & Release Packaging | `milestone-7` | Merged to `main` | PASS (`139/139` tests + R8 Signed APK) | `PR #79` (`4179613`) |
-| M8: Zero-Install GH Actions Release APK | `milestone-8-gh-release` / `milestone-8-hotfix` | Hotfix Ready for Lead PR Review (`BUG-801` `#84` fixed) | PASS (`139/139` QA with real & dummy secrets) | `PR #82`, `PR #83`, `PR #86` |
+| M8: Zero-Install GH Actions Release APK | `milestone-8-gh-release` / `milestone-8-hotfix` | Merged to `main` (`ef4bc8b`) | PASS (`139/139` QA with real & dummy secrets) | `PR #82`, `PR #83`, `PR #86`, `PR #87` |
+| M9: Optional Notify for Allowed DMs | `milestone-9-allowed-dm-notify` | Ready for Lead PR Review | PASS (`153/153` tests, `assembleDebug`, `lintDebug`) | Pending Milestone PR |
 
 ## Ticket Board
 | ID | GH Issue / PR | Milestone | Tier | Role | Summary | Status |
@@ -39,6 +40,10 @@
 | `T-801` | `#80` / `PR #82` | M8 | `flash_lite` | `dev_worker` | `.github/workflows/release-apk.yml` (1-click signed APK + keystore bootstrap + GH Release) & Option A Windows docs | Merged (`PR #82`) |
 | `T-802` | `#81` | M8 | `flash` | `qa_worker` | YAML validation, secret-masking/security audit, env-var cross-check, and `139/139` `testDebugUnitTest` check | Verified (`PASS`) |
 | `T-803` | `#85` / `PR #86` | M8 | `flash` | `dev` + `qa` | `ScaffoldInitializationTest` secret tolerance, `-Xmx4096m` (`MaxMetaspaceSize=1024m`), isolated R8 release step (`run_tests` default `false`), and `139/139` QA pass with real secrets | Merged (`PR #86`) |
+| `T-910` | `#94` / `PR #98` | M9 | `flash` | `dev_worker` | `notifyAllowedDms` domain flag, `SettingsStore`, pure-Kotlin `AllowedMessageNotifier`, `EventProcessor` wiring, `ALLOWED_DM_CHANNEL_ID`, `v0.1.1` (`versionCode=2`) | Merged (`PR #98`) |
+| `T-911` | `#95` / `PR #100` | M9 | `flash` | `dev_worker` | `AndroidAllowedMessageNotifier` (permission-safe, ID >= 20000, `tg://` deep link + fallback), `AppContainer` DI wiring & Robolectric tests | Merged (`PR #100`) |
+| `T-912` | `#96` / `PR #99` | M9 | `flash` | `dev_worker` | Smart Notifications Settings UI (`switch_notify_allowed_dms`, hint card, channel settings button), `SettingsViewModel` & Compose UI tests | Merged (`PR #99`) |
+| `T-913` | `#97` | M9 | `flash` | `qa_worker` | M9 invariant audit (`0` `android.*` in `domain/`), `153/153` `testDebugUnitTest`, `assembleDebug`, `lintDebug` | Verified (`PASS`) |
 
 ## Bug Tracker (`BUG-*` synced with GitHub Issues)
 | Bug ID | GH Issue | Milestone | Found By | Summary | Status |
@@ -50,3 +55,4 @@
 | `BUG-501` | `#52` | M5 | `qa_worker` (`T-505`) | `StandardTestDispatcher` factory function used as field type instead of `TestDispatcher` in M5 Robolectric tests | Closed (`3be714f`, `PR #51`) |
 | `BUG-601` | `#69` | M6/M7 | `Lead` (`PR #68` audit) | Reset `activatedAtEpochSec` & `lastProcessedMessageEpochSec` on Log Out and strip TDLib AAR legacy storage permissions | Closed (`PR #76`, `PR #78`) |
 | `BUG-801` | `#84` | M8 | `Lead (Run #47968545966)` | `release-apk.yml` `ScaffoldInitializationTest` secret failure & `-Xmx2048m` combined Gradle GC stall | Closed (`PR #86`) |
+| `BUG-901` | `#101` | M9 | `qa_worker` (`T-913`) | `EventProcessorTest.notifyAllowedDmsFalseNeverNotifiesAndPreservesLazySenderLookup` asserted empty `getUserCalls` for allowlisted `5004L` (checked by `SystemAndSelfRule` `isSupport`) | Closed (`PR #102`) |
