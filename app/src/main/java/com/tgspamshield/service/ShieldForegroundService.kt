@@ -193,6 +193,7 @@ class ShieldForegroundService : Service() {
 
         return NotificationCompat.Builder(this, ShieldApplication.PROTECTION_CHANNEL_ID)
             .setSmallIcon(R.drawable.ic_shield_notification)
+            .setColor(AndroidAllowedMessageNotifier.TELEGRAM_SHIELD_BLUE)
             .setContentTitle(getString(R.string.app_name))
             .setContentText(statusText)
             .setContentIntent(contentPendingIntent)
