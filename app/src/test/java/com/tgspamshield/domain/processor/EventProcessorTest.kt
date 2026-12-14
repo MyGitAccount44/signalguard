@@ -14,6 +14,9 @@ import com.tgspamshield.domain.model.PrivateMessageEvent
 import com.tgspamshield.domain.model.ShieldSettings
 import com.tgspamshield.domain.model.UserProfile
 import com.tgspamshield.domain.model.UserType
+import com.tgspamshield.domain.notifier.AllowedMessageNotification
+import com.tgspamshield.domain.notifier.AllowedMessageNotifier
+import com.tgspamshield.domain.notifier.NoOpAllowedMessageNotifier
 import com.tgspamshield.fakes.FakeTelegramClient
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.async
@@ -45,6 +48,7 @@ class EventProcessorTest {
             activatedAtEpochSec = 1_700_000_000L,
         ),
         initialAllowlist: List<AllowedUser> = emptyList(),
+        allowedMessageNotifier: AllowedMessageNotifier = NoOpAllowedMessageNotifier,
     ) {
         val client = FakeTelegramClient(
             currentUser = UserProfile(id = 1001L, firstName = "Self", username = "self_user"),
@@ -64,6 +68,7 @@ class EventProcessorTest {
             blockedEventRepository = blockedEventRepo,
             filterPipeline = FilterPipeline(),
             actionThrottler = throttler,
+            allowedMessageNotifier = allowedMessageNotifier,
             nowEpochMs = { 1_700_000_500_000L + testScope.testScheduler.currentTime },
         )
     }
@@ -603,5 +608,211 @@ class EventProcessorTest {
 
         assertTrue(h.client.mutationOperations().isEmpty())
         assertTrue(h.blockedEventRepo.getAll().isEmpty())
+    }
+
+    @Test
+    fun notifyAllowedDmsFalseNeverNotifiesAndPreservesLazySenderLookup() = runTest {
+        val notifications = mutableListOf<AllowedMessageNotification>()
+        val h = TestHarness(
+            testScope = this,
+            initialSettings = ShieldSettings(
+                protectionEnabled = true,
+                enforcementMode = EnforcementMode.BLOCK_AND_DELETE,
+                activatedAtEpochSec = activatedAt,
+                notifyAllowedDms = false,
+            ),
+            initialAllowlist = listOf(
+                AllowedUser(userId = 5004L, displayName = "Allowlisted", addedAtEpochMs = 1L),
+            ),
+            allowedMessageNotifier = AllowedMessageNotifier { notifications.add(it) },
+        )
+
+        assertEquals(
+            ProcessResult.Allowed("telegram_official"),
+            h.processor.process(dm(senderId = 777000L, messageId = 1L, text = "Code 12345")),
+        )
+        assertEquals(
+            ProcessResult.Allowed("local_allowlist"),
+            h.processor.process(dm(senderId = 5004L, messageId = 2L, text = "Hi there")),
+        )
+        assertEquals(
+            ProcessResult.Allowed("saved_messages"),
+            h.processor.process(dm(senderId = currentUserId, messageId = 3L, text = "Note")),
+        )
+        assertEquals(
+            ProcessResult.Allowed("outgoing"),
+            h.processor.process(dm(senderId = 5099L, messageId = 4L, isOutgoing = true, text = "Sent")),
+        )
+        assertEquals(
+            ProcessResult.Allowed("pre_activation_message"),
+            h.processor.process(dm(senderId = 5099L, messageId = 5L, epochSec = activatedAt - 1L, text = "Old")),
+        )
+
+        assertTrue(notifications.isEmpty())
+        assertTrue(h.client.getUserCalls.isEmpty())
+    }
+
+    @Test
+    fun notifyAllowedDmsTrueNotifiesForAllowedSendersWithFormattingAndFallback() = runTest {
+        val notifications = mutableListOf<AllowedMessageNotification>()
+        val h = TestHarness(
+            testScope = this,
+            initialSettings = ShieldSettings(
+                protectionEnabled = true,
+                enforcementMode = EnforcementMode.BLOCK_AND_DELETE,
+                allowMutualGroupMembers = true,
+                activatedAtEpochSec = activatedAt,
+                notifyAllowedDms = true,
+            ),
+            initialAllowlist = listOf(
+                AllowedUser(userId = 5004L, displayName = "Allowlisted", addedAtEpochMs = 1L),
+            ),
+            allowedMessageNotifier = AllowedMessageNotifier { notifications.add(it) },
+        )
+        h.client.users[5002L] = UserProfile(
+            id = 5002L,
+            firstName = "Alice",
+            lastName = "Smith",
+            username = "alice_s",
+            isContact = true,
+        )
+        h.client.users[5003L] = UserProfile(id = 5003L, firstName = "Prior", lastName = "User")
+        h.client.priorOutgoingChatIds.add(5003L)
+        h.client.users[5004L] = UserProfile(id = 5004L, firstName = "Allow", lastName = "Friend", username = "allow_u")
+        h.client.users[5005L] = UserProfile(id = 5005L, firstName = "Helper", type = UserType.BOT)
+        h.client.priorOutgoingChatIds.add(5005L)
+        h.client.users[5006L] = UserProfile(id = 5006L, firstName = "Group", lastName = "Mate")
+        h.client.mutualGroupsByUser[5006L] = 2
+
+        assertEquals(
+            ProcessResult.Allowed("telegram_contact"),
+            h.processor.process(dm(senderId = 5002L, chatId = 5002L, messageId = 1L, text = "Hey Alice!")),
+        )
+        assertEquals(
+            ProcessResult.Allowed("telegram_official"),
+            h.processor.process(dm(senderId = 777000L, chatId = 777000L, messageId = 2L, text = "Login code: 99887")),
+        )
+        assertEquals(
+            ProcessResult.Allowed("local_allowlist"),
+            h.processor.process(dm(senderId = 5004L, chatId = 5004L, messageId = 3L, text = "   ")),
+        )
+        assertEquals(
+            ProcessResult.Allowed("prior_history"),
+            h.processor.process(dm(senderId = 5003L, chatId = 5003L, messageId = 4L, text = "a".repeat(250))),
+        )
+        assertEquals(
+            ProcessResult.Allowed("started_bot"),
+            h.processor.process(dm(senderId = 5005L, chatId = 5005L, messageId = 5L, text = "Bot update")),
+        )
+        assertEquals(
+            ProcessResult.Allowed("mutual_group"),
+            h.processor.process(dm(senderId = 5006L, chatId = 5006L, messageId = 6L, text = "From group")),
+        )
+
+        assertEquals(6, notifications.size)
+        assertEquals(
+            AllowedMessageNotification(
+                chatId = 5002L,
+                senderUserId = 5002L,
+                senderDisplayName = "Alice Smith",
+                senderUsername = "alice_s",
+                messageSnippet = "Hey Alice!",
+                allowReason = "telegram_contact",
+                timestampEpochSec = activatedAt + 10L,
+            ),
+            notifications[0],
+        )
+        assertEquals(
+            AllowedMessageNotification(
+                chatId = 777000L,
+                senderUserId = 777000L,
+                senderDisplayName = "Telegram",
+                senderUsername = null,
+                messageSnippet = "Login code: 99887",
+                allowReason = "telegram_official",
+                timestampEpochSec = activatedAt + 10L,
+            ),
+            notifications[1],
+        )
+        assertEquals("[Media]", notifications[2].messageSnippet)
+        assertEquals("local_allowlist", notifications[2].allowReason)
+        assertEquals("Allow Friend", notifications[2].senderDisplayName)
+        assertEquals("allow_u", notifications[2].senderUsername)
+
+        assertEquals(EventProcessor.MAX_SNIPPET_CHARS, notifications[3].messageSnippet.length)
+        assertEquals("a".repeat(EventProcessor.MAX_SNIPPET_CHARS), notifications[3].messageSnippet)
+        assertEquals("prior_history", notifications[3].allowReason)
+
+        assertEquals("started_bot", notifications[4].allowReason)
+        assertEquals("Helper", notifications[4].senderDisplayName)
+
+        assertEquals("mutual_group", notifications[5].allowReason)
+        assertEquals("Group Mate", notifications[5].senderDisplayName)
+    }
+
+    @Test
+    fun notifyAllowedDmsTrueSwallowsNotifierExceptionWithoutFailingProcessResult() = runTest {
+        val h = TestHarness(
+            testScope = this,
+            initialSettings = ShieldSettings(
+                protectionEnabled = true,
+                activatedAtEpochSec = activatedAt,
+                notifyAllowedDms = true,
+            ),
+            allowedMessageNotifier = AllowedMessageNotifier {
+                throw IllegalStateException("NotificationManager failure")
+            },
+        )
+        h.client.users[5010L] = UserProfile(id = 5010L, firstName = "Contact", isContact = true)
+
+        val result = h.processor.process(dm(senderId = 5010L, chatId = 5010L, text = "Hello"))
+        assertEquals(ProcessResult.Allowed("telegram_contact"), result)
+    }
+
+    @Test
+    fun notifyAllowedDmsTrueSkipsNonNotifiableReasonsAndEnforcedStrangers() = runTest {
+        val notifications = mutableListOf<AllowedMessageNotification>()
+        val h = TestHarness(
+            testScope = this,
+            initialSettings = ShieldSettings(
+                protectionEnabled = true,
+                enforcementMode = EnforcementMode.BLOCK_AND_DELETE,
+                activatedAtEpochSec = activatedAt,
+                notifyAllowedDms = true,
+            ),
+            allowedMessageNotifier = AllowedMessageNotifier { notifications.add(it) },
+        )
+
+        // Non-notifiable allow reasons while protectionEnabled = true
+        assertEquals(
+            ProcessResult.Allowed("outgoing"),
+            h.processor.process(dm(senderId = 5600L, messageId = 1L, isOutgoing = true)),
+        )
+        assertEquals(
+            ProcessResult.Allowed("saved_messages"),
+            h.processor.process(dm(senderId = currentUserId, messageId = 2L)),
+        )
+        assertEquals(
+            ProcessResult.Allowed("pre_activation_message"),
+            h.processor.process(dm(senderId = 5600L, messageId = 3L, epochSec = activatedAt - 1L)),
+        )
+
+        // Enforced strangers across all three enforcement modes
+        assertTrue(h.processor.process(dm(senderId = 5601L, chatId = 5601L, messageId = 4L)) is ProcessResult.Enforced)
+
+        h.settingsRepo.setEnforcementMode(EnforcementMode.ARCHIVE_AND_MUTE)
+        assertTrue(h.processor.process(dm(senderId = 5602L, chatId = 5602L, messageId = 5L)) is ProcessResult.Enforced)
+
+        h.settingsRepo.setEnforcementMode(EnforcementMode.SHADOW)
+        assertTrue(h.processor.process(dm(senderId = 5603L, chatId = 5603L, messageId = 6L)) is ProcessResult.Enforced)
+
+        // protection_disabled allow reason
+        h.settingsRepo.setProtectionEnabled(false)
+        assertEquals(
+            ProcessResult.Allowed("protection_disabled"),
+            h.processor.process(dm(senderId = 5604L, chatId = 5604L, messageId = 7L)),
+        )
+
+        assertTrue(notifications.isEmpty())
     }
 }

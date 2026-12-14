@@ -14,6 +14,9 @@ import com.tgspamshield.domain.model.GroupAddEvent
 import com.tgspamshield.domain.model.IncomingEvent
 import com.tgspamshield.domain.model.PrivateMessageEvent
 import com.tgspamshield.domain.model.ShieldSettings
+import com.tgspamshield.domain.notifier.AllowedMessageNotification
+import com.tgspamshield.domain.notifier.AllowedMessageNotifier
+import com.tgspamshield.domain.notifier.NoOpAllowedMessageNotifier
 import com.tgspamshield.domain.repository.AllowlistRepository
 import com.tgspamshield.domain.repository.BlockedEventRepository
 import com.tgspamshield.domain.repository.SettingsRepository
@@ -38,6 +41,7 @@ class EventProcessor(
     private val blockedEventRepository: BlockedEventRepository,
     private val filterPipeline: FilterPipeline = FilterPipeline(),
     private val actionThrottler: ActionThrottler = ActionThrottler(),
+    private val allowedMessageNotifier: AllowedMessageNotifier = NoOpAllowedMessageNotifier,
     private val nowEpochMs: () -> Long = System::currentTimeMillis,
 ) {
     fun start(scope: CoroutineScope): Job {
@@ -84,6 +88,33 @@ class EventProcessor(
                     }
                     if (settings.activatedAtEpochSec > 0L && event.messageEpochSec >= settings.activatedAtEpochSec) {
                         settingsRepository.updateLastProcessedMessageEpochSec(event.messageEpochSec)
+                    }
+                    if (settings.notifyAllowedDms && decision.reason !in NON_NOTIFIABLE_ALLOW_REASONS) {
+                        val sender = ctx.senderProfile(event.senderUserId)
+                        val displayName = sender?.displayName?.takeIf { it.isNotBlank() }
+                            ?: if (event.senderUserId == 777000L) "Telegram" else "User ${event.senderUserId}"
+                        val snippet = if (event.messageText.isBlank()) {
+                            "[Media]"
+                        } else {
+                            event.messageText.take(MAX_SNIPPET_CHARS)
+                        }
+                        try {
+                            allowedMessageNotifier.notifyAllowedMessage(
+                                AllowedMessageNotification(
+                                    chatId = event.chatId,
+                                    senderUserId = event.senderUserId,
+                                    senderDisplayName = displayName,
+                                    senderUsername = sender?.username,
+                                    messageSnippet = snippet,
+                                    allowReason = decision.reason,
+                                    timestampEpochSec = event.messageEpochSec,
+                                ),
+                            )
+                        } catch (e: CancellationException) {
+                            throw e
+                        } catch (_: Throwable) {
+                            // non-fatal
+                        }
                     }
                     ProcessResult.Allowed(decision.reason)
                 }
@@ -294,5 +325,11 @@ class EventProcessor(
     companion object {
         const val MAX_SNIPPET_CHARS = 200
         val OFFICIAL_TELEGRAM_USER_IDS = setOf(777000L, 42777L)
+        val NON_NOTIFIABLE_ALLOW_REASONS = setOf(
+            "outgoing",
+            "saved_messages",
+            "pre_activation_message",
+            "protection_disabled",
+        )
     }
 }
