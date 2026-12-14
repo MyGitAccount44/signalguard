@@ -24,7 +24,8 @@
 | M5: Foreground Service & Reliability | `milestone-5` | Merged to `main` | PASS (`107/107` tests) | `PR #53` (`d6c67cb`) |
 | M6: Jetpack Compose UI (M3) | `milestone-6` | Merged to `main` | PASS (`134/134` tests) | `PR #68` (`2420b9e`) |
 | M7: E2E QA & Release Packaging | `milestone-7` | Merged to `main` | PASS (`139/139` tests + R8 Signed APK) | `PR #79` (`4179613`) |
-| M8: Zero-Install GH Actions Release APK | `milestone-8-gh-release` / `milestone-8-hotfix` | Hotfix Ready for Lead PR Review (`BUG-801` `#84` fixed) | PASS (`139/139` QA with real & dummy secrets) | `PR #82`, `PR #83`, `PR #86` |
+| M8: Zero-Install GH Actions Release APK | `milestone-8-gh-release` / `milestone-8-hotfix` | Merged to `main` (`ef4bc8b`) | PASS (`139/139` QA with real & dummy secrets) | `PR #82`, `PR #83`, `PR #86`, `PR #87` |
+| M9: Optional Notify for Allowed DMs | `milestone-9-allowed-dm-notify` | Merged to `main` | PASS (`153/153` tests, `lintDebug`, `<queries>` verified) | `PR #103` |
 
 ## Ticket Board
 | ID | GH Issue / PR | Milestone | Tier | Role | Summary | Status |
@@ -36,9 +37,8 @@
 | `M5-ALL` | `#42..#52` / `PR #53` | M5 | `flash_lite` / `flash` | `dev` + `qa` | `T-501..T-505`: `ShieldForegroundService` (API 34+ `specialUse`, `START_STICKY`, 24h prune), `BootCompletedReceiver`, `BatteryOptimizationHelper`, 107 tests (`BUG-501` #52 fixed) | Merged (`PR #53`) |
 | `M6-ALL` | `#54..#60` / `PR #61..#68` | M6 | `flash_lite` / `flash` | `dev` + `qa` | `T-601..T-607`: M3 Compose Auth/Onboarding, Dashboard, Blocked Log, Settings/Allowlist, Nav shell, 134 tests | Merged (`PR #68`) |
 | `M7-ALL` | `#69..#78` / `PR #79` | M7 | `flash_lite` / `flash` | `dev` + `qa` | `T-701..T-705`: `BUG-601` #69 logout/manifest hardening, R8 TDLib JNI keep rules + signing, full-stack `EndToEndScenarioTest`, sideload guide, 139 tests | Merged (`PR #79`) |
-| `T-801` | `#80` / `PR #82` | M8 | `flash_lite` | `dev_worker` | `.github/workflows/release-apk.yml` (1-click signed APK + keystore bootstrap + GH Release) & Option A Windows docs | Merged (`PR #82`) |
-| `T-802` | `#81` | M8 | `flash` | `qa_worker` | YAML validation, secret-masking/security audit, env-var cross-check, and `139/139` `testDebugUnitTest` check | Verified (`PASS`) |
-| `T-803` | `#85` / `PR #86` | M8 | `flash` | `dev` + `qa` | `ScaffoldInitializationTest` secret tolerance, `-Xmx4096m` (`MaxMetaspaceSize=1024m`), isolated R8 release step (`run_tests` default `false`), and `139/139` QA pass with real secrets | Merged (`PR #86`) |
+| `M8-ALL` | `#80..#85` / `PR #82..#87` | M8 | `flash_lite` / `flash` | `dev` + `qa` | `T-801..T-803`: 1-click GitHub Actions signed R8 APK + keystore bootstrap, `-Xmx4096m`, secret-safe `ScaffoldInitializationTest` (`BUG-801` #84 fixed) | Merged (`PR #83`, `PR #87`) |
+| `M9-ALL` | `#94..#104` / `PR #98..#103` | M9 | `flash` | `dev` + `qa` | `T-910..T-913`: Optional `notifyAllowedDms` flag, dual `ALLOWED_DM_CHANNEL_ID`, `AndroidAllowedMessageNotifier` (`tg://` `<queries>`), Smart Notifications UI, `v0.1.1`, 153 tests (`BUG-901` #101, `BUG-902` #104 fixed) | Merged (`PR #103`) |
 
 ## Bug Tracker (`BUG-*` synced with GitHub Issues)
 | Bug ID | GH Issue | Milestone | Found By | Summary | Status |
@@ -50,3 +50,5 @@
 | `BUG-501` | `#52` | M5 | `qa_worker` (`T-505`) | `StandardTestDispatcher` factory function used as field type instead of `TestDispatcher` in M5 Robolectric tests | Closed (`3be714f`, `PR #51`) |
 | `BUG-601` | `#69` | M6/M7 | `Lead` (`PR #68` audit) | Reset `activatedAtEpochSec` & `lastProcessedMessageEpochSec` on Log Out and strip TDLib AAR legacy storage permissions | Closed (`PR #76`, `PR #78`) |
 | `BUG-801` | `#84` | M8 | `Lead (Run #47968545966)` | `release-apk.yml` `ScaffoldInitializationTest` secret failure & `-Xmx2048m` combined Gradle GC stall | Closed (`PR #86`) |
+| `BUG-901` | `#101` | M9 | `qa_worker` (`T-913`) | `EventProcessorTest.notifyAllowedDmsFalseNeverNotifiesAndPreservesLazySenderLookup` asserted empty `getUserCalls` for allowlisted `5004L` (checked by `SystemAndSelfRule` `isSupport`) | Closed (`PR #102`) |
+| `BUG-902` | `#104` | M9 | `Lead` (`PR #103` audit) | Missing Android 11+ `<queries>` declaration for `tg://` scheme in `AndroidManifest.xml` preventing Telegram chat deep-link resolution | Closed (`PR #103`) |

@@ -65,6 +65,7 @@ class SettingsStoreTest {
         assertEquals(0L, settings.activatedAtEpochSec)
         assertEquals(0L, settings.lastProcessedMessageEpochSec)
         assertFalse(settings.onboardingCompleted)
+        assertFalse(settings.notifyAllowedDms)
         assertEquals(settings, store.settings.value)
         assertEquals(ShieldSettings(), settings)
     }
@@ -79,6 +80,43 @@ class SettingsStoreTest {
         store.setOnboardingCompleted(true)
         assertTrue(store.getSettings().onboardingCompleted)
         assertTrue(store.settings.value.onboardingCompleted)
+    }
+
+    @Test
+    fun notifyAllowedDmsDefaultsFalseAndPersistsViaSetterAndUpdateSettings() = runTest {
+        val prefsFile = newTempPrefsFile()
+        val scope1 = CoroutineScope(
+            backgroundScope.coroutineContext + SupervisorJob(backgroundScope.coroutineContext.job),
+        )
+        val dataStore1 = PreferenceDataStoreFactory.create(scope = scope1) { prefsFile }
+        val store1 = SettingsStore(dataStore = dataStore1, scope = scope1)
+
+        assertFalse(store1.getSettings().notifyAllowedDms)
+        store1.setNotifyAllowedDms(true)
+        assertTrue(store1.getSettings().notifyAllowedDms)
+        assertTrue(store1.settings.value.notifyAllowedDms)
+
+        scope1.coroutineContext.job.cancelAndJoin()
+
+        val scope2 = CoroutineScope(
+            backgroundScope.coroutineContext + SupervisorJob(backgroundScope.coroutineContext.job),
+        )
+        val dataStore2 = PreferenceDataStoreFactory.create(scope = scope2) { prefsFile }
+        val store2 = SettingsStore(dataStore = dataStore2, scope = scope2)
+        assertTrue(store2.getSettings().notifyAllowedDms)
+
+        store2.updateSettings { it.copy(notifyAllowedDms = false) }
+        assertFalse(store2.getSettings().notifyAllowedDms)
+        assertFalse(store2.settings.value.notifyAllowedDms)
+
+        scope2.coroutineContext.job.cancelAndJoin()
+
+        val scope3 = CoroutineScope(
+            backgroundScope.coroutineContext + SupervisorJob(backgroundScope.coroutineContext.job),
+        )
+        val dataStore3 = PreferenceDataStoreFactory.create(scope = scope3) { prefsFile }
+        val store3 = SettingsStore(dataStore = dataStore3, scope = scope3)
+        assertFalse(store3.getSettings().notifyAllowedDms)
     }
 
     @Test

@@ -149,6 +149,14 @@ class SettingsViewModel(
         }
     }
 
+    fun setNotifyAllowedDms(enabled: Boolean) {
+        viewModelScope.launch {
+            runSettingsAction {
+                settingsRepository.setNotifyAllowedDms(enabled)
+            }
+        }
+    }
+
     fun enableContactsOnlyInvitePrivacy() {
         if (localState.value.isUpdatingInvitePrivacy) return
         viewModelScope.launch {

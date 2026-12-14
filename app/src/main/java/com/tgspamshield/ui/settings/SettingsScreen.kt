@@ -1,5 +1,8 @@
 package com.tgspamshield.ui.settings
 
+import android.app.Activity
+import android.content.Intent
+import android.provider.Settings
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
@@ -30,10 +33,12 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.tgspamshield.ShieldApplication
 import com.tgspamshield.data.telegram.ConnectionState
 import java.time.Instant
 import java.time.ZoneId
@@ -47,6 +52,7 @@ fun SettingsRoute(
     modifier: Modifier = Modifier,
 ) {
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
+    val context = LocalContext.current
 
     SettingsContent(
         uiState = uiState,
@@ -58,8 +64,31 @@ fun SettingsRoute(
         onRequestLogOut = viewModel::requestLogOut,
         onDismissLogOutDialog = viewModel::dismissLogOutDialog,
         onConfirmLogOut = viewModel::confirmLogOut,
-        onDismissError = viewModel::dismissError,
         modifier = modifier,
+        onDismissError = viewModel::dismissError,
+        onNotifyAllowedDmsChange = viewModel::setNotifyAllowedDms,
+        onOpenAllowedDmChannelSettings = {
+            runCatching {
+                val intent = Intent(Settings.ACTION_CHANNEL_NOTIFICATION_SETTINGS).apply {
+                    putExtra(Settings.EXTRA_APP_PACKAGE, context.packageName)
+                    putExtra(Settings.EXTRA_CHANNEL_ID, ShieldApplication.ALLOWED_DM_CHANNEL_ID)
+                    if (context !is Activity) {
+                        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                    }
+                }
+                context.startActivity(intent)
+            }.onFailure {
+                runCatching {
+                    val fallbackIntent = Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).apply {
+                        putExtra(Settings.EXTRA_APP_PACKAGE, context.packageName)
+                        if (context !is Activity) {
+                            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                        }
+                    }
+                    context.startActivity(fallbackIntent)
+                }
+            }
+        },
     )
 }
 
@@ -76,6 +105,8 @@ fun SettingsContent(
     onConfirmLogOut: () -> Unit,
     modifier: Modifier = Modifier,
     onDismissError: () -> Unit = {},
+    onNotifyAllowedDmsChange: (Boolean) -> Unit = {},
+    onOpenAllowedDmChannelSettings: () -> Unit = {},
 ) {
     Column(
         modifier = modifier
@@ -198,6 +229,51 @@ fun SettingsContent(
                     Spacer(modifier = Modifier.width(8.dp))
                 }
                 Text(text = "Restrict to Contacts")
+            }
+        }
+
+        SettingsSectionCard(title = "Smart Notifications") {
+            SettingsToggleRow(
+                title = "Notify for Allowed DMs",
+                subtitle = "Alert only for contacts and allowed senders. Mute Private Chats in the official Telegram app for zero vibration from strangers.",
+                checked = uiState.settings.notifyAllowedDms,
+                onCheckedChange = onNotifyAllowedDmsChange,
+                switchTestTag = "switch_notify_allowed_dms",
+            )
+
+            if (uiState.settings.notifyAllowedDms) {
+                Spacer(modifier = Modifier.height(12.dp))
+                Card(
+                    colors = CardDefaults.cardColors(
+                        containerColor = MaterialTheme.colorScheme.surfaceVariant,
+                        contentColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                    ),
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(12.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        Text(
+                            text = "1. In Official Telegram: Settings → Notifications and Sounds → Private Chats → Off.",
+                            style = MaterialTheme.typography.bodySmall,
+                        )
+                        Text(
+                            text = "2. Keep the 'Allowed Messages' channel enabled in Android settings (you can still keep 'Spam Shield Protection' muted).",
+                            style = MaterialTheme.typography.bodySmall,
+                        )
+                        OutlinedButton(
+                            onClick = onOpenAllowedDmChannelSettings,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("btn_allowed_dm_channel_settings"),
+                        ) {
+                            Text(text = "Allowed Messages Channel Settings")
+                        }
+                    }
+                }
             }
         }
 

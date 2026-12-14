@@ -27,10 +27,22 @@ class ShieldApplication : Application() {
             setShowBadge(false)
         }
         notificationManager.createNotificationChannel(protectionChannel)
+
+        val allowedDmChannel = NotificationChannel(
+            ALLOWED_DM_CHANNEL_ID,
+            ALLOWED_DM_CHANNEL_NAME,
+            NotificationManager.IMPORTANCE_HIGH,
+        ).apply {
+            description = "Notifications for direct messages from contacts and allowed senders."
+            setShowBadge(true)
+        }
+        notificationManager.createNotificationChannel(allowedDmChannel)
     }
 
     companion object {
         const val PROTECTION_CHANNEL_ID = "spam_shield_protection"
         const val PROTECTION_CHANNEL_NAME = "Spam Shield Protection"
+        const val ALLOWED_DM_CHANNEL_ID = "allowed_dm_notifications"
+        const val ALLOWED_DM_CHANNEL_NAME = "Allowed Messages"
     }
 }

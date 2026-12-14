@@ -9,11 +9,13 @@ import com.tgspamshield.data.telegram.AuthState
 import com.tgspamshield.data.telegram.TdLibClientImpl
 import com.tgspamshield.data.telegram.TelegramClient
 import com.tgspamshield.domain.filter.FilterPipeline
+import com.tgspamshield.domain.notifier.AllowedMessageNotifier
 import com.tgspamshield.domain.processor.ActionThrottler
 import com.tgspamshield.domain.processor.EventProcessor
 import com.tgspamshield.domain.repository.AllowlistRepository
 import com.tgspamshield.domain.repository.BlockedEventRepository
 import com.tgspamshield.domain.repository.SettingsRepository
+import com.tgspamshield.service.AndroidAllowedMessageNotifier
 import com.tgspamshield.service.AndroidShieldServiceController
 import com.tgspamshield.service.ShieldServiceController
 import kotlinx.coroutines.CancellationException
@@ -35,6 +37,7 @@ interface AppContainer {
     val telegramClient: TelegramClient
     val filterPipeline: FilterPipeline
     val actionThrottler: ActionThrottler
+    val allowedMessageNotifier: AllowedMessageNotifier
     val eventProcessor: EventProcessor
     val serviceController: ShieldServiceController
     fun close()
@@ -52,6 +55,7 @@ class DefaultAppContainer(
     override val actionThrottler: ActionThrottler = ActionThrottler(),
     eventProcessorOverride: EventProcessor? = null,
     serviceControllerOverride: ShieldServiceController? = null,
+    allowedMessageNotifierOverride: AllowedMessageNotifier? = null,
 ) : AppContainer {
     override val appContext: Context = context.applicationContext
     override val applicationScope: CoroutineScope = CoroutineScope(SupervisorJob() + mainDispatcher)
@@ -78,6 +82,9 @@ class DefaultAppContainer(
         externalScope = applicationScope,
     )
 
+    override val allowedMessageNotifier: AllowedMessageNotifier =
+        allowedMessageNotifierOverride ?: AndroidAllowedMessageNotifier(appContext)
+
     override val eventProcessor: EventProcessor = eventProcessorOverride ?: EventProcessor(
         telegramClient = this.telegramClient,
         settingsRepository = this.settingsRepository,
@@ -85,6 +92,7 @@ class DefaultAppContainer(
         blockedEventRepository = this.blockedEventRepository,
         filterPipeline = filterPipeline,
         actionThrottler = actionThrottler,
+        allowedMessageNotifier = allowedMessageNotifier,
     )
 
     override val serviceController: ShieldServiceController =

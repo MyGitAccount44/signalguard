@@ -62,6 +62,10 @@ class InMemorySettingsRepository(initial: ShieldSettings = ShieldSettings()) : S
         stateFlow.update { it.copy(onboardingCompleted = completed) }
     }
 
+    override suspend fun setNotifyAllowedDms(enabled: Boolean) {
+        stateFlow.update { it.copy(notifyAllowedDms = enabled) }
+    }
+
     override suspend fun updateSettings(transform: (ShieldSettings) -> ShieldSettings) {
         stateFlow.update(transform)
     }
