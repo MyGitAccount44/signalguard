@@ -632,24 +632,26 @@ class EventProcessorTest {
             h.processor.process(dm(senderId = 777000L, messageId = 1L, text = "Code 12345")),
         )
         assertEquals(
-            ProcessResult.Allowed("local_allowlist"),
-            h.processor.process(dm(senderId = 5004L, messageId = 2L, text = "Hi there")),
-        )
-        assertEquals(
             ProcessResult.Allowed("saved_messages"),
-            h.processor.process(dm(senderId = currentUserId, messageId = 3L, text = "Note")),
+            h.processor.process(dm(senderId = currentUserId, messageId = 2L, text = "Note")),
         )
         assertEquals(
             ProcessResult.Allowed("outgoing"),
-            h.processor.process(dm(senderId = 5099L, messageId = 4L, isOutgoing = true, text = "Sent")),
+            h.processor.process(dm(senderId = 5099L, messageId = 3L, isOutgoing = true, text = "Sent")),
         )
         assertEquals(
             ProcessResult.Allowed("pre_activation_message"),
-            h.processor.process(dm(senderId = 5099L, messageId = 5L, epochSec = activatedAt - 1L, text = "Old")),
+            h.processor.process(dm(senderId = 5099L, messageId = 4L, epochSec = activatedAt - 1L, text = "Old")),
         )
 
         assertTrue(notifications.isEmpty())
         assertTrue(h.client.getUserCalls.isEmpty())
+
+        assertEquals(
+            ProcessResult.Allowed("local_allowlist"),
+            h.processor.process(dm(senderId = 5004L, messageId = 5L, text = "Hi there")),
+        )
+        assertTrue(notifications.isEmpty())
     }
 
     @Test
