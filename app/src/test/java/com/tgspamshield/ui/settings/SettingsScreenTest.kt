@@ -1,16 +1,20 @@
 package com.tgspamshield.ui.settings
 
+import android.provider.Settings
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.assertIsOff
 import androidx.compose.ui.test.assertIsOn
 import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
+import androidx.test.core.app.ApplicationProvider
+import com.tgspamshield.ShieldApplication
 import com.tgspamshield.data.repository.InMemoryAllowlistRepository
 import com.tgspamshield.data.repository.InMemorySettingsRepository
 import com.tgspamshield.data.telegram.AuthState
@@ -28,12 +32,14 @@ import java.time.format.FormatStyle
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
+import org.robolectric.Shadows
 
 @RunWith(RobolectricTestRunner::class)
 class SettingsScreenTest {
@@ -251,6 +257,84 @@ class SettingsScreenTest {
         assertEquals(0L, settingsRepository.settings.value.activatedAtEpochSec)
         assertEquals(0L, settingsRepository.settings.value.lastProcessedMessageEpochSec)
         assertTrue(fakeTelegramClient.callRecords.any { it.method == "logOut" })
+    }
+
+    @Test
+    fun smartNotificationsToggleRevealsSetupHintAndFiresChannelSettingsIntent() {
+        val viewModel = createViewModel()
+
+        composeRule.setContent {
+            TgSpamShieldTheme {
+                SettingsRoute(
+                    viewModel = viewModel,
+                    onOpenLocalAllowlist = {},
+                )
+            }
+        }
+
+        assertFalse(settingsRepository.settings.value.notifyAllowedDms)
+        composeRule.onNodeWithTag("switch_notify_allowed_dms")
+            .performScrollTo()
+            .assertIsOff()
+        assertEquals(
+            0,
+            composeRule.onAllNodesWithTag("btn_allowed_dm_channel_settings")
+                .fetchSemanticsNodes()
+                .size,
+        )
+
+        composeRule.onNodeWithTag("switch_notify_allowed_dms").performClick()
+
+        assertTrue(settingsRepository.settings.value.notifyAllowedDms)
+        composeRule.onNodeWithTag("switch_notify_allowed_dms").assertIsOn()
+        composeRule.onNodeWithText("1. In Official Telegram: Settings → Notifications and Sounds → Private Chats → Off.")
+            .performScrollTo()
+            .assertIsDisplayed()
+        composeRule.onNodeWithText("2. Keep the 'Allowed Messages' channel enabled in Android settings (you can still keep 'Spam Shield Protection' muted).")
+            .performScrollTo()
+            .assertIsDisplayed()
+
+        composeRule.onNodeWithTag("btn_allowed_dm_channel_settings")
+            .performScrollTo()
+            .assertIsDisplayed()
+            .performClick()
+
+        val app = ApplicationProvider.getApplicationContext<ShieldApplication>()
+        val startedIntent = Shadows.shadowOf(app).nextStartedActivity
+        assertNotNull(startedIntent)
+        assertEquals(Settings.ACTION_CHANNEL_NOTIFICATION_SETTINGS, startedIntent!!.action)
+        assertEquals(app.packageName, startedIntent.getStringExtra(Settings.EXTRA_APP_PACKAGE))
+        assertEquals(
+            ShieldApplication.ALLOWED_DM_CHANNEL_ID,
+            startedIntent.getStringExtra(Settings.EXTRA_CHANNEL_ID),
+        )
+    }
+
+    @Test
+    fun confirmLogOutPreservesNotifyAllowedDmsWhileResettingOnboarding() {
+        runBlocking {
+            settingsRepository.setNotifyAllowedDms(true)
+        }
+        val viewModel = createViewModel()
+
+        composeRule.setContent {
+            TgSpamShieldTheme {
+                SettingsRoute(
+                    viewModel = viewModel,
+                    onOpenLocalAllowlist = {},
+                )
+            }
+        }
+
+        composeRule.onNodeWithTag("settings_logout_button")
+            .performScrollTo()
+            .performClick()
+        composeRule.onNodeWithTag("confirm_logout_button").performClick()
+
+        assertTrue(settingsRepository.settings.value.notifyAllowedDms)
+        assertFalse(settingsRepository.settings.value.onboardingCompleted)
+        assertEquals(0L, settingsRepository.settings.value.activatedAtEpochSec)
+        assertEquals(0L, settingsRepository.settings.value.lastProcessedMessageEpochSec)
     }
 
     private fun createViewModel(appVersion: String = "0.1.0"): SettingsViewModel {
