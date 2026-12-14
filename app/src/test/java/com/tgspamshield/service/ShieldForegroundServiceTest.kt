@@ -8,6 +8,7 @@ import android.content.Intent
 import android.content.pm.ServiceInfo
 import androidx.test.core.app.ApplicationProvider
 import com.tgspamshield.MainActivity
+import com.tgspamshield.R
 import com.tgspamshield.ShieldApplication
 import com.tgspamshield.data.repository.InMemoryAllowlistRepository
 import com.tgspamshield.data.repository.InMemoryBlockedEventRepository
@@ -121,6 +122,8 @@ class ShieldForegroundServiceTest {
 
         val foregroundNotification = shadowService.lastForegroundNotification
         assertNotNull(foregroundNotification)
+        assertEquals(0xFF2AABEE.toInt(), foregroundNotification.color)
+        assertEquals(R.drawable.ic_shield_notification, foregroundNotification.smallIcon?.resId)
         assertTrue((foregroundNotification.flags and Notification.FLAG_ONGOING_EVENT) != 0)
         assertNotNull(foregroundNotification.contentIntent)
         val savedIntent = Shadows.shadowOf(foregroundNotification.contentIntent).savedIntent

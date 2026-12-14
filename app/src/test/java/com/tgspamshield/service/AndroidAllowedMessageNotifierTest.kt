@@ -10,6 +10,7 @@ import android.net.Uri
 import androidx.core.app.NotificationCompat
 import androidx.test.core.app.ApplicationProvider
 import com.tgspamshield.MainActivity
+import com.tgspamshield.R
 import com.tgspamshield.ShieldApplication
 import com.tgspamshield.domain.notifier.AllowedMessageNotification
 import org.junit.Assert.assertEquals
@@ -91,6 +92,10 @@ class AndroidAllowedMessageNotifierTest {
             posted.extras.getCharSequence(Notification.EXTRA_BIG_TEXT)?.toString(),
         )
         assertEquals(NotificationCompat.CATEGORY_MESSAGE, posted.category)
+        assertEquals(AndroidAllowedMessageNotifier.TELEGRAM_SHIELD_BLUE, posted.color)
+        assertEquals(0xFF2AABEE.toInt(), posted.color)
+        assertEquals(R.drawable.ic_shield_notification, posted.smallIcon?.resId)
+        assertNotNull(posted.getLargeIcon())
         assertTrue((posted.flags and Notification.FLAG_AUTO_CANCEL) != 0)
         assertEquals(1_735_000_123L * 1000L, posted.`when`)
         assertNull(

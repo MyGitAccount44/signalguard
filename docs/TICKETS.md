@@ -26,6 +26,7 @@
 | M7: E2E QA & Release Packaging | `milestone-7` | Merged to `main` | PASS (`139/139` tests + R8 Signed APK) | `PR #79` (`4179613`) |
 | M8: Zero-Install GH Actions Release APK | `milestone-8-gh-release` / `milestone-8-hotfix` | Merged to `main` (`ef4bc8b`) | PASS (`139/139` QA with real & dummy secrets) | `PR #82`, `PR #83`, `PR #86`, `PR #87` |
 | M9: Optional Notify for Allowed DMs | `milestone-9-allowed-dm-notify` | Merged to `main` | PASS (`153/153` tests, `lintDebug`, `<queries>` verified) | `PR #103` |
+| M10: Telegram-Shield App & Notification Icons (`v0.1.2`) | `milestone-10-app-icons` | PR Open | Pending Lead | `PR #107` |
 
 ## Ticket Board
 | ID | GH Issue / PR | Milestone | Tier | Role | Summary | Status |
@@ -39,6 +40,7 @@
 | `M7-ALL` | `#69..#78` / `PR #79` | M7 | `flash_lite` / `flash` | `dev` + `qa` | `T-701..T-705`: `BUG-601` #69 logout/manifest hardening, R8 TDLib JNI keep rules + signing, full-stack `EndToEndScenarioTest`, sideload guide, 139 tests | Merged (`PR #79`) |
 | `M8-ALL` | `#80..#85` / `PR #82..#87` | M8 | `flash_lite` / `flash` | `dev` + `qa` | `T-801..T-803`: 1-click GitHub Actions signed R8 APK + keystore bootstrap, `-Xmx4096m`, secret-safe `ScaffoldInitializationTest` (`BUG-801` #84 fixed) | Merged (`PR #83`, `PR #87`) |
 | `M9-ALL` | `#94..#104` / `PR #98..#103` | M9 | `flash` | `dev` + `qa` | `T-910..T-913`: Optional `notifyAllowedDms` flag, dual `ALLOWED_DM_CHANNEL_ID`, `AndroidAllowedMessageNotifier` (`tg://` `<queries>`), Smart Notifications UI, `v0.1.1`, 153 tests (`BUG-901` #101, `BUG-902` #104 fixed) | Merged (`PR #103`) |
+| `M10-ALL` | `#105..#106` / `PR #107` | M10 | `flash` | `dev` + `qa` | `T-1001..T-1002`: Adaptive Telegram-shield launcher icons (v26 + 5-density PNGs + monochrome), blue circular notification large icon + cutout small icon + `#2AABEE` accent, `v0.1.2` (`versionCode=3`), 153 tests + `lintDebug` + `aapt2` verified | PR Open |
 
 ## Bug Tracker (`BUG-*` synced with GitHub Issues)
 | Bug ID | GH Issue | Milestone | Found By | Summary | Status |
