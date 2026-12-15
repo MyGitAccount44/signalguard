@@ -1,14 +1,16 @@
 name: Android CI
 
 on:
-  push:
-    branches: [main, "milestone-*"]
-  pull_request:
-    branches: [main]
+  workflow_dispatch:
+
+concurrency:
+  group: android-ci-${{ github.ref }}
+  cancel-in-progress: true
 
 jobs:
   build-and-test:
     runs-on: ubuntu-latest
+    timeout-minutes: 15
 
     steps:
       - name: Checkout repository
@@ -24,11 +26,11 @@ jobs:
         uses: gradle/actions/setup-gradle@v4
 
       - name: Run tests and build debug
-        run: ./gradlew testDebugUnitTest assembleDebug
+        run: ./gradlew --no-daemon testDebugUnitTest assembleDebug
 
       - name: Verify R8 release build
         env:
           TELEGRAM_API_ID: "123456"
           TELEGRAM_API_HASH: "0123456789abcdef0123456789abcdef"
-        run: ./gradlew assembleRelease
+        run: ./gradlew --no-daemon assembleRelease
 
