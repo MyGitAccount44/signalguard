@@ -5,6 +5,7 @@ import com.tgspamshield.data.local.SettingsStore
 import com.tgspamshield.data.local.ShieldDatabase
 import com.tgspamshield.data.repository.RoomAllowlistRepository
 import com.tgspamshield.data.repository.RoomBlockedEventRepository
+import com.tgspamshield.data.repository.RoomSmsRuleRepository
 import com.tgspamshield.data.telegram.AuthState
 import com.tgspamshield.data.telegram.TdLibClientImpl
 import com.tgspamshield.data.telegram.TelegramClient
@@ -15,9 +16,15 @@ import com.tgspamshield.domain.processor.EventProcessor
 import com.tgspamshield.domain.repository.AllowlistRepository
 import com.tgspamshield.domain.repository.BlockedEventRepository
 import com.tgspamshield.domain.repository.SettingsRepository
+import com.tgspamshield.domain.sms.IncomingSmsNotifier
+import com.tgspamshield.domain.sms.SmsProcessor
+import com.tgspamshield.domain.sms.SmsRuleRepository
+import com.tgspamshield.domain.sms.SmsStore
 import com.tgspamshield.service.AndroidAllowedMessageNotifier
 import com.tgspamshield.service.AndroidShieldServiceController
 import com.tgspamshield.service.ShieldServiceController
+import com.tgspamshield.sms.AndroidIncomingSmsNotifier
+import com.tgspamshield.sms.AndroidSmsStore
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
@@ -40,6 +47,10 @@ interface AppContainer {
     val allowedMessageNotifier: AllowedMessageNotifier
     val eventProcessor: EventProcessor
     val serviceController: ShieldServiceController
+    val smsRuleRepository: SmsRuleRepository
+    val smsStore: SmsStore
+    val incomingSmsNotifier: IncomingSmsNotifier
+    val smsProcessor: SmsProcessor
     fun close()
 }
 
@@ -56,6 +67,10 @@ class DefaultAppContainer(
     eventProcessorOverride: EventProcessor? = null,
     serviceControllerOverride: ShieldServiceController? = null,
     allowedMessageNotifierOverride: AllowedMessageNotifier? = null,
+    smsRuleRepositoryOverride: SmsRuleRepository? = null,
+    smsStoreOverride: SmsStore? = null,
+    incomingSmsNotifierOverride: IncomingSmsNotifier? = null,
+    smsProcessorOverride: SmsProcessor? = null,
 ) : AppContainer {
     override val appContext: Context = context.applicationContext
     override val applicationScope: CoroutineScope = CoroutineScope(SupervisorJob() + mainDispatcher)
@@ -97,6 +112,23 @@ class DefaultAppContainer(
 
     override val serviceController: ShieldServiceController =
         serviceControllerOverride ?: AndroidShieldServiceController(appContext)
+
+    override val smsRuleRepository: SmsRuleRepository =
+        smsRuleRepositoryOverride ?: RoomSmsRuleRepository(this.database.smsRuleDao())
+
+    override val smsStore: SmsStore =
+        smsStoreOverride ?: AndroidSmsStore(appContext)
+
+    override val incomingSmsNotifier: IncomingSmsNotifier =
+        incomingSmsNotifierOverride ?: AndroidIncomingSmsNotifier(appContext)
+
+    override val smsProcessor: SmsProcessor = smsProcessorOverride ?: SmsProcessor(
+        smsRuleRepository = this.smsRuleRepository,
+        smsStore = this.smsStore,
+        blockedEventRepository = this.blockedEventRepository,
+        settingsRepository = this.settingsRepository,
+        incomingSmsNotifier = this.incomingSmsNotifier,
+    )
 
     init {
         applicationScope.launch {
