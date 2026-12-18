@@ -1,0 +1,313 @@
+package com.tgspamshield.ui.sms
+
+import android.Manifest
+import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsEnabled
+import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onAllNodesWithTag
+import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performTextInput
+import androidx.test.core.app.ApplicationProvider
+import com.tgspamshield.ShieldApplication
+import com.tgspamshield.domain.sms.SmsMessageRecord
+import com.tgspamshield.domain.sms.SmsThreadSummary
+import com.tgspamshield.fakes.FakeSmsStore
+import com.tgspamshield.ui.theme.TgSpamShieldTheme
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
+import org.junit.Rule
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.Shadows
+import org.robolectric.annotation.Config
+
+@RunWith(RobolectricTestRunner::class)
+class SmsScreensTest {
+
+    @get:Rule
+    val composeRule = createComposeRule()
+
+    @Test
+    @Config(qualifiers = "w411dp-h891dp")
+    fun smsInboxRendersThreadRowsUnreadBadgeAndHandlesRowClick() {
+        val fakeStore = FakeSmsStore(
+            initialThreads = listOf(
+                SmsThreadSummary(
+                    threadId = 10L,
+                    address = "+15550101",
+                    displayName = "Alex Neighbor",
+                    snippet = "See you at 5pm",
+                    dateEpochMs = 1_735_000_200_000L,
+                    unreadCount = 3,
+                ),
+                SmsThreadSummary(
+                    threadId = 11L,
+                    address = "+15550199",
+                    displayName = null,
+                    snippet = "Package delivery update",
+                    dateEpochMs = 1_735_000_100_000L,
+                    unreadCount = 0,
+                ),
+            ),
+        )
+        val viewModel = SmsInboxViewModel(smsStore = fakeStore)
+        val opened = mutableListOf<Pair<Long, String>>()
+
+        composeRule.setContent {
+            TgSpamShieldTheme {
+                SmsInboxRoute(
+                    viewModel = viewModel,
+                    onOpenThread = { threadId, address -> opened += threadId to address },
+                )
+            }
+        }
+
+        composeRule.onNodeWithText("Alex Neighbor").assertIsDisplayed()
+        composeRule.onNodeWithText("See you at 5pm").assertIsDisplayed()
+        composeRule.onNodeWithText("3").assertIsDisplayed()
+
+        composeRule.onNodeWithText("+15550199").assertIsDisplayed()
+        composeRule.onNodeWithText("Package delivery update").assertIsDisplayed()
+
+        composeRule.onNodeWithTag("sms_thread_row_10").performClick()
+        assertEquals(listOf(10L to "+15550101"), opened)
+    }
+
+    @Test
+    @Config(qualifiers = "w411dp-h891dp")
+    fun smsInboxShowsBannersWhenNotDefaultAndMissingPermissionsAndHidesWhenGranted() {
+        var defaultClicked = 0
+        var permissionsClicked = 0
+
+        composeRule.setContent {
+            TgSpamShieldTheme {
+                SmsInboxContent(
+                    uiState = SmsInboxUiState(),
+                    isDefaultSmsApp = false,
+                    hasSmsPermissions = false,
+                    onRequestDefaultSmsApp = { defaultClicked += 1 },
+                    onRequestSmsPermissions = { permissionsClicked += 1 },
+                    onRefresh = {},
+                    onOpenThread = { _, _ -> },
+                    onDismissError = {},
+                )
+            }
+        }
+
+        composeRule.onNodeWithTag("btn_set_default_sms").assertIsDisplayed().performClick()
+        composeRule.onNodeWithTag("btn_grant_sms_permissions").assertIsDisplayed().performClick()
+        assertEquals(1, defaultClicked)
+        assertEquals(1, permissionsClicked)
+        composeRule.onNodeWithText("No messages yet").assertIsDisplayed()
+    }
+
+    @Test
+    fun smsInboxHidesBannersWhenDefaultAndPermissionsGrantedAndOpensNewMessageDialog() {
+        val opened = mutableListOf<Pair<Long, String>>()
+
+        composeRule.setContent {
+            TgSpamShieldTheme {
+                SmsInboxContent(
+                    uiState = SmsInboxUiState(),
+                    isDefaultSmsApp = true,
+                    hasSmsPermissions = true,
+                    onRequestDefaultSmsApp = {},
+                    onRequestSmsPermissions = {},
+                    onRefresh = {},
+                    onOpenThread = { threadId, address -> opened += threadId to address },
+                    onDismissError = {},
+                )
+            }
+        }
+
+        assertEquals(0, composeRule.onAllNodesWithTag("btn_set_default_sms").fetchSemanticsNodes().size)
+        assertEquals(0, composeRule.onAllNodesWithTag("btn_grant_sms_permissions").fetchSemanticsNodes().size)
+        composeRule.onNodeWithText("No messages yet").assertIsDisplayed()
+
+        composeRule.onNodeWithTag("fab_new_sms").performClick()
+        composeRule.onNodeWithText("New Message").assertIsDisplayed()
+        composeRule.onNodeWithTag("btn_start_new_sms").assertIsNotEnabled()
+
+        composeRule.onNodeWithTag("input_new_sms_address").performTextInput("+15550100")
+        composeRule.onNodeWithTag("btn_start_new_sms").assertIsEnabled().performClick()
+
+        assertEquals(listOf(0L to "+15550100"), opened)
+    }
+
+    @Test
+    fun smsThreadDisplaysChronologicalBubblesMarksReadAndSendsMessage() {
+        val app = ApplicationProvider.getApplicationContext<ShieldApplication>()
+        Shadows.shadowOf(app).grantPermissions(Manifest.permission.SEND_SMS)
+
+        val fakeStore = FakeSmsStore(
+            initialThreads = listOf(
+                SmsThreadSummary(
+                    threadId = 42L,
+                    address = "+15550100",
+                    displayName = "Alex Neighbor",
+                    snippet = "Hello there",
+                    dateEpochMs = 1_735_000_200_000L,
+                    unreadCount = 1,
+                ),
+            ),
+            initialMessages = mapOf(
+                42L to listOf(
+                    SmsMessageRecord(
+                        id = 2L,
+                        threadId = 42L,
+                        address = "+15550100",
+                        body = "Second reply",
+                        dateEpochMs = 1_735_000_200_000L,
+                        isIncoming = false,
+                        isRead = true,
+                    ),
+                    SmsMessageRecord(
+                        id = 1L,
+                        threadId = 42L,
+                        address = "+15550100",
+                        body = "First incoming",
+                        dateEpochMs = 1_735_000_100_000L,
+                        isIncoming = true,
+                        isRead = false,
+                    ),
+                ),
+            ),
+            initialDisplayNames = mapOf("+15550100" to "Alex Neighbor"),
+        )
+
+        val viewModel = SmsThreadViewModel(
+            smsStore = fakeStore,
+            initialThreadId = 42L,
+            initialAddress = "+15550100",
+            nowEpochMs = { 1_735_000_300_000L },
+        )
+
+        composeRule.setContent {
+            TgSpamShieldTheme {
+                SmsThreadRoute(
+                    viewModel = viewModel,
+                    onBack = {},
+                )
+            }
+        }
+
+        assertEquals(listOf(42L), fakeStore.markedReadThreadIds)
+        composeRule.onNodeWithText("Alex Neighbor").assertIsDisplayed()
+        composeRule.onNodeWithText("+15550100").assertIsDisplayed()
+
+        val firstBounds = composeRule.onNodeWithText("First incoming").fetchSemanticsNode().boundsInRoot
+        val secondBounds = composeRule.onNodeWithText("Second reply").fetchSemanticsNode().boundsInRoot
+        assertTrue(firstBounds.top < secondBounds.top)
+
+        composeRule.onNodeWithTag("input_sms_composer").performTextInput("On my way!")
+        composeRule.onNodeWithTag("btn_send_sms").assertIsEnabled().performClick()
+
+        assertEquals(listOf("+15550100" to "On my way!"), fakeStore.sentMessages)
+        assertEquals(
+            listOf(Triple("+15550100", "On my way!", 1_735_000_300_000L)),
+            fakeStore.insertedOutgoing,
+        )
+        composeRule.onNodeWithText("On my way!").assertIsDisplayed()
+    }
+
+    @Test
+    fun smsThreadShowsInlineErrorWhenMissingPermissionOrSendFails() {
+        val app = ApplicationProvider.getApplicationContext<ShieldApplication>()
+        Shadows.shadowOf(app).denyPermissions(Manifest.permission.SEND_SMS)
+
+        val fakeStore = FakeSmsStore()
+        val viewModel = SmsThreadViewModel(
+            smsStore = fakeStore,
+            initialThreadId = 0L,
+            initialAddress = "+15550100",
+        )
+
+        composeRule.setContent {
+            TgSpamShieldTheme {
+                SmsThreadRoute(
+                    viewModel = viewModel,
+                    onBack = {},
+                )
+            }
+        }
+
+        assertTrue(fakeStore.markedReadThreadIds.isEmpty())
+
+        composeRule.onNodeWithTag("input_sms_composer").performTextInput("Test without permission")
+        composeRule.onNodeWithTag("btn_send_sms").performClick()
+
+        composeRule.onNodeWithText("Grant SEND_SMS permission to send messages.").assertIsDisplayed()
+        assertTrue(fakeStore.sentMessages.isEmpty())
+
+        // Now test sendSms failure directly via granted permission
+        fakeStore.sendSmsResult = false
+        viewModel.sendMessage(isDefaultSmsApp = true, hasSendPermission = true)
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithText("Failed to send SMS. Check signal and SMS permissions.")
+            .assertIsDisplayed()
+        assertEquals(1, fakeStore.sentMessages.size)
+        assertTrue(fakeStore.insertedOutgoing.isEmpty())
+    }
+
+    @Test
+    fun smsThreadDeletesThreadViaConfirmationDialog() {
+        val fakeStore = FakeSmsStore(
+            initialThreads = listOf(
+                SmsThreadSummary(
+                    threadId = 77L,
+                    address = "+15550100",
+                    displayName = null,
+                    snippet = "Spam text",
+                    dateEpochMs = 1_735_000_100_000L,
+                    unreadCount = 0,
+                ),
+            ),
+            initialMessages = mapOf(
+                77L to listOf(
+                    SmsMessageRecord(
+                        id = 10L,
+                        threadId = 77L,
+                        address = "+15550100",
+                        body = "Spam text",
+                        dateEpochMs = 1_735_000_100_000L,
+                        isIncoming = true,
+                        isRead = true,
+                    ),
+                ),
+            ),
+        )
+        val viewModel = SmsThreadViewModel(
+            smsStore = fakeStore,
+            initialThreadId = 77L,
+            initialAddress = "+15550100",
+        )
+        var backCalls = 0
+
+        composeRule.setContent {
+            TgSpamShieldTheme {
+                SmsThreadRoute(
+                    viewModel = viewModel,
+                    onBack = { backCalls += 1 },
+                )
+            }
+        }
+
+        composeRule.onNodeWithTag("btn_delete_sms_thread").performClick()
+        composeRule.onNodeWithText("Delete Conversation?").assertIsDisplayed()
+        composeRule.onNodeWithText("Cancel").performClick()
+        assertEquals(0, composeRule.onAllNodesWithText("Delete Conversation?").fetchSemanticsNodes().size)
+        assertTrue(fakeStore.deletedThreadIds.isEmpty())
+
+        composeRule.onNodeWithTag("btn_delete_sms_thread").performClick()
+        composeRule.onNodeWithTag("btn_confirm_delete_sms_thread").performClick()
+
+        assertEquals(listOf(77L), fakeStore.deletedThreadIds)
+        assertEquals(1, backCalls)
+    }
+}

@@ -158,10 +158,12 @@ private fun MainShell(
 ) {
     val navController = rememberNavController()
     val navBackStackEntry by navController.currentBackStackEntryAsState()
+    val hasNavGraph = navBackStackEntry != null
     val currentRoute = navBackStackEntry?.destination?.route ?: MainTab.DASHBOARD.navRoute
     val showBottomBar = currentRoute in TOP_LEVEL_ROUTES
 
-    LaunchedEffect(pendingSmsDeepLink) {
+    LaunchedEffect(pendingSmsDeepLink, hasNavGraph) {
+        if (!hasNavGraph) return@LaunchedEffect
         val link = pendingSmsDeepLink ?: return@LaunchedEffect
         navController.navigate(smsThreadRoute(link.threadId, link.address, link.draft)) {
             launchSingleTop = true
