@@ -127,6 +127,20 @@ class SettingsStore(
         }
     }
 
+    override suspend fun setSmsProtectionEnabled(enabled: Boolean) {
+        dataStore.edit { prefs ->
+            prefs[KEY_SMS_PROTECTION_ENABLED] = enabled
+            _settings.value = prefs.toShieldSettings()
+        }
+    }
+
+    override suspend fun setSmsSkipSavedContacts(skip: Boolean) {
+        dataStore.edit { prefs ->
+            prefs[KEY_SMS_SKIP_SAVED_CONTACTS] = skip
+            _settings.value = prefs.toShieldSettings()
+        }
+    }
+
     override suspend fun updateSettings(transform: (ShieldSettings) -> ShieldSettings) {
         dataStore.edit { prefs ->
             val current = prefs.toShieldSettings()
@@ -151,6 +165,8 @@ class SettingsStore(
             lastProcessedMessageEpochSec = this[KEY_LAST_PROCESSED_MESSAGE_EPOCH_SEC] ?: 0L,
             onboardingCompleted = this[KEY_ONBOARDING_COMPLETED] ?: false,
             notifyAllowedDms = this[KEY_NOTIFY_ALLOWED_DMS] ?: false,
+            smsProtectionEnabled = this[KEY_SMS_PROTECTION_ENABLED] ?: true,
+            smsSkipSavedContacts = this[KEY_SMS_SKIP_SAVED_CONTACTS] ?: true,
         )
     }
 
@@ -164,6 +180,8 @@ class SettingsStore(
         this[KEY_LAST_PROCESSED_MESSAGE_EPOCH_SEC] = settings.lastProcessedMessageEpochSec
         this[KEY_ONBOARDING_COMPLETED] = settings.onboardingCompleted
         this[KEY_NOTIFY_ALLOWED_DMS] = settings.notifyAllowedDms
+        this[KEY_SMS_PROTECTION_ENABLED] = settings.smsProtectionEnabled
+        this[KEY_SMS_SKIP_SAVED_CONTACTS] = settings.smsSkipSavedContacts
     }
 
     companion object {
@@ -178,6 +196,8 @@ class SettingsStore(
         private val KEY_LAST_PROCESSED_MESSAGE_EPOCH_SEC = longPreferencesKey("last_processed_message_epoch_sec")
         private val KEY_ONBOARDING_COMPLETED = booleanPreferencesKey("onboarding_completed")
         private val KEY_NOTIFY_ALLOWED_DMS = booleanPreferencesKey("notify_allowed_dms")
+        private val KEY_SMS_PROTECTION_ENABLED = booleanPreferencesKey("sms_protection_enabled")
+        private val KEY_SMS_SKIP_SAVED_CONTACTS = booleanPreferencesKey("sms_skip_saved_contacts")
 
         private val dataStoreCache = ConcurrentHashMap<String, DataStore<Preferences>>()
 

@@ -16,5 +16,7 @@ interface SettingsRepository {
     suspend fun updateLastProcessedMessageEpochSec(epochSec: Long)
     suspend fun setOnboardingCompleted(completed: Boolean)
     suspend fun setNotifyAllowedDms(enabled: Boolean)
+    suspend fun setSmsProtectionEnabled(enabled: Boolean)
+    suspend fun setSmsSkipSavedContacts(skip: Boolean)
     suspend fun updateSettings(transform: (ShieldSettings) -> ShieldSettings)
 }

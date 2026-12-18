@@ -266,6 +266,12 @@ class EventProcessor(
     }
 
     suspend fun unblockAndAllow(event: BlockedEvent) {
+        if (event.eventType == EventType.SMS_SPAM) {
+            if (event.id > 0L) {
+                blockedEventRepository.markUnblocked(event.id)
+            }
+            return
+        }
         allowlistRepository.add(
             AllowedUser(
                 userId = event.senderUserId,
@@ -293,6 +299,9 @@ class EventProcessor(
             }
             ActionTaken.SHADOW_WOULD_BLOCK,
             ActionTaken.SHADOW_WOULD_LEAVE_GROUP,
+            ActionTaken.SMS_DELETED,
+            ActionTaken.SMS_MUTED,
+            ActionTaken.SMS_DELETED_AND_MUTED,
             -> Unit
         }
         if (event.id > 0L) {

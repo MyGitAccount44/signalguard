@@ -66,6 +66,14 @@ class InMemorySettingsRepository(initial: ShieldSettings = ShieldSettings()) : S
         stateFlow.update { it.copy(notifyAllowedDms = enabled) }
     }
 
+    override suspend fun setSmsProtectionEnabled(enabled: Boolean) {
+        stateFlow.update { it.copy(smsProtectionEnabled = enabled) }
+    }
+
+    override suspend fun setSmsSkipSavedContacts(skip: Boolean) {
+        stateFlow.update { it.copy(smsSkipSavedContacts = skip) }
+    }
+
     override suspend fun updateSettings(transform: (ShieldSettings) -> ShieldSettings) {
         stateFlow.update(transform)
     }

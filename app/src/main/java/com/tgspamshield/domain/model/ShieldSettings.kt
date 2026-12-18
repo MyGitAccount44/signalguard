@@ -16,4 +16,6 @@ data class ShieldSettings(
     val lastProcessedMessageEpochSec: Long = 0L,
     val onboardingCompleted: Boolean = false,
     val notifyAllowedDms: Boolean = false,
+    val smsProtectionEnabled: Boolean = true,
+    val smsSkipSavedContacts: Boolean = true,
 )
