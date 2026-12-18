@@ -27,7 +27,8 @@
 | M8: Zero-Install GH Actions Release APK | `milestone-8-gh-release` / `milestone-8-hotfix` | Merged to `main` (`ef4bc8b`) | PASS (`139/139` QA with real & dummy secrets) | `PR #82`, `PR #83`, `PR #86`, `PR #87` |
 | M9: Optional Notify for Allowed DMs | `milestone-9-allowed-dm-notify` | Merged to `main` | PASS (`153/153` tests, `lintDebug`, `<queries>` verified) | `PR #103` |
 | M10: Telegram-Shield App & Notification Icons (`v0.1.2`) | `milestone-10-app-icons` | PR Open | Pending Lead | `PR #107` |
-| M11: Default SMS App (`ROLE_SMS`) Core, Room v2 & Receivers | `milestone-11-sms-core` | PR Open | Pending Lead | `PR #124` |
+| M11: Default SMS App (`ROLE_SMS`) Core, Room v2 & Receivers | `milestone-11-sms-core` | Merged to `main` | PASS (`176/176` tests) | `PR #124` |
+| M12: SMS Inbox/Composer UI & SMS Filter Rules Settings (`v0.2.0`) | `milestone-12-sms-ui` | PR Open | Pending Lead | `PR #TBD` |
 
 ## Ticket Board
 | ID | GH Issue / PR | Milestone | Tier | Role | Summary | Status |
@@ -48,6 +49,11 @@
 | `T-1104` | `#114` / `PR #119` | M11 | `flash` | `dev_worker` | Room `ShieldDatabase` v1->v2 migration (`MIGRATION_1_2`) & SMS rule repositories | Merged (`PR #119`) |
 | `T-1105` | `#115` / `PR #121` | M11 | `flash` | `dev_worker` | Android `ROLE_SMS` manifest, receivers, store, notifier, SMS channel & `AppContainer` wiring | Merged (`PR #121`) |
 | `T-1106` | `#116` / `PR #123` | M11 | `flash` | `qa_worker` | QA audit, migration/receiver Robolectric tests, `BUG-1101` fix & Gradle verification (176/176 tests, 0 lint errors) | Merged (`PR #123`) |
+| `T-1201` | `#125` / `PR #131` | M12 | `flash` | `dev_worker` | SMS Inbox & Thread Composer UI (`SmsInbox*`, `SmsThread*`) | Merged (`PR #131`) |
+| `T-1202` | `#126` / `PR #132` | M12 | `flash` | `dev_worker` | SMS Filter Rules, Blocked SMS Senders & Settings UI (`SmsRules*`, `BlockedSmsSendersScreen`, `Settings*`) | Merged (`PR #132`) |
+| `T-1203` | `#127` / `PR #130` | M12 | `flash` | `dev_worker` | `BlockedLogViewModel` SMS spam unblock routing & version bump (`v0.2.0`, `versionCode=4`) | Merged (`PR #130`) |
+| `T-1204` | `#128` / `PR #133` | M12 | `flash` | `dev_worker` | 4-tab `ShieldApp` navigation shell (`Messages`), nested SMS routes & `MainActivity` SMS deep-links | Merged (`PR #133`) |
+| `T-1205` | `#129` / `PR #135` | M12 | `flash` | `qa_worker` | Robolectric Compose UI tests, `BUG-1201` fix & Gradle verification (190/190 tests, 0 lint errors) | Merged (`PR #135`) |
 
 ## Bug Tracker (`BUG-*` synced with GitHub Issues)
 | Bug ID | GH Issue | Milestone | Found By | Summary | Status |
@@ -62,3 +68,4 @@
 | `BUG-901` | `#101` | M9 | `qa_worker` (`T-913`) | `EventProcessorTest.notifyAllowedDmsFalseNeverNotifiesAndPreservesLazySenderLookup` asserted empty `getUserCalls` for allowlisted `5004L` (checked by `SystemAndSelfRule` `isSupport`) | Closed (`PR #102`) |
 | `BUG-902` | `#104` | M9 | `Lead` (`PR #103` audit) | Missing Android 11+ `<queries>` declaration for `tg://` scheme in `AndroidManifest.xml` preventing Telegram chat deep-link resolution | Closed (`PR #103`) |
 | `BUG-1101` | `#122` | M11 | `qa_worker` (`T-1106`) | Missing optional `<uses-feature android:name="android.hardware.telephony" android:required="false" />` caused 5 `PermissionImpliesUnsupportedChromeOsHardware` `lintDebug` errors | Closed (`PR #123`) |
+| `BUG-1201` | `#134` | M12 | `qa_worker` (`T-1205`) | `MainShell` `LaunchedEffect(pendingSmsDeepLink)` fired before `NavHost` graph attached, throwing `IllegalArgumentException` on cold-start SMS deep links; guarded on `navBackStackEntry != null` | Closed (`PR #135`) |
