@@ -3,6 +3,7 @@ package com.tgspamshield.domain.model
 enum class EventType {
     STRANGER_DM,
     STRANGER_GROUP,
+    SMS_SPAM,
 }
 
 enum class ActionTaken {
@@ -11,6 +12,9 @@ enum class ActionTaken {
     LEFT_GROUP,
     SHADOW_WOULD_BLOCK,
     SHADOW_WOULD_LEAVE_GROUP,
+    SMS_DELETED,
+    SMS_MUTED,
+    SMS_DELETED_AND_MUTED,
 }
 
 data class BlockedEvent(
