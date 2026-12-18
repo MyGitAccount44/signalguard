@@ -12,15 +12,22 @@ import androidx.compose.ui.test.performClick
 import com.tgspamshield.data.repository.InMemoryAllowlistRepository
 import com.tgspamshield.data.repository.InMemoryBlockedEventRepository
 import com.tgspamshield.data.repository.InMemorySettingsRepository
+import com.tgspamshield.data.repository.InMemorySmsRuleRepository
 import com.tgspamshield.domain.model.ActionTaken
 import com.tgspamshield.domain.model.BlockedEvent
 import com.tgspamshield.domain.model.EventType
 import com.tgspamshield.domain.processor.ActionThrottler
 import com.tgspamshield.domain.processor.EventProcessor
+import com.tgspamshield.domain.sms.SmsAddressNormalizer
+import com.tgspamshield.domain.sms.SmsBlockedSender
+import com.tgspamshield.domain.sms.SmsProcessor
+import com.tgspamshield.fakes.FakeIncomingSmsNotifier
+import com.tgspamshield.fakes.FakeSmsStore
 import com.tgspamshield.fakes.FakeTelegramClient
 import com.tgspamshield.ui.theme.TgSpamShieldTheme
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Rule
@@ -243,5 +250,80 @@ class BlockedLogScreenTest {
         }
         composeRule.onNodeWithText("No blocked messages yet").assertIsDisplayed()
         composeRule.onNodeWithTag("clear_log_button").assertIsNotEnabled()
+    }
+
+    @Test
+    fun smsSpamEventRendersBadgeAndRoutesUnblockToSmsProcessor() {
+        val smsRuleRepository = InMemorySmsRuleRepository(
+            initialBlocked = listOf(
+                SmsBlockedSender(
+                    normalizedAddress = SmsAddressNormalizer.normalize("+15550100"),
+                    displayAddress = "+15550100",
+                    reason = "Rule: cash offer",
+                    blockedAtEpochMs = 1_735_000_500_000L,
+                ),
+            ),
+        )
+        val fakeSmsStore = FakeSmsStore()
+        val smsProcessor = SmsProcessor(
+            smsRuleRepository = smsRuleRepository,
+            smsStore = fakeSmsStore,
+            blockedEventRepository = blockedEventRepository,
+            settingsRepository = settingsRepository,
+            incomingSmsNotifier = FakeIncomingSmsNotifier(),
+        )
+
+        val eventId = runBlocking {
+            blockedEventRepository.insert(
+                BlockedEvent(
+                    eventType = EventType.SMS_SPAM,
+                    chatId = 0L,
+                    senderUserId = 0L,
+                    senderDisplayName = "+15550100",
+                    senderUsername = null,
+                    chatTitle = null,
+                    messageSnippet = "Cash offer for 123 Oak St",
+                    actionTaken = ActionTaken.SMS_DELETED_AND_MUTED,
+                    reason = "Rule: cash offer",
+                    unblocked = false,
+                    createdAtEpochMs = 1_735_000_500_000L,
+                ),
+            )
+        }
+
+        val viewModel = BlockedLogViewModel(
+            blockedEventRepository = blockedEventRepository,
+            eventProcessor = eventProcessor,
+            smsProcessor = smsProcessor,
+        )
+
+        composeRule.setContent {
+            TgSpamShieldTheme {
+                BlockedLogRoute(viewModel = viewModel)
+            }
+        }
+
+        composeRule.onNodeWithText("+15550100").assertIsDisplayed()
+        composeRule.onNodeWithText("Cash offer for 123 Oak St").assertIsDisplayed()
+        composeRule.onNodeWithText("SMS Deleted & Muted").assertIsDisplayed()
+
+        composeRule.onNodeWithTag("unblock_button_$eventId")
+            .assertIsEnabled()
+            .assertTextEquals("Unblock & Allow")
+            .performClick()
+
+        composeRule.waitForIdle()
+
+        assertTrue(fakeTelegramClient.unblockedUserIds.isEmpty())
+        assertEquals(listOf("+15550100"), fakeSmsStore.systemBlockedRemoved)
+        runBlocking {
+            assertFalse(smsRuleRepository.isSenderBlocked(SmsAddressNormalizer.normalize("+15550100")))
+            val updated = blockedEventRepository.getAll().first { it.id == eventId }
+            assertTrue(updated.unblocked)
+        }
+
+        composeRule.onNodeWithTag("unblock_button_$eventId")
+            .assertIsNotEnabled()
+            .assertTextEquals("Allowed")
     }
 }
