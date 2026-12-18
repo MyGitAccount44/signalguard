@@ -27,6 +27,7 @@
 | M8: Zero-Install GH Actions Release APK | `milestone-8-gh-release` / `milestone-8-hotfix` | Merged to `main` (`ef4bc8b`) | PASS (`139/139` QA with real & dummy secrets) | `PR #82`, `PR #83`, `PR #86`, `PR #87` |
 | M9: Optional Notify for Allowed DMs | `milestone-9-allowed-dm-notify` | Merged to `main` | PASS (`153/153` tests, `lintDebug`, `<queries>` verified) | `PR #103` |
 | M10: Telegram-Shield App & Notification Icons (`v0.1.2`) | `milestone-10-app-icons` | PR Open | Pending Lead | `PR #107` |
+| M11: Default SMS App (`ROLE_SMS`) Core, Room v2 & Receivers | `milestone-11-sms-core` | In Progress | Pending | TBD |
 
 ## Ticket Board
 | ID | GH Issue / PR | Milestone | Tier | Role | Summary | Status |
@@ -41,6 +42,12 @@
 | `M8-ALL` | `#80..#85` / `PR #82..#87` | M8 | `flash_lite` / `flash` | `dev` + `qa` | `T-801..T-803`: 1-click GitHub Actions signed R8 APK + keystore bootstrap, `-Xmx4096m`, secret-safe `ScaffoldInitializationTest` (`BUG-801` #84 fixed) | Merged (`PR #83`, `PR #87`) |
 | `M9-ALL` | `#94..#104` / `PR #98..#103` | M9 | `flash` | `dev` + `qa` | `T-910..T-913`: Optional `notifyAllowedDms` flag, dual `ALLOWED_DM_CHANNEL_ID`, `AndroidAllowedMessageNotifier` (`tg://` `<queries>`), Smart Notifications UI, `v0.1.1`, 153 tests (`BUG-901` #101, `BUG-902` #104 fixed) | Merged (`PR #103`) |
 | `M10-ALL` | `#105..#106` / `PR #107` | M10 | `flash` | `dev` + `qa` | `T-1001..T-1002`: Adaptive Telegram-shield launcher icons (v26 + 5-density PNGs + monochrome), blue circular notification large icon + cutout small icon + `#2AABEE` accent, `v0.1.2` (`versionCode=3`), 153 tests + `lintDebug` + `aapt2` verified | PR Open |
+| `T-1101` | `#111` | M11 | `flash_lite` | `dev_worker` | Pure Kotlin SMS domain models, `SmsAddressNormalizer`, & repository/store interfaces | Open |
+| `T-1102` | `#112` | M11 | `flash` | `dev_worker` | Extend `BlockedEvent`, `ShieldSettings`, `SettingsRepository`/`SettingsStore`/`InMemorySettingsRepository`, `EventProcessor`, `BlockedLogScreen` | Open |
+| `T-1103` | `#113` | M11 | `flash` | `dev_worker` | Pure Kotlin `SmsFilterEngine`, `SmsProcessor` & JVM unit tests | Open |
+| `T-1104` | `#114` | M11 | `flash` | `dev_worker` | Room `ShieldDatabase` v1->v2 migration (`MIGRATION_1_2`) & SMS rule repositories | Open |
+| `T-1105` | `#115` | M11 | `flash` | `dev_worker` | Android `ROLE_SMS` manifest, receivers, store, notifier, SMS channel & `AppContainer` wiring | Open |
+| `T-1106` | `#116` | M11 | `flash` | `qa_worker` | QA audit, migration/receiver Robolectric tests & Gradle verification | Open |
 
 ## Bug Tracker (`BUG-*` synced with GitHub Issues)
 | Bug ID | GH Issue | Milestone | Found By | Summary | Status |
