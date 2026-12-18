@@ -28,7 +28,7 @@
 | M9: Optional Notify for Allowed DMs | `milestone-9-allowed-dm-notify` | Merged to `main` | PASS (`153/153` tests, `lintDebug`, `<queries>` verified) | `PR #103` |
 | M10: Telegram-Shield App & Notification Icons (`v0.1.2`) | `milestone-10-app-icons` | PR Open | Pending Lead | `PR #107` |
 | M11: Default SMS App (`ROLE_SMS`) Core, Room v2 & Receivers | `milestone-11-sms-core` | Merged to `main` | PASS (`176/176` tests) | `PR #124` |
-| M12: SMS Inbox/Composer UI & SMS Filter Rules Settings (`v0.2.0`) | `milestone-12-sms-ui` | PR Open | Pending Lead | `PR #TBD` |
+| M12: SMS Inbox/Composer UI & SMS Filter Rules Settings (`v0.2.0`) | `milestone-12-sms-ui` | PR Open | Pending Lead | `PR #136` |
 
 ## Ticket Board
 | ID | GH Issue / PR | Milestone | Tier | Role | Summary | Status |
