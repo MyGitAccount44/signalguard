@@ -3,6 +3,8 @@ package com.tgspamshield.ui.settings
 import android.app.Activity
 import android.content.Intent
 import android.provider.Settings
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
@@ -15,6 +17,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -26,20 +29,29 @@ import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedCard
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.tgspamshield.ShieldApplication
 import com.tgspamshield.data.telegram.ConnectionState
+import com.tgspamshield.sms.DefaultSmsRoleHelper
 import java.time.Instant
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
@@ -50,9 +62,34 @@ fun SettingsRoute(
     viewModel: SettingsViewModel,
     onOpenLocalAllowlist: () -> Unit,
     modifier: Modifier = Modifier,
+    onOpenSmsFilterRules: () -> Unit = {},
+    onOpenBlockedSmsSenders: () -> Unit = {},
 ) {
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
     val context = LocalContext.current
+    val lifecycleOwner = LocalLifecycleOwner.current
+
+    var isDefaultSmsApp by remember(context) {
+        mutableStateOf(DefaultSmsRoleHelper.isDefaultSmsApp(context))
+    }
+
+    DisposableEffect(lifecycleOwner, context) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) {
+                isDefaultSmsApp = DefaultSmsRoleHelper.isDefaultSmsApp(context)
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose {
+            lifecycleOwner.lifecycle.removeObserver(observer)
+        }
+    }
+
+    val defaultSmsLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.StartActivityForResult(),
+    ) {
+        isDefaultSmsApp = DefaultSmsRoleHelper.isDefaultSmsApp(context)
+    }
 
     SettingsContent(
         uiState = uiState,
@@ -89,6 +126,19 @@ fun SettingsRoute(
                 }
             }
         },
+        isDefaultSmsApp = isDefaultSmsApp,
+        onRequestDefaultSmsApp = {
+            val intent = DefaultSmsRoleHelper.createRequestDefaultSmsIntent(context)
+            if (intent != null) {
+                runCatching { defaultSmsLauncher.launch(intent) }
+            } else {
+                isDefaultSmsApp = DefaultSmsRoleHelper.isDefaultSmsApp(context)
+            }
+        },
+        onSmsProtectionEnabledChange = viewModel::setSmsProtectionEnabled,
+        onSmsSkipSavedContactsChange = viewModel::setSmsSkipSavedContacts,
+        onOpenSmsFilterRules = onOpenSmsFilterRules,
+        onOpenBlockedSmsSenders = onOpenBlockedSmsSenders,
     )
 }
 
@@ -107,6 +157,12 @@ fun SettingsContent(
     onDismissError: () -> Unit = {},
     onNotifyAllowedDmsChange: (Boolean) -> Unit = {},
     onOpenAllowedDmChannelSettings: () -> Unit = {},
+    isDefaultSmsApp: Boolean = false,
+    onRequestDefaultSmsApp: () -> Unit = {},
+    onSmsProtectionEnabledChange: (Boolean) -> Unit = {},
+    onSmsSkipSavedContactsChange: (Boolean) -> Unit = {},
+    onOpenSmsFilterRules: () -> Unit = {},
+    onOpenBlockedSmsSenders: () -> Unit = {},
 ) {
     Column(
         modifier = modifier
@@ -273,6 +329,118 @@ fun SettingsContent(
                             Text(text = "Allowed Messages Channel Settings")
                         }
                     }
+                }
+            }
+        }
+
+        SettingsSectionCard(title = "SMS Protection") {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween,
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = "Default SMS App",
+                        style = MaterialTheme.typography.bodyLarge,
+                        fontWeight = FontWeight.Medium,
+                    )
+                    Spacer(modifier = Modifier.height(2.dp))
+                    Text(
+                        text = if (isDefaultSmsApp) {
+                            "TG Spam Shield handles incoming texts."
+                        } else {
+                            "Required to filter incoming SMS messages."
+                        },
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+                Spacer(modifier = Modifier.width(12.dp))
+                if (isDefaultSmsApp) {
+                    Surface(
+                        shape = RoundedCornerShape(8.dp),
+                        color = MaterialTheme.colorScheme.primaryContainer,
+                        contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
+                    ) {
+                        Text(
+                            text = "Active",
+                            style = MaterialTheme.typography.labelMedium,
+                            fontWeight = FontWeight.Medium,
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+                        )
+                    }
+                } else {
+                    OutlinedButton(
+                        onClick = onRequestDefaultSmsApp,
+                        modifier = Modifier.testTag("btn_settings_set_default_sms"),
+                    ) {
+                        Text(text = "Set as Default")
+                    }
+                }
+            }
+
+            HorizontalDivider(modifier = Modifier.padding(vertical = 8.dp))
+
+            SettingsToggleRow(
+                title = "Enable SMS spam filtering",
+                subtitle = "Evaluate incoming texts against your custom rules and blocked senders.",
+                checked = uiState.settings.smsProtectionEnabled,
+                onCheckedChange = onSmsProtectionEnabledChange,
+                switchTestTag = "switch_sms_protection",
+            )
+
+            HorizontalDivider(modifier = Modifier.padding(vertical = 8.dp))
+
+            SettingsToggleRow(
+                title = "Skip rules for saved contacts",
+                subtitle = "Never drop texts from people in your phone contacts.",
+                checked = uiState.settings.smsSkipSavedContacts,
+                onCheckedChange = onSmsSkipSavedContactsChange,
+                switchTestTag = "switch_sms_skip_contacts",
+            )
+
+            HorizontalDivider(modifier = Modifier.padding(vertical = 8.dp))
+
+            OutlinedButton(
+                onClick = onOpenSmsFilterRules,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("row_sms_filter_rules"),
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(text = "SMS Filter Rules")
+                    Text(
+                        text = "${uiState.smsRuleCount} rules",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+            }
+
+            Spacer(modifier = Modifier.height(8.dp))
+
+            OutlinedButton(
+                onClick = onOpenBlockedSmsSenders,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("row_blocked_sms_senders"),
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(text = "Blocked SMS Senders")
+                    Text(
+                        text = "${uiState.blockedSmsSenderCount} blocked",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
                 }
             }
         }

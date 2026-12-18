@@ -12,6 +12,7 @@ import com.tgspamshield.domain.model.ShieldSettings
 import com.tgspamshield.domain.model.UserProfile
 import com.tgspamshield.domain.repository.AllowlistRepository
 import com.tgspamshield.domain.repository.SettingsRepository
+import com.tgspamshield.domain.sms.SmsRuleRepository
 import com.tgspamshield.service.ShieldServiceController
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -19,6 +20,8 @@ import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.drop
+import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
@@ -35,6 +38,8 @@ data class SettingsUiState(
     val isLoggingOut: Boolean = false,
     val errorMessage: String? = null,
     val appVersion: String = BuildConfig.VERSION_NAME,
+    val smsRuleCount: Int = 0,
+    val blockedSmsSenderCount: Int = 0,
 )
 
 private data class LocalSettingsState(
@@ -52,17 +57,28 @@ class SettingsViewModel(
     private val allowlistRepository: AllowlistRepository,
     private val serviceController: ShieldServiceController,
     private val appVersion: String = BuildConfig.VERSION_NAME,
+    private val smsRuleRepository: SmsRuleRepository? = null,
 ) : ViewModel() {
 
     private val localState = MutableStateFlow(LocalSettingsState())
+
+    private val smsCountsFlow = if (smsRuleRepository != null) {
+        combine(
+            smsRuleRepository.observeRules().map { it.size },
+            smsRuleRepository.observeBlockedSenders().map { it.size },
+        ) { ruleCount, blockedCount -> ruleCount to blockedCount }
+    } else {
+        flowOf(0 to 0)
+    }
 
     val uiState: StateFlow<SettingsUiState> = combine(
         settingsRepository.settings,
         allowlistRepository.observeAll(),
         telegramClient.authState,
         telegramClient.connectionState,
-        localState,
-    ) { settings, allowedUsers, authState, connectionState, local ->
+        combine(localState, smsCountsFlow) { local, smsCounts -> local to smsCounts },
+    ) { settings, allowedUsers, authState, connectionState, localAndSmsCounts ->
+        val (local, smsCounts) = localAndSmsCounts
         val resolvedUser = (authState as? AuthState.Ready)?.let { ready ->
             ready.currentUser ?: local.fallbackUser
         }
@@ -78,6 +94,8 @@ class SettingsViewModel(
             isLoggingOut = local.isLoggingOut,
             errorMessage = local.errorMessage,
             appVersion = appVersion,
+            smsRuleCount = smsCounts.first,
+            blockedSmsSenderCount = smsCounts.second,
         )
     }.stateIn(
         scope = viewModelScope,
@@ -153,6 +171,22 @@ class SettingsViewModel(
         viewModelScope.launch {
             runSettingsAction {
                 settingsRepository.setNotifyAllowedDms(enabled)
+            }
+        }
+    }
+
+    fun setSmsProtectionEnabled(enabled: Boolean) {
+        viewModelScope.launch {
+            runSettingsAction {
+                settingsRepository.setSmsProtectionEnabled(enabled)
+            }
+        }
+    }
+
+    fun setSmsSkipSavedContacts(skip: Boolean) {
+        viewModelScope.launch {
+            runSettingsAction {
+                settingsRepository.setSmsSkipSavedContacts(skip)
             }
         }
     }
@@ -309,6 +343,7 @@ class SettingsViewModel(
             allowlistRepository: AllowlistRepository,
             serviceController: ShieldServiceController,
             appVersion: String = BuildConfig.VERSION_NAME,
+            smsRuleRepository: SmsRuleRepository? = null,
         ): ViewModelProvider.Factory = object : ViewModelProvider.Factory {
             @Suppress("UNCHECKED_CAST")
             override fun <T : ViewModel> create(modelClass: Class<T>): T {
@@ -321,6 +356,7 @@ class SettingsViewModel(
                     allowlistRepository = allowlistRepository,
                     serviceController = serviceController,
                     appVersion = appVersion,
+                    smsRuleRepository = smsRuleRepository,
                 ) as T
             }
         }
