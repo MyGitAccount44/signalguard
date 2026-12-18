@@ -194,6 +194,7 @@ private fun BlockedEventCard(
     val contentLine = when (event.eventType) {
         EventType.STRANGER_DM -> event.messageSnippet.ifBlank { "[Media]" }
         EventType.STRANGER_GROUP -> "Group: ${event.chatTitle?.takeIf { it.isNotBlank() } ?: "Unknown Group"}"
+        EventType.SMS_SPAM -> event.messageSnippet.ifBlank { "[Empty SMS]" }
     }
 
     Card(modifier = modifier.fillMaxWidth()) {
@@ -306,6 +307,21 @@ private fun ActionBadge(
             "Shadow: Would Leave",
             MaterialTheme.colorScheme.tertiaryContainer,
             MaterialTheme.colorScheme.onTertiaryContainer,
+        )
+        ActionTaken.SMS_DELETED -> Triple(
+            "SMS Deleted",
+            MaterialTheme.colorScheme.errorContainer,
+            MaterialTheme.colorScheme.onErrorContainer,
+        )
+        ActionTaken.SMS_MUTED -> Triple(
+            "SMS Muted",
+            MaterialTheme.colorScheme.secondaryContainer,
+            MaterialTheme.colorScheme.onSecondaryContainer,
+        )
+        ActionTaken.SMS_DELETED_AND_MUTED -> Triple(
+            "SMS Deleted & Muted",
+            MaterialTheme.colorScheme.errorContainer,
+            MaterialTheme.colorScheme.onErrorContainer,
         )
     }
 

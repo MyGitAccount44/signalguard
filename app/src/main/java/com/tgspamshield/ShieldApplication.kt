@@ -37,6 +37,16 @@ class ShieldApplication : Application() {
             setShowBadge(true)
         }
         notificationManager.createNotificationChannel(allowedDmChannel)
+
+        val allowedSmsChannel = NotificationChannel(
+            ALLOWED_SMS_CHANNEL_ID,
+            ALLOWED_SMS_CHANNEL_NAME,
+            NotificationManager.IMPORTANCE_HIGH,
+        ).apply {
+            description = "Notifications for incoming SMS text messages."
+            setShowBadge(true)
+        }
+        notificationManager.createNotificationChannel(allowedSmsChannel)
     }
 
     companion object {
@@ -44,5 +54,7 @@ class ShieldApplication : Application() {
         const val PROTECTION_CHANNEL_NAME = "Spam Shield Protection"
         const val ALLOWED_DM_CHANNEL_ID = "allowed_dm_notifications"
         const val ALLOWED_DM_CHANNEL_NAME = "Allowed Messages"
+        const val ALLOWED_SMS_CHANNEL_ID = "allowed_sms_notifications"
+        const val ALLOWED_SMS_CHANNEL_NAME = "Text Messages"
     }
 }

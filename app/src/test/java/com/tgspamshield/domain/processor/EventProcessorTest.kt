@@ -21,6 +21,7 @@ import com.tgspamshield.fakes.FakeTelegramClient
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.advanceUntilIdle
 import kotlinx.coroutines.test.currentTime
@@ -816,5 +817,34 @@ class EventProcessorTest {
         )
 
         assertTrue(notifications.isEmpty())
+    }
+
+    @Test
+    fun unblockAndAllowForSmsSpamMarksUnblockedWithoutTelegramOrAllowlistMutations() = runTest {
+        val h = TestHarness(this)
+        val smsEvent = BlockedEvent(
+            eventType = EventType.SMS_SPAM,
+            chatId = 0L,
+            senderUserId = 0L,
+            senderDisplayName = "+15550100",
+            messageSnippet = "Cash offer for 123 Oak St",
+            actionTaken = ActionTaken.SMS_DELETED_AND_MUTED,
+            reason = "Rule: cash offer",
+            unblocked = false,
+            createdAtEpochMs = 1_700_000_000_000L,
+        )
+        val insertedId = h.blockedEventRepo.insert(smsEvent)
+        val saved = smsEvent.copy(id = insertedId)
+
+        h.processor.unblockAndAllow(saved)
+
+        assertTrue(h.client.mutationOperations().isEmpty())
+        assertFalse(h.allowlistRepo.isAllowed(0L))
+        assertTrue(h.allowlistRepo.observeAll().first().isEmpty())
+        assertTrue(h.blockedEventRepo.getAll().single { it.id == insertedId }.unblocked)
+
+        // Unpersisted SMS event (id == 0L) is also handled safely as a no-op
+        h.processor.unblockAndAllow(smsEvent)
+        assertTrue(h.client.mutationOperations().isEmpty())
     }
 }
