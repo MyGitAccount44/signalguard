@@ -2,6 +2,8 @@ package com.tgspamshield.ui.navigation
 
 import android.Manifest
 import android.content.Context
+import android.content.Intent
+import android.net.Uri
 import android.os.Looper
 import android.os.PowerManager
 import android.view.ViewGroup
@@ -27,13 +29,20 @@ import com.tgspamshield.data.local.ShieldDatabase
 import com.tgspamshield.data.repository.InMemoryAllowlistRepository
 import com.tgspamshield.data.repository.InMemoryBlockedEventRepository
 import com.tgspamshield.data.repository.InMemorySettingsRepository
+import com.tgspamshield.data.repository.InMemorySmsRuleRepository
 import com.tgspamshield.data.telegram.AuthState
 import com.tgspamshield.data.telegram.ConnectionState
 import com.tgspamshield.di.DefaultAppContainer
 import com.tgspamshield.domain.model.EnforcementMode
 import com.tgspamshield.domain.model.ShieldSettings
+import com.tgspamshield.domain.sms.SmsMessageRecord
+import com.tgspamshield.domain.sms.SmsThreadSummary
+import com.tgspamshield.fakes.FakeIncomingSmsNotifier
+import com.tgspamshield.fakes.FakeSmsStore
 import com.tgspamshield.fakes.FakeTelegramClient
+import com.tgspamshield.parseSmsDeepLink
 import com.tgspamshield.service.ShieldServiceController
+import com.tgspamshield.sms.AndroidIncomingSmsNotifier
 import com.tgspamshield.ui.auth.AuthOnboardingRoute
 import com.tgspamshield.ui.auth.AuthViewModel
 import com.tgspamshield.ui.dashboard.DashboardRoute
@@ -43,6 +52,7 @@ import kotlinx.coroutines.Dispatchers
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Rule
@@ -51,8 +61,10 @@ import org.junit.runner.RunWith
 import org.robolectric.Robolectric
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.Shadows
+import org.robolectric.annotation.Config
 
 @RunWith(RobolectricTestRunner::class)
+@Config(qualifiers = "w411dp-h891dp")
 class ShieldAppTest {
 
     @get:Rule
@@ -63,6 +75,8 @@ class ShieldAppTest {
     private lateinit var settingsRepository: InMemorySettingsRepository
     private lateinit var allowlistRepository: InMemoryAllowlistRepository
     private lateinit var blockedEventRepository: InMemoryBlockedEventRepository
+    private lateinit var smsRuleRepository: InMemorySmsRuleRepository
+    private lateinit var fakeSmsStore: FakeSmsStore
     private lateinit var container: DefaultAppContainer
 
     @Before
@@ -73,6 +87,8 @@ class ShieldAppTest {
         settingsRepository = InMemorySettingsRepository()
         allowlistRepository = InMemoryAllowlistRepository()
         blockedEventRepository = InMemoryBlockedEventRepository()
+        smsRuleRepository = InMemorySmsRuleRepository()
+        fakeSmsStore = FakeSmsStore()
         container = DefaultAppContainer(
             context = context,
             mainDispatcher = Dispatchers.Unconfined,
@@ -85,6 +101,9 @@ class ShieldAppTest {
                 override fun startProtectionService(): Boolean = true
                 override fun stopProtectionService() = Unit
             },
+            smsRuleRepositoryOverride = smsRuleRepository,
+            smsStoreOverride = fakeSmsStore,
+            incomingSmsNotifierOverride = FakeIncomingSmsNotifier(),
         )
     }
 
@@ -99,6 +118,7 @@ class ShieldAppTest {
         assertEquals(
             listOf(
                 Triple(MainTab.DASHBOARD, "Dashboard", "nav_tab_dashboard"),
+                Triple(MainTab.MESSAGES, "Messages", "nav_tab_messages"),
                 Triple(MainTab.BLOCKED_LOG, "Blocked Log", "nav_tab_blocked_log"),
                 Triple(MainTab.SETTINGS, "Settings", "nav_tab_settings"),
             ),
@@ -442,6 +462,160 @@ class ShieldAppTest {
         }
     }
 
+    @Test
+    fun switchesToMessagesTabAndNavigatesToSmsSettingsRoutesHidingBottomBar() {
+        fakeSmsStore.threads.add(
+            SmsThreadSummary(
+                threadId = 55L,
+                address = "+15550100",
+                displayName = "Alex Neighbor",
+                snippet = "Ping me later",
+                dateEpochMs = 1_735_000_000_000L,
+                unreadCount = 1,
+            ),
+        )
+        fakeSmsStore.messagesByThread[55L] = mutableListOf(
+            SmsMessageRecord(
+                id = 1L,
+                threadId = 55L,
+                address = "+15550100",
+                body = "Ping me later",
+                dateEpochMs = 1_735_000_000_000L,
+                isIncoming = true,
+                isRead = false,
+            ),
+        )
+
+        val onboardedSettings = InMemorySettingsRepository(
+            ShieldSettings(onboardingCompleted = true),
+        )
+        val onboardedContainer = createContainerWith(onboardedSettings)
+        try {
+            fakeTelegramClient.authStateFlow.value = AuthState.Ready(fakeTelegramClient.currentUser)
+
+            composeRule.setContent {
+                TgSpamShieldTheme {
+                    ShieldApp(container = onboardedContainer)
+                }
+            }
+
+            // Switch to Messages tab
+            composeRule.onNodeWithTag(MainTab.MESSAGES.testTag).performClick()
+            composeRule.onNodeWithTag(MainTab.MESSAGES.testTag).assertIsSelected()
+            composeRule.onNodeWithText("Alex Neighbor").assertIsDisplayed()
+
+            // Open SMS thread -> bottom bar hidden
+            composeRule.onNodeWithTag("sms_thread_row_55").performClick()
+            composeRule.onNodeWithTag("btn_sms_thread_back").assertIsDisplayed()
+            assertEquals(
+                0,
+                composeRule.onAllNodesWithTag(MainTab.MESSAGES.testTag).fetchSemanticsNodes().size,
+            )
+            composeRule.onNodeWithTag("btn_sms_thread_back").performClick()
+            composeRule.onNodeWithTag(MainTab.MESSAGES.testTag).assertIsDisplayed().assertIsSelected()
+
+            // Switch to Settings -> open sms_filter_rules -> bottom bar hidden
+            composeRule.onNodeWithTag(MainTab.SETTINGS.testTag).performClick()
+            composeRule.onNodeWithTag("row_sms_filter_rules").performScrollTo().performClick()
+            composeRule.onNodeWithTag("btn_sms_rules_back").assertIsDisplayed()
+            assertEquals(
+                0,
+                composeRule.onAllNodesWithTag(MainTab.SETTINGS.testTag).fetchSemanticsNodes().size,
+            )
+            composeRule.onNodeWithTag("btn_sms_rules_back").performClick()
+            composeRule.onNodeWithTag(MainTab.SETTINGS.testTag).assertIsDisplayed().assertIsSelected()
+
+            // Open blocked_sms_senders -> bottom bar hidden
+            composeRule.onNodeWithTag("row_blocked_sms_senders").performScrollTo().performClick()
+            composeRule.onNodeWithTag("btn_blocked_sms_back").assertIsDisplayed()
+            assertEquals(
+                0,
+                composeRule.onAllNodesWithTag(MainTab.SETTINGS.testTag).fetchSemanticsNodes().size,
+            )
+            composeRule.onNodeWithTag("btn_blocked_sms_back").performClick()
+            composeRule.onNodeWithTag(MainTab.SETTINGS.testTag).assertIsDisplayed().assertIsSelected()
+        } finally {
+            onboardedContainer.close()
+        }
+    }
+
+    @Test
+    fun shieldAppConsumesPendingSmsDeepLinkAndOpensThread() {
+        fakeSmsStore.messagesByThread[88L] = mutableListOf(
+            SmsMessageRecord(
+                id = 1L,
+                threadId = 88L,
+                address = "+15550199",
+                body = "Deep linked SMS",
+                dateEpochMs = 1_735_000_000_000L,
+                isIncoming = true,
+                isRead = false,
+            ),
+        )
+        val onboardedSettings = InMemorySettingsRepository(
+            ShieldSettings(onboardingCompleted = true),
+        )
+        val onboardedContainer = createContainerWith(onboardedSettings)
+        var consumed = 0
+        try {
+            fakeTelegramClient.authStateFlow.value = AuthState.Ready(fakeTelegramClient.currentUser)
+
+            composeRule.setContent {
+                TgSpamShieldTheme {
+                    ShieldApp(
+                        container = onboardedContainer,
+                        pendingSmsDeepLink = SmsDeepLink(
+                            threadId = 88L,
+                            address = "+15550199",
+                            draft = "Reply draft",
+                        ),
+                        onConsumeSmsDeepLink = { consumed += 1 },
+                    )
+                }
+            }
+
+            composeRule.onNodeWithText("Deep linked SMS").assertIsDisplayed()
+            composeRule.onNodeWithText("Reply draft").assertIsDisplayed()
+            assertEquals(1, consumed)
+        } finally {
+            onboardedContainer.close()
+        }
+    }
+
+    @Test
+    fun parseSmsDeepLinkParsesNotificationSendToSendAndIgnoresUnrelated() {
+        val notificationIntent = Intent().apply {
+            putExtra(AndroidIncomingSmsNotifier.EXTRA_OPEN_SMS_THREAD_ID, 42L)
+            putExtra(AndroidIncomingSmsNotifier.EXTRA_OPEN_SMS_ADDRESS, "+15550100")
+        }
+        assertEquals(
+            SmsDeepLink(threadId = 42L, address = "+15550100", draft = ""),
+            parseSmsDeepLink(notificationIntent),
+        )
+
+        val sendToIntent = Intent(
+            Intent.ACTION_SENDTO,
+            Uri.parse("smsto:+15550100?body=Hello"),
+        )
+        assertEquals(
+            SmsDeepLink(threadId = 0L, address = "+15550100", draft = "Hello"),
+            parseSmsDeepLink(sendToIntent),
+        )
+
+        val sendIntent = Intent(Intent.ACTION_SEND).apply {
+            data = Uri.parse("sms:+15550199")
+            putExtra("sms_body", "Preset draft")
+        }
+        assertEquals(
+            SmsDeepLink(threadId = 0L, address = "+15550199", draft = "Preset draft"),
+            parseSmsDeepLink(sendIntent),
+        )
+
+        assertNull(parseSmsDeepLink(null))
+        assertNull(parseSmsDeepLink(Intent(Intent.ACTION_MAIN)))
+        assertNull(parseSmsDeepLink(Intent(Intent.ACTION_VIEW, Uri.parse("https://example.com"))))
+    }
+
     private fun createContainerWith(
         settingsRepo: InMemorySettingsRepository,
         serviceController: ShieldServiceController = object : ShieldServiceController {
@@ -459,6 +633,9 @@ class ShieldAppTest {
             blockedEventRepository = blockedEventRepository,
             telegramClient = fakeTelegramClient,
             serviceControllerOverride = serviceController,
+            smsRuleRepositoryOverride = smsRuleRepository,
+            smsStoreOverride = fakeSmsStore,
+            incomingSmsNotifierOverride = FakeIncomingSmsNotifier(),
         )
     }
 
