@@ -4,8 +4,10 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
 import com.tgspamshield.domain.model.BlockedEvent
+import com.tgspamshield.domain.model.EventType
 import com.tgspamshield.domain.processor.EventProcessor
 import com.tgspamshield.domain.repository.BlockedEventRepository
+import com.tgspamshield.domain.sms.SmsProcessor
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
@@ -25,6 +27,7 @@ data class BlockedLogUiState(
 class BlockedLogViewModel(
     private val blockedEventRepository: BlockedEventRepository,
     private val eventProcessor: EventProcessor,
+    private val smsProcessor: SmsProcessor? = null,
 ) : ViewModel() {
 
     private val _unblockingEventIds = MutableStateFlow<Set<Long>>(emptySet())
@@ -76,7 +79,14 @@ class BlockedLogViewModel(
         _unblockingEventIds.update { it + event.id }
         viewModelScope.launch {
             try {
-                eventProcessor.unblockAndAllow(event)
+                if (event.eventType == EventType.SMS_SPAM) {
+                    val processor = smsProcessor
+                        ?: throw IllegalStateException("SMS unblock is unavailable.")
+                    processor.unblockSmsSender(event.senderDisplayName)
+                    blockedEventRepository.markUnblocked(event.id)
+                } else {
+                    eventProcessor.unblockAndAllow(event)
+                }
             } catch (e: CancellationException) {
                 throw e
             } catch (t: Throwable) {
@@ -95,6 +105,7 @@ class BlockedLogViewModel(
         fun factory(
             blockedEventRepository: BlockedEventRepository,
             eventProcessor: EventProcessor,
+            smsProcessor: SmsProcessor? = null,
         ): ViewModelProvider.Factory = object : ViewModelProvider.Factory {
             @Suppress("UNCHECKED_CAST")
             override fun <T : ViewModel> create(modelClass: Class<T>): T {
@@ -104,6 +115,7 @@ class BlockedLogViewModel(
                 return BlockedLogViewModel(
                     blockedEventRepository = blockedEventRepository,
                     eventProcessor = eventProcessor,
+                    smsProcessor = smsProcessor,
                 ) as T
             }
         }
