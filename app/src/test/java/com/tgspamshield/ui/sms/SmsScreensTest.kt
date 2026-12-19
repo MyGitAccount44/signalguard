@@ -1,6 +1,7 @@
 package com.tgspamshield.ui.sms
 
 import android.Manifest
+import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
@@ -309,5 +310,138 @@ class SmsScreensTest {
 
         assertEquals(listOf(77L), fakeStore.deletedThreadIds)
         assertEquals(1, backCalls)
+    }
+
+    @Test
+    @Config(qualifiers = "w411dp-h891dp")
+    fun smsInboxSearchFiltersByDisplayNameAddressAndSnippetAndShowsEmptyState() {
+        val fakeStore = FakeSmsStore(
+            initialThreads = listOf(
+                SmsThreadSummary(
+                    threadId = 10L,
+                    address = "+15550101",
+                    displayName = "Alex Neighbor",
+                    snippet = "See you at 5pm",
+                    dateEpochMs = 1_735_000_200_000L,
+                    unreadCount = 0,
+                ),
+                SmsThreadSummary(
+                    threadId = 11L,
+                    address = "+15550199",
+                    displayName = null,
+                    snippet = "Package delivery update",
+                    dateEpochMs = 1_735_000_100_000L,
+                    unreadCount = 0,
+                ),
+            ),
+        )
+        val viewModel = SmsInboxViewModel(smsStore = fakeStore)
+
+        composeRule.setContent {
+            TgSpamShieldTheme {
+                SmsInboxRoute(
+                    viewModel = viewModel,
+                    onOpenThread = { _, _ -> },
+                )
+            }
+        }
+
+        // Filter by displayName
+        composeRule.onNodeWithTag("inbox_search_field").performTextInput("alex")
+        composeRule.onNodeWithTag("sms_thread_row_10").assertIsDisplayed()
+        assertEquals(0, composeRule.onAllNodesWithTag("sms_thread_row_11").fetchSemanticsNodes().size)
+
+        // Filter by address
+        composeRule.onNodeWithTag("btn_clear_inbox_search").performClick()
+        composeRule.onNodeWithTag("inbox_search_field").performTextInput("0199")
+        assertEquals(0, composeRule.onAllNodesWithTag("sms_thread_row_10").fetchSemanticsNodes().size)
+        composeRule.onNodeWithTag("sms_thread_row_11").assertIsDisplayed()
+
+        // Filter by snippet
+        composeRule.onNodeWithTag("btn_clear_inbox_search").performClick()
+        composeRule.onNodeWithTag("inbox_search_field").performTextInput("5PM")
+        composeRule.onNodeWithTag("sms_thread_row_10").assertIsDisplayed()
+        assertEquals(0, composeRule.onAllNodesWithTag("sms_thread_row_11").fetchSemanticsNodes().size)
+
+        // Empty search state
+        composeRule.onNodeWithTag("btn_clear_inbox_search").performClick()
+        composeRule.onNodeWithTag("inbox_search_field").performTextInput("nomatch")
+        assertEquals(0, composeRule.onAllNodesWithTag("sms_thread_row_10").fetchSemanticsNodes().size)
+        assertEquals(0, composeRule.onAllNodesWithTag("sms_thread_row_11").fetchSemanticsNodes().size)
+        composeRule.onNodeWithText("No conversations match \"nomatch\"").assertIsDisplayed()
+
+        // Clear restores all rows
+        composeRule.onNodeWithTag("btn_clear_inbox_search").performClick()
+        composeRule.onNodeWithTag("sms_thread_row_10").assertIsDisplayed()
+        composeRule.onNodeWithTag("sms_thread_row_11").assertIsDisplayed()
+    }
+
+    @Test
+    @Config(qualifiers = "w411dp-h891dp")
+    fun smsThreadRendersTwoDateDividersWhenMessagesSpanTwoCalendarDays() {
+        val dayTwoMs = 1_735_000_000_000L
+        val dayOneMs = dayTwoMs - 2 * 86_400_000L
+
+        val fakeStore = FakeSmsStore(
+            initialThreads = listOf(
+                SmsThreadSummary(
+                    threadId = 42L,
+                    address = "+15550100",
+                    displayName = "Alex Neighbor",
+                    snippet = "Second day message",
+                    dateEpochMs = dayTwoMs,
+                    unreadCount = 0,
+                ),
+            ),
+            initialMessages = mapOf(
+                42L to listOf(
+                    SmsMessageRecord(
+                        id = 1L,
+                        threadId = 42L,
+                        address = "+15550100",
+                        body = "First day message",
+                        dateEpochMs = dayOneMs,
+                        isIncoming = true,
+                        isRead = true,
+                    ),
+                    SmsMessageRecord(
+                        id = 2L,
+                        threadId = 42L,
+                        address = "+15550100",
+                        body = "Same first day follow-up",
+                        dateEpochMs = dayOneMs + 60_000L,
+                        isIncoming = false,
+                        isRead = true,
+                    ),
+                    SmsMessageRecord(
+                        id = 3L,
+                        threadId = 42L,
+                        address = "+15550100",
+                        body = "Second day message",
+                        dateEpochMs = dayTwoMs,
+                        isIncoming = true,
+                        isRead = true,
+                    ),
+                ),
+            ),
+            initialDisplayNames = mapOf("+15550100" to "Alex Neighbor"),
+        )
+
+        val viewModel = SmsThreadViewModel(
+            smsStore = fakeStore,
+            initialThreadId = 42L,
+            initialAddress = "+15550100",
+        )
+
+        composeRule.setContent {
+            TgSpamShieldTheme {
+                SmsThreadRoute(
+                    viewModel = viewModel,
+                    onBack = {},
+                )
+            }
+        }
+
+        composeRule.onAllNodesWithTag("chat_date_divider").assertCountEquals(2)
     }
 }
