@@ -37,7 +37,46 @@ data class TelegramChatMessage(
     val text: String,
     val timestampEpochMs: Long,
     val isOutgoing: Boolean,
-    val isMediaPlaceholder: Boolean = false
+    val isMediaPlaceholder: Boolean = false,
+    val media: TelegramMediaInfo? = null,
+    val replyToMessageId: Long? = null,
+    val replyPreview: TelegramReplyPreview? = null,
+    val reactions: List<TelegramReactionCount> = emptyList(),
+)
+
+enum class TelegramMediaKind {
+    NONE,
+    PHOTO,
+    VIDEO,
+    VOICE_NOTE,
+    AUDIO,
+    DOCUMENT,
+    ANIMATION,
+    STICKER,
+}
+
+data class TelegramMediaInfo(
+    val kind: TelegramMediaKind,
+    val fileId: Int,
+    val localPath: String? = null,
+    val isDownloading: Boolean = false,
+    val mimeType: String? = null,
+    val fileName: String? = null,
+    val durationSec: Int? = null,
+    val width: Int? = null,
+    val height: Int? = null,
+)
+
+data class TelegramReplyPreview(
+    val messageId: Long,
+    val senderName: String,
+    val snippet: String,
+)
+
+data class TelegramReactionCount(
+    val emoji: String,
+    val count: Int,
+    val isChosen: Boolean = false,
 )
 
 data class UnifiedConversation(
