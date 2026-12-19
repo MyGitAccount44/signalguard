@@ -1,0 +1,68 @@
+package com.tgspamshield.domain.messaging
+
+import com.tgspamshield.domain.sms.SmsThreadSummary
+
+object UnifiedInboxMerger {
+
+    fun merge(
+        telegramChats: List<TelegramChatSummary>,
+        smsThreads: List<SmsThreadSummary>,
+        filter: InboxSourceFilter = InboxSourceFilter.ALL,
+        includeArchivedTelegram: Boolean = false,
+    ): List<UnifiedConversation> {
+        val includeTelegram = filter == InboxSourceFilter.ALL || filter == InboxSourceFilter.TELEGRAM
+        val includeSms = filter == InboxSourceFilter.ALL || filter == InboxSourceFilter.SMS
+
+        val items = buildList {
+            if (includeTelegram) {
+                for (chat in telegramChats) {
+                    if (chat.isArchived && !includeArchivedTelegram) continue
+                    add(
+                        UnifiedConversation(
+                            key = "tg:${chat.chatId}",
+                            source = MessageSource.TELEGRAM,
+                            id = chat.chatId,
+                            title = chat.title,
+                            subtitle = null,
+                            snippet = chat.lastMessageText,
+                            timestampEpochMs = chat.lastMessageEpochMs,
+                            unreadCount = chat.unreadCount,
+                            telegramChatKind = chat.kind,
+                            peerUserId = chat.peerUserId,
+                            smsAddress = null,
+                        )
+                    )
+                }
+            }
+
+            if (includeSms) {
+                for (thread in smsThreads) {
+                    val hasDisplayName = !thread.displayName.isNullOrBlank()
+                    val resolvedTitle = thread.displayName?.takeIf { it.isNotBlank() } ?: thread.address
+                    val resolvedSubtitle = if (hasDisplayName) thread.address else null
+                    val key = if (thread.threadId > 0L) "sms:${thread.threadId}" else "sms:${thread.address}"
+
+                    add(
+                        UnifiedConversation(
+                            key = key,
+                            source = MessageSource.SMS,
+                            id = thread.threadId,
+                            title = resolvedTitle,
+                            subtitle = resolvedSubtitle,
+                            snippet = thread.snippet,
+                            timestampEpochMs = thread.dateEpochMs,
+                            unreadCount = thread.unreadCount,
+                            telegramChatKind = null,
+                            peerUserId = null,
+                            smsAddress = thread.address,
+                        )
+                    )
+                }
+            }
+        }
+
+        return items.sortedWith(
+            compareByDescending<UnifiedConversation> { it.timestampEpochMs }.thenBy { it.key }
+        )
+    }
+}
