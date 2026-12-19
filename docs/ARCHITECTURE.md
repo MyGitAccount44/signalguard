@@ -1,4 +1,4 @@
-# Technical Architecture — TG Spam Shield
+# Technical Architecture — SignalGuard
 
 ## 1. High-Level Architecture
 

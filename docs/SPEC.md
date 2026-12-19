@@ -1,7 +1,7 @@
-# Functional Specification — TG Spam Shield (v1)
+# Functional Specification — SignalGuard
 
 ## 1. Overview & Goals
-TG Spam Shield is a self-contained Android companion app that connects to the user's Telegram account as a linked session via **TDLib**. Users continue using the official Telegram app for messaging while TG Spam Shield runs in the background to block unsolicited stranger DMs and leave unwanted stranger-created group chats.
+SignalGuard (originally built as TG Spam Shield v1) is a self-contained Android messaging & anti-spam client that connects to the user's Telegram account via **TDLib** and optionally acts as an Android Default SMS App (`ROLE_SMS`) to block unsolicited stranger DMs, leave unwanted stranger-created group chats, and filter keyword/regex SMS spam.
 
 ### Primary Users
 - The developer (strict anti-spam protection).

@@ -23,5 +23,5 @@ dependencyResolutionManagement {
     }
 }
 
-rootProject.name = "TGSpamShield"
+rootProject.name = "SignalGuard"
 include(":app")

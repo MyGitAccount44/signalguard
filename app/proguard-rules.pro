@@ -1,4 +1,4 @@
-# ProGuard / R8 keep rules for TG Spam Shield
+# ProGuard / R8 keep rules for SignalGuard
 
 # --- Metadata & Stacktrace Debuggability ---
 -keepattributes *Annotation*,Signature,InnerClasses,EnclosingMethod,SourceFile,LineNumberTable

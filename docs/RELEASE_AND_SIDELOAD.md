@@ -1,4 +1,4 @@
-# Release and Sideloading Guide — TG Spam Shield
+# Release and Sideloading Guide — SignalGuard
 
 This guide covers everything you need to know about obtaining Telegram API credentials, generating a release signing keystore, building and verifying the signed R8 release APK, sideloading for friends and family, and performing live burn-in / QA testing.
 
@@ -26,7 +26,7 @@ If you are on Windows or do not have Android Studio, JDK 21, or Android SDK inst
 4. **Run the Workflow & Download APK:**
    - Go to **Actions -> Build Signed Release APK -> Run workflow**.
    - Optionally enter a `version_tag` (e.g. `v0.1.0`) to automatically publish a GitHub Release with release notes.
-   - Once complete, download the `tg-spam-shield-release-apk` artifact (or find it on the GitHub Release page), verify its SHA-256 checksum from the workflow summary, and sideload to your Android device.
+   - Once complete, download the `signalguard-release-apk` artifact (or find it on the GitHub Release page), verify its SHA-256 checksum from the workflow summary, and sideload to your Android device.
 
 ---
 
@@ -37,11 +37,11 @@ If you prefer building locally on your machine using Gradle and the Android SDK:
 ### 1. Prerequisites & Telegram API Credentials
 
 
-TG Spam Shield connects to Telegram via TDLib. To compile the app, you must supply a valid Telegram API ID and API Hash.
+SignalGuard connects to Telegram via TDLib. To compile the app, you must supply a valid Telegram API ID and API Hash.
 
 1. Go to [https://my.telegram.org](https://my.telegram.org) and log in with your Telegram phone number.
 2. Navigate to **API development tools**.
-3. Create a new application (provide any app title and short name, e.g. `TG Spam Shield`).
+3. Create a new application (provide any app title and short name, e.g. `SignalGuard`).
 4. Note your `api_id` (numeric) and `api_hash` (32-character hex string).
 5. In the project root directory, create a `local.properties` file (which is git-ignored and never committed) and add your credentials:
    ```properties
@@ -117,10 +117,10 @@ If you are distributing the APK to friends, family members, or beta testers outs
 
 1. **Transfer the APK:** Transfer `app-release.apk` to the target Android device (via USB, secure file sharing, or direct download).
 2. **Allow Unknown Sources:** Tap on the APK file to install. When prompted by Android ("For your security, your phone is not allowed to install unknown apps from this source"), tap **Settings** and toggle **Allow from this source**.
-3. **Log In:** Open **TG Spam Shield**, enter your phone number, receive the Telegram login code (delivered to your official Telegram app), and enter your OTP (plus 2FA cloud password if enabled).
-4. **Run Alongside Official Telegram:** TG Spam Shield runs seamlessly alongside the official Telegram app, operating as an authorized TDLib client.
+3. **Log In:** Open **SignalGuard**, enter your phone number, receive the Telegram login code (delivered to your official Telegram app), and enter your OTP (plus 2FA cloud password if enabled).
+4. **Run Alongside Official Telegram:** SignalGuard runs seamlessly alongside the official Telegram app, operating as an authorized TDLib client.
 5. **Grant Notification Permission:** Allow Notification access so the shield can monitor incoming messages in the background silently.
-6. **Battery Optimization Exemption:** When prompted, exempt TG Spam Shield from aggressive battery optimization so background spam filtering runs reliably 24/7.
+6. **Battery Optimization Exemption:** When prompted, exempt SignalGuard from aggressive battery optimization so background spam filtering runs reliably 24/7.
 7. **1-Tap Protection:** Tap the prominent 1-tap **"Restrict Group Invites to Contacts Only"** card to lock down your account against unwanted group/channel spam.
 
 ---
@@ -137,7 +137,7 @@ Before enabling active blocking on your primary personal account, we recommend a
    - Logs show `SHADOW_WOULD_BLOCK` or `SHADOW_WOULD_LEAVE_GROUP` entries when spam patterns are detected, with **zero actual Telegram mutations** performed.
 
 ### Phase 2: Secondary-Account Active Enforcement Test
-1. **Test Account Setup:** Using a secondary test account with no prior message history, connect TG Spam Shield with Active Enforcement enabled.
+1. **Test Account Setup:** Using a secondary test account with no prior message history, connect SignalGuard with Active Enforcement enabled.
 2. **Verify Block & Delete:** Send a test spam message from an unknown external account; verify it is blocked and deleted instantly.
 3. **Verify Archive & Mute:** Test non-contact direct message filtering rules (Archive & Mute).
 4. **Verify 1-Tap Recovery:** Tap **"Unblock & Allow"** in the notification/blocked log; verify instant recovery and successful follow-up DM delivery.
