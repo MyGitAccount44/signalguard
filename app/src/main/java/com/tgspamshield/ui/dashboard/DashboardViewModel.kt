@@ -6,11 +6,15 @@ import androidx.lifecycle.viewModelScope
 import com.tgspamshield.data.telegram.ConnectionState
 import com.tgspamshield.data.telegram.TelegramClient
 import com.tgspamshield.domain.model.EnforcementMode
+import com.tgspamshield.domain.model.EventType
 import com.tgspamshield.domain.repository.BlockedEventRepository
 import com.tgspamshield.domain.repository.SettingsRepository
+import com.tgspamshield.domain.sms.SmsRuleRepository
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 
@@ -29,6 +33,12 @@ data class DashboardUiState(
     val statusLabel: String = status.label,
     val weeklyBlockedCount: Int = 0,
     val totalBlockedCount: Int = 0,
+    val telegramBlockedThisWeek: Int = 0,
+    val telegramBlockedTotal: Int = 0,
+    val smsBlockedThisWeek: Int = 0,
+    val smsBlockedTotal: Int = 0,
+    val smsProtectionEnabled: Boolean = true,
+    val activeSmsRuleCount: Int = 0,
 )
 
 class DashboardViewModel(
@@ -36,6 +46,7 @@ class DashboardViewModel(
     private val settingsRepository: SettingsRepository,
     private val blockedEventRepository: BlockedEventRepository,
     private val nowEpochMs: () -> Long = System::currentTimeMillis,
+    private val smsRuleRepository: SmsRuleRepository? = null,
 ) : ViewModel() {
 
     private val initialSettings = settingsRepository.settings.value
@@ -46,14 +57,40 @@ class DashboardViewModel(
         connectionState = initialConnectionState,
     )
 
+    private val activeSmsRuleCountFlow = smsRuleRepository
+        ?.observeRules()
+        ?.map { rules -> rules.count { it.enabled } }
+        ?: flowOf(0)
+
     val uiState: StateFlow<DashboardUiState> = combine(
         settingsRepository.settings,
         telegramClient.connectionState,
-        blockedEventRepository.observeCountSince(
-            nowEpochMs() - WEEKLY_WINDOW_DAYS * BlockedEventRepository.MILLIS_PER_DAY,
-        ),
-        blockedEventRepository.observeTotalCount(),
-    ) { settings, connectionState, weeklyCount, totalCount ->
+        blockedEventRepository.observeAll(),
+        activeSmsRuleCountFlow,
+    ) { settings, connectionState, events, activeSmsRuleCount ->
+        val weeklyCutoffMs = nowEpochMs() - WEEKLY_WINDOW_DAYS * BlockedEventRepository.MILLIS_PER_DAY
+        var telegramBlockedThisWeek = 0
+        var telegramBlockedTotal = 0
+        var smsBlockedThisWeek = 0
+        var smsBlockedTotal = 0
+
+        for (event in events) {
+            when (event.eventType) {
+                EventType.STRANGER_DM, EventType.STRANGER_GROUP -> {
+                    telegramBlockedTotal += 1
+                    if (event.createdAtEpochMs >= weeklyCutoffMs) {
+                        telegramBlockedThisWeek += 1
+                    }
+                }
+                EventType.SMS_SPAM -> {
+                    smsBlockedTotal += 1
+                    if (event.createdAtEpochMs >= weeklyCutoffMs) {
+                        smsBlockedThisWeek += 1
+                    }
+                }
+            }
+        }
+
         val status = deriveStatus(
             protectionEnabled = settings.protectionEnabled,
             enforcementMode = settings.enforcementMode,
@@ -65,8 +102,14 @@ class DashboardViewModel(
             connectionState = connectionState,
             status = status,
             statusLabel = status.label,
-            weeklyBlockedCount = weeklyCount,
-            totalBlockedCount = totalCount,
+            weeklyBlockedCount = telegramBlockedThisWeek + smsBlockedThisWeek,
+            totalBlockedCount = telegramBlockedTotal + smsBlockedTotal,
+            telegramBlockedThisWeek = telegramBlockedThisWeek,
+            telegramBlockedTotal = telegramBlockedTotal,
+            smsBlockedThisWeek = smsBlockedThisWeek,
+            smsBlockedTotal = smsBlockedTotal,
+            smsProtectionEnabled = settings.smsProtectionEnabled,
+            activeSmsRuleCount = activeSmsRuleCount,
         )
     }.stateIn(
         scope = viewModelScope,
@@ -77,6 +120,7 @@ class DashboardViewModel(
             connectionState = initialConnectionState,
             status = initialStatus,
             statusLabel = initialStatus.label,
+            smsProtectionEnabled = initialSettings.smsProtectionEnabled,
         ),
     )
 
@@ -89,6 +133,12 @@ class DashboardViewModel(
     fun setEnforcementMode(mode: EnforcementMode) {
         viewModelScope.launch {
             settingsRepository.setEnforcementMode(mode)
+        }
+    }
+
+    fun setSmsProtectionEnabled(enabled: Boolean) {
+        viewModelScope.launch {
+            settingsRepository.setSmsProtectionEnabled(enabled)
         }
     }
 
@@ -113,6 +163,7 @@ class DashboardViewModel(
             settingsRepository: SettingsRepository,
             blockedEventRepository: BlockedEventRepository,
             nowEpochMs: () -> Long = System::currentTimeMillis,
+            smsRuleRepository: SmsRuleRepository? = null,
         ): ViewModelProvider.Factory = object : ViewModelProvider.Factory {
             @Suppress("UNCHECKED_CAST")
             override fun <T : ViewModel> create(modelClass: Class<T>): T {
@@ -124,6 +175,7 @@ class DashboardViewModel(
                     settingsRepository = settingsRepository,
                     blockedEventRepository = blockedEventRepository,
                     nowEpochMs = nowEpochMs,
+                    smsRuleRepository = smsRuleRepository,
                 ) as T
             }
         }
