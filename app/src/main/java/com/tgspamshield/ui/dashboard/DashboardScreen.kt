@@ -1,9 +1,13 @@
 package com.tgspamshield.ui.dashboard
 
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -16,6 +20,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Warning
@@ -23,6 +28,7 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.RadioButton
@@ -36,6 +42,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
@@ -46,6 +53,12 @@ import androidx.lifecycle.compose.LifecycleEventEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.tgspamshield.domain.model.EnforcementMode
 import com.tgspamshield.service.BatteryOptimizationHelper
+import com.tgspamshield.sms.DefaultSmsRoleHelper
+
+private val TELEGRAM_BADGE_BG = Color(0xFF38BDF8)
+private val TELEGRAM_BADGE_TEXT = Color(0xFF0F172A)
+private val SMS_BADGE_BG = Color(0xFF10B981)
+private val SMS_BADGE_TEXT = Color(0xFF052E16)
 
 @Composable
 fun DashboardRoute(
@@ -53,6 +66,8 @@ fun DashboardRoute(
     modifier: Modifier = Modifier,
     isBatteryExemptOverride: Boolean? = null,
     onFixBatteryOptimizationOverride: (() -> Unit)? = null,
+    isDefaultSmsAppOverride: Boolean? = null,
+    onRequestDefaultSmsAppOverride: (() -> Unit)? = null,
 ) {
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
     val context = LocalContext.current
@@ -75,6 +90,34 @@ fun DashboardRoute(
         BatteryOptimizationHelper.requestExemption(context)
     }
 
+    var measuredDefaultSmsApp by remember(context) {
+        mutableStateOf(
+            isDefaultSmsAppOverride ?: DefaultSmsRoleHelper.isDefaultSmsApp(context),
+        )
+    }
+
+    if (isDefaultSmsAppOverride == null) {
+        LifecycleEventEffect(Lifecycle.Event.ON_RESUME) {
+            measuredDefaultSmsApp = DefaultSmsRoleHelper.isDefaultSmsApp(context)
+        }
+    }
+
+    val defaultSmsLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.StartActivityForResult(),
+    ) {
+        measuredDefaultSmsApp = DefaultSmsRoleHelper.isDefaultSmsApp(context)
+    }
+
+    val isDefaultSmsApp = isDefaultSmsAppOverride ?: measuredDefaultSmsApp
+    val onRequestDefaultSmsApp: () -> Unit = onRequestDefaultSmsAppOverride ?: {
+        val intent = DefaultSmsRoleHelper.createRequestDefaultSmsIntent(context)
+        if (intent != null) {
+            runCatching { defaultSmsLauncher.launch(intent) }
+        } else {
+            measuredDefaultSmsApp = DefaultSmsRoleHelper.isDefaultSmsApp(context)
+        }
+    }
+
     DashboardContent(
         uiState = uiState,
         isBatteryExempt = isBatteryExempt,
@@ -82,6 +125,9 @@ fun DashboardRoute(
         onProtectionEnabledChange = viewModel::setProtectionEnabled,
         onEnforcementModeSelect = viewModel::setEnforcementMode,
         modifier = modifier,
+        isDefaultSmsApp = isDefaultSmsApp,
+        onRequestDefaultSmsApp = onRequestDefaultSmsApp,
+        onSmsProtectionEnabledChange = viewModel::setSmsProtectionEnabled,
     )
 }
 
@@ -93,6 +139,9 @@ fun DashboardContent(
     onProtectionEnabledChange: (Boolean) -> Unit,
     onEnforcementModeSelect: (EnforcementMode) -> Unit,
     modifier: Modifier = Modifier,
+    isDefaultSmsApp: Boolean = false,
+    onRequestDefaultSmsApp: () -> Unit = {},
+    onSmsProtectionEnabledChange: (Boolean) -> Unit = {},
 ) {
     Column(
         modifier = modifier
@@ -107,30 +156,318 @@ fun DashboardContent(
             fontWeight = FontWeight.SemiBold,
         )
 
-        ConnectionStatusPill(
-            status = uiState.status,
-            statusLabel = uiState.statusLabel,
-        )
-
         if (!isBatteryExempt) {
             BatteryOptimizationWarningBanner(
                 onFixClick = onFixBatteryOptimization,
             )
         }
 
-        MasterProtectionCard(
-            protectionEnabled = uiState.protectionEnabled,
+        TelegramProtectionCard(
+            uiState = uiState,
             onProtectionEnabledChange = onProtectionEnabledChange,
+            onEnforcementModeSelect = onEnforcementModeSelect,
         )
 
-        EnforcementModeCard(
-            selectedMode = uiState.enforcementMode,
-            onModeSelected = onEnforcementModeSelect,
+        SmsProtectionCard(
+            uiState = uiState,
+            isDefaultSmsApp = isDefaultSmsApp,
+            onRequestDefaultSmsApp = onRequestDefaultSmsApp,
+            onSmsProtectionEnabledChange = onSmsProtectionEnabledChange,
         )
+    }
+}
 
-        QuickStatsCard(
-            weeklyBlockedCount = uiState.weeklyBlockedCount,
-            totalBlockedCount = uiState.totalBlockedCount,
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun TelegramProtectionCard(
+    uiState: DashboardUiState,
+    onProtectionEnabledChange: (Boolean) -> Unit,
+    onEnforcementModeSelect: (EnforcementMode) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    Card(
+        modifier = modifier
+            .fillMaxWidth()
+            .testTag("dashboard_telegram_section"),
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            FlowRow(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                Row(
+                    modifier = Modifier.align(Alignment.CenterVertically),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    Text(
+                        text = "Telegram Protection",
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.SemiBold,
+                    )
+                    ChannelBadge(
+                        label = "Telegram",
+                        containerColor = TELEGRAM_BADGE_BG,
+                        contentColor = TELEGRAM_BADGE_TEXT,
+                    )
+                }
+                ConnectionStatusPill(
+                    status = uiState.status,
+                    statusLabel = uiState.statusLabel,
+                    modifier = Modifier.align(Alignment.CenterVertically),
+                )
+            }
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween,
+            ) {
+                Column(
+                    modifier = Modifier
+                        .weight(1f)
+                        .padding(end = 12.dp),
+                ) {
+                    Text(
+                        text = "Spam Protection",
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.SemiBold,
+                    )
+                    Spacer(modifier = Modifier.height(4.dp))
+                    Text(
+                        text = if (uiState.protectionEnabled) {
+                            "Actively filtering stranger DMs and group invites."
+                        } else {
+                            "Filtering is paused until turned back on."
+                        },
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+                Switch(
+                    checked = uiState.protectionEnabled,
+                    onCheckedChange = onProtectionEnabledChange,
+                    modifier = Modifier.testTag("dashboard_master_switch"),
+                )
+            }
+
+            HorizontalDivider()
+
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .selectableGroup(),
+                verticalArrangement = Arrangement.spacedBy(4.dp),
+            ) {
+                Text(
+                    text = "Enforcement Mode",
+                    style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.SemiBold,
+                )
+
+                enforcementModeOptions.forEach { option ->
+                    val isSelected = uiState.enforcementMode == option.mode
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag(option.testTag)
+                            .selectable(
+                                selected = isSelected,
+                                onClick = { onEnforcementModeSelect(option.mode) },
+                                role = Role.RadioButton,
+                            )
+                            .padding(vertical = 6.dp, horizontal = 4.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        RadioButton(
+                            selected = isSelected,
+                            onClick = null,
+                        )
+                        Spacer(modifier = Modifier.width(12.dp))
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = option.title,
+                                style = MaterialTheme.typography.bodyLarge,
+                                fontWeight = FontWeight.Medium,
+                            )
+                            Text(
+                                text = option.description,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                    }
+                }
+            }
+
+            HorizontalDivider()
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                StatTile(
+                    label = "This week",
+                    count = uiState.telegramBlockedThisWeek,
+                    countTag = "stats_weekly_count",
+                    modifier = Modifier.weight(1f),
+                )
+                StatTile(
+                    label = "Total blocked",
+                    count = uiState.telegramBlockedTotal,
+                    countTag = "stats_total_count",
+                    modifier = Modifier.weight(1f),
+                )
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun SmsProtectionCard(
+    uiState: DashboardUiState,
+    isDefaultSmsApp: Boolean,
+    onRequestDefaultSmsApp: () -> Unit,
+    onSmsProtectionEnabledChange: (Boolean) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    Card(
+        modifier = modifier
+            .fillMaxWidth()
+            .testTag("dashboard_sms_section"),
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            FlowRow(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                Row(
+                    modifier = Modifier.align(Alignment.CenterVertically),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    Text(
+                        text = "SMS Protection",
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.SemiBold,
+                    )
+                    ChannelBadge(
+                        label = "SMS",
+                        containerColor = SMS_BADGE_BG,
+                        contentColor = SMS_BADGE_TEXT,
+                    )
+                }
+                DefaultSmsStatusPill(
+                    isDefaultSmsApp = isDefaultSmsApp,
+                    modifier = Modifier.align(Alignment.CenterVertically),
+                )
+            }
+
+            if (!isDefaultSmsApp) {
+                Button(
+                    onClick = onRequestDefaultSmsApp,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("dashboard_set_default_sms_button"),
+                ) {
+                    Text(text = "Set as Default SMS App")
+                }
+            }
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween,
+            ) {
+                Column(
+                    modifier = Modifier
+                        .weight(1f)
+                        .padding(end = 12.dp),
+                ) {
+                    Text(
+                        text = "SMS Spam Filtering",
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.SemiBold,
+                    )
+                    Spacer(modifier = Modifier.height(4.dp))
+                    Text(
+                        text = if (uiState.smsProtectionEnabled) {
+                            "Filtering incoming texts with your rules and blocklist."
+                        } else {
+                            "SMS filtering is paused until turned back on."
+                        },
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+                Switch(
+                    checked = uiState.smsProtectionEnabled,
+                    onCheckedChange = onSmsProtectionEnabledChange,
+                    modifier = Modifier.testTag("dashboard_sms_switch"),
+                )
+            }
+
+            Text(
+                text = "${uiState.activeSmsRuleCount} active rules",
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.testTag("dashboard_sms_rule_count"),
+            )
+
+            HorizontalDivider()
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                StatTile(
+                    label = "This week",
+                    count = uiState.smsBlockedThisWeek,
+                    countTag = "stats_sms_weekly_count",
+                    modifier = Modifier.weight(1f),
+                )
+                StatTile(
+                    label = "Total blocked",
+                    count = uiState.smsBlockedTotal,
+                    countTag = "stats_sms_total_count",
+                    modifier = Modifier.weight(1f),
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun ChannelBadge(
+    label: String,
+    containerColor: Color,
+    contentColor: Color,
+    modifier: Modifier = Modifier,
+) {
+    Surface(
+        modifier = modifier,
+        color = containerColor,
+        contentColor = contentColor,
+        shape = RoundedCornerShape(8.dp),
+    ) {
+        Text(
+            text = label,
+            style = MaterialTheme.typography.labelSmall,
+            fontWeight = FontWeight.SemiBold,
+            modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp),
         )
     }
 }
@@ -159,7 +496,7 @@ private fun ConnectionStatusPill(
         contentColor = contentColor,
     ) {
         Row(
-            modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp),
+            modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
@@ -170,7 +507,43 @@ private fun ConnectionStatusPill(
             )
             Text(
                 text = statusLabel,
-                style = MaterialTheme.typography.labelLarge,
+                style = MaterialTheme.typography.labelMedium,
+                fontWeight = FontWeight.SemiBold,
+            )
+        }
+    }
+}
+
+@Composable
+private fun DefaultSmsStatusPill(
+    isDefaultSmsApp: Boolean,
+    modifier: Modifier = Modifier,
+) {
+    val (containerColor, contentColor) = if (isDefaultSmsApp) {
+        MaterialTheme.colorScheme.primaryContainer to MaterialTheme.colorScheme.onPrimaryContainer
+    } else {
+        MaterialTheme.colorScheme.errorContainer to MaterialTheme.colorScheme.onErrorContainer
+    }
+
+    Surface(
+        modifier = modifier.testTag("dashboard_sms_status_pill"),
+        shape = CircleShape,
+        color = containerColor,
+        contentColor = contentColor,
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(8.dp)
+                    .background(color = contentColor, shape = CircleShape),
+            )
+            Text(
+                text = if (isDefaultSmsApp) "Active Default SMS" else "Not Default SMS",
+                style = MaterialTheme.typography.labelMedium,
                 fontWeight = FontWeight.SemiBold,
             )
         }
@@ -228,50 +601,6 @@ private fun BatteryOptimizationWarningBanner(
     }
 }
 
-@Composable
-private fun MasterProtectionCard(
-    protectionEnabled: Boolean,
-    onProtectionEnabledChange: (Boolean) -> Unit,
-    modifier: Modifier = Modifier,
-) {
-    Card(modifier = modifier.fillMaxWidth()) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(16.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.SpaceBetween,
-        ) {
-            Column(
-                modifier = Modifier
-                    .weight(1f)
-                    .padding(end = 12.dp),
-            ) {
-                Text(
-                    text = "Spam Protection",
-                    style = MaterialTheme.typography.titleMedium,
-                    fontWeight = FontWeight.SemiBold,
-                )
-                Spacer(modifier = Modifier.height(4.dp))
-                Text(
-                    text = if (protectionEnabled) {
-                        "Actively filtering stranger DMs and group invites."
-                    } else {
-                        "Filtering is paused until turned back on."
-                    },
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-            }
-            Switch(
-                checked = protectionEnabled,
-                onCheckedChange = onProtectionEnabledChange,
-                modifier = Modifier.testTag("dashboard_master_switch"),
-            )
-        }
-    }
-}
-
 private data class EnforcementModeOption(
     val mode: EnforcementMode,
     val title: String,
@@ -299,102 +628,6 @@ private val enforcementModeOptions = listOf(
         testTag = "mode_shadow",
     ),
 )
-
-@Composable
-private fun EnforcementModeCard(
-    selectedMode: EnforcementMode,
-    onModeSelected: (EnforcementMode) -> Unit,
-    modifier: Modifier = Modifier,
-) {
-    Card(modifier = modifier.fillMaxWidth()) {
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(16.dp)
-                .selectableGroup(),
-            verticalArrangement = Arrangement.spacedBy(8.dp),
-        ) {
-            Text(
-                text = "Enforcement Mode",
-                style = MaterialTheme.typography.titleMedium,
-                fontWeight = FontWeight.SemiBold,
-            )
-
-            enforcementModeOptions.forEach { option ->
-                val isSelected = selectedMode == option.mode
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .testTag(option.testTag)
-                        .selectable(
-                            selected = isSelected,
-                            onClick = { onModeSelected(option.mode) },
-                            role = Role.RadioButton,
-                        )
-                        .padding(vertical = 8.dp, horizontal = 4.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    RadioButton(
-                        selected = isSelected,
-                        onClick = null,
-                    )
-                    Spacer(modifier = Modifier.width(12.dp))
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(
-                            text = option.title,
-                            style = MaterialTheme.typography.bodyLarge,
-                            fontWeight = FontWeight.Medium,
-                        )
-                        Text(
-                            text = option.description,
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                    }
-                }
-            }
-        }
-    }
-}
-
-@Composable
-private fun QuickStatsCard(
-    weeklyBlockedCount: Int,
-    totalBlockedCount: Int,
-    modifier: Modifier = Modifier,
-) {
-    Card(modifier = modifier.fillMaxWidth()) {
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(16.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp),
-        ) {
-            Text(
-                text = "Protection Summary",
-                style = MaterialTheme.typography.titleMedium,
-                fontWeight = FontWeight.SemiBold,
-            )
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(12.dp),
-            ) {
-                StatTile(
-                    label = "Blocked this week",
-                    count = weeklyBlockedCount,
-                    countTag = "stats_weekly_count",
-                    modifier = Modifier.weight(1f),
-                )
-                StatTile(
-                    label = "Total blocked",
-                    count = totalBlockedCount,
-                    countTag = "stats_total_count",
-                    modifier = Modifier.weight(1f),
-                )
-            }
-        }
-    }
-}
 
 @Composable
 private fun StatTile(

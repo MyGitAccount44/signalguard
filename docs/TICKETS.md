@@ -32,7 +32,8 @@
 | M13: TDLib Messaging Core & Unified Inbox Engine | `milestone-13-unified-core` | Merged to `main` | PASS (`203/203` tests) | `PR #149` |
 | M14: SignalGuard Rebrand, Option 3 Icon, Telegram Chat UI & Separate/Combined Inbox (`v0.3.0`) | `milestone-14-signalguard-ui` | Merged to `main` | PASS (`217/217` tests) | `PR #161` |
 | M15: TDLib Rich Media, Replies & Reactions Core | `milestone-15-media-core` | Merged to `main` | PASS (`225/225` tests) | `PR #172` |
-| M16: Inline Telegram Photo Viewing/Sending, Replies & Quick Reactions (`v0.4.0`) | `milestone-16-media-ui` | PR Open | Pending Lead | Pending |
+| M16: Inline Telegram Photo Viewing/Sending, Replies & Quick Reactions (`v0.4.0`) | `milestone-16-media-ui` | Merged to `main` | PASS (`230/230` tests) | `PR #182` |
+| M17: Dashboard & Blocked Log Telegram/SMS Clarity + Sectional Settings | `milestone-17-ux-clarity` | PR Open | Pending Lead | Pending |
 
 ## Ticket Board
 | ID | GH Issue / PR | Milestone | Tier | Role | Summary | Status |
@@ -75,6 +76,10 @@
 | `T-1602` | `#174` / `PR #178` | M16 | `flash` | `dev_worker` | Upgrade `TelegramChatViewModel` for deduplicated media downloads, replies, quick reactions, lightbox, pending photo & `sendMessage` | Merged (`PR #178`) |
 | `T-1603` | `#175` / `PR #179` | M16 | `flash` | `dev_worker` | Upgrade `TelegramChatScreen` for inline photos, lightbox dialog, rich media cards, quoted replies, reaction chips, action menu & composer banners | Merged (`PR #179`) |
 | `T-1604` | `#176` / `PR #181` | M16 | `flash` | `qa_worker` | Expanded `TelegramChatScreenTest` (+5 Compose UI tests), `BUG-1601` fix, domain/PII audit & Gradle QA (`230/230` tests, `assembleDebug` & `lintDebug` PASS) | Merged (`PR #181`) |
+| `T-1701` | `#183` / `PR #189` | M17 | `flash` | `dev_worker` | Dashboard Telegram vs. SMS protection cards, per-channel stats, active SMS rule count, Default SMS CTA & `ShieldApp` wiring (`#163`) | Merged (`PR #189`) |
+| `T-1702` | `#184` / `PR #187` | M17 | `flash` | `dev_worker` | Blocked Log `All`/`Telegram`/`SMS` filter chips, filtered empty states & per-card channel source badges (`#163`) | Merged (`PR #187`) |
+| `T-1703` | `#185` / `PR #188` | M17 | `flash` | `dev_worker` | Sectional Settings (`Global` / `Telegram` / `SMS`) with section headers & Battery Optimization diagnostics row (`#164`) | Merged (`PR #188`) |
+| `T-1704` | `#186` / `PR #190` | M17 | `flash` | `qa_worker` | Expanded `DashboardScreenTest`, `BlockedLogScreenTest`, `SettingsScreenTest` (+7 tests), domain/PII audit & Gradle QA (`237/237` tests, `assembleDebug` & `lintDebug` PASS) | Merged (`PR #190`) |
 
 ## Bug Tracker (`BUG-*` synced with GitHub Issues)
 | Bug ID | GH Issue | Milestone | Found By | Summary | Status |

@@ -18,6 +18,7 @@ import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Card
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
@@ -59,6 +60,7 @@ fun BlockedLogRoute(
         onConfirmClearLog = viewModel::confirmClearLog,
         onUnblockAndAllow = viewModel::unblockAndAllow,
         onDismissError = viewModel::dismissError,
+        onSelectFilter = viewModel::selectFilter,
         modifier = modifier,
     )
 }
@@ -73,6 +75,7 @@ fun BlockedLogContent(
     onUnblockAndAllow: (BlockedEvent) -> Unit,
     onDismissError: () -> Unit,
     modifier: Modifier = Modifier,
+    onSelectFilter: (BlockedLogFilter) -> Unit = {},
 ) {
     Column(modifier = modifier.fillMaxSize()) {
         TopAppBar(
@@ -87,6 +90,27 @@ fun BlockedLogContent(
                 }
             },
         )
+
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 16.dp, vertical = 8.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            BlockedLogFilter.entries.forEach { filter ->
+                val (label, tag) = when (filter) {
+                    BlockedLogFilter.ALL -> "All" to "chip_blocked_filter_all"
+                    BlockedLogFilter.TELEGRAM -> "Telegram" to "chip_blocked_filter_telegram"
+                    BlockedLogFilter.SMS -> "SMS" to "chip_blocked_filter_sms"
+                }
+                FilterChip(
+                    selected = uiState.selectedFilter == filter,
+                    onClick = { onSelectFilter(filter) },
+                    label = { Text(label) },
+                    modifier = Modifier.testTag(tag),
+                )
+            }
+        }
 
         if (uiState.errorMessage != null) {
             Surface(
@@ -114,8 +138,12 @@ fun BlockedLogContent(
             }
         }
 
-        if (uiState.events.isEmpty()) {
-            BlockedLogEmptyState(modifier = Modifier.fillMaxSize())
+        if (uiState.filteredEvents.isEmpty()) {
+            BlockedLogEmptyState(
+                hasAnyEvents = uiState.events.isNotEmpty(),
+                selectedFilter = uiState.selectedFilter,
+                modifier = Modifier.fillMaxSize(),
+            )
         } else {
             LazyColumn(
                 modifier = Modifier.fillMaxSize(),
@@ -123,7 +151,7 @@ fun BlockedLogContent(
                 verticalArrangement = Arrangement.spacedBy(12.dp),
             ) {
                 items(
-                    items = uiState.events,
+                    items = uiState.filteredEvents,
                     key = { it.id },
                 ) { event ->
                     BlockedEventCard(
@@ -161,21 +189,45 @@ fun BlockedLogContent(
 }
 
 @Composable
-private fun BlockedLogEmptyState(modifier: Modifier = Modifier) {
+private fun BlockedLogEmptyState(
+    hasAnyEvents: Boolean,
+    selectedFilter: BlockedLogFilter,
+    modifier: Modifier = Modifier,
+) {
+    val (title, subtitle) = if (!hasAnyEvents) {
+        "No blocked messages yet" to
+            "Caught spam DMs and stranger group invites will appear here."
+    } else {
+        when (selectedFilter) {
+            BlockedLogFilter.ALL -> {
+                "No blocked messages yet" to
+                    "Caught spam DMs and stranger group invites will appear here."
+            }
+            BlockedLogFilter.TELEGRAM -> {
+                "No blocked Telegram messages" to
+                    "Caught Telegram spam DMs and stranger group invites will appear here."
+            }
+            BlockedLogFilter.SMS -> {
+                "No blocked SMS messages" to
+                    "Caught spam SMS messages will appear here."
+            }
+        }
+    }
+
     Column(
         modifier = modifier.padding(32.dp),
         verticalArrangement = Arrangement.Center,
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
         Text(
-            text = "No blocked messages yet",
+            text = title,
             style = MaterialTheme.typography.titleMedium,
             fontWeight = FontWeight.SemiBold,
             textAlign = TextAlign.Center,
         )
         Spacer(modifier = Modifier.height(8.dp))
         Text(
-            text = "Caught spam DMs and stranger group invites will appear here.",
+            text = subtitle,
             style = MaterialTheme.typography.bodyMedium,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
             textAlign = TextAlign.Center,
@@ -227,7 +279,16 @@ private fun BlockedEventCard(
                         )
                     }
                 }
-                ActionBadge(actionTaken = event.actionTaken)
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    SourceBadge(
+                        eventType = event.eventType,
+                        modifier = Modifier.testTag("source_badge_${event.id}"),
+                    )
+                    ActionBadge(actionTaken = event.actionTaken)
+                }
             }
 
             Text(
@@ -274,6 +335,40 @@ private fun BlockedEventCard(
                 }
             }
         }
+    }
+}
+
+@Composable
+private fun SourceBadge(
+    eventType: EventType,
+    modifier: Modifier = Modifier,
+) {
+    val (label, containerColor, contentColor) = when (eventType) {
+        EventType.STRANGER_DM,
+        EventType.STRANGER_GROUP -> Triple(
+            "Telegram",
+            MaterialTheme.colorScheme.primaryContainer,
+            MaterialTheme.colorScheme.onPrimaryContainer,
+        )
+        EventType.SMS_SPAM -> Triple(
+            "SMS",
+            MaterialTheme.colorScheme.tertiaryContainer,
+            MaterialTheme.colorScheme.onTertiaryContainer,
+        )
+    }
+
+    Surface(
+        modifier = modifier,
+        shape = RoundedCornerShape(8.dp),
+        color = containerColor,
+        contentColor = contentColor,
+    ) {
+        Text(
+            text = label,
+            style = MaterialTheme.typography.labelMedium,
+            fontWeight = FontWeight.Medium,
+            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+        )
     }
 }
 

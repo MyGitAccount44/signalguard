@@ -313,6 +313,7 @@ private fun MainShell(
                         telegramClient = container.telegramClient,
                         settingsRepository = container.settingsRepository,
                         blockedEventRepository = container.blockedEventRepository,
+                        smsRuleRepository = container.smsRuleRepository,
                     ),
                 )
                 DashboardRoute(viewModel = dashboardViewModel)

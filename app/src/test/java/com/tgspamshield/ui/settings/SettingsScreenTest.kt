@@ -1,6 +1,9 @@
 package com.tgspamshield.ui.settings
 
+import android.content.Context
+import android.os.PowerManager
 import android.provider.Settings
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
@@ -13,6 +16,10 @@ import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleOwner
+import androidx.lifecycle.LifecycleRegistry
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.test.core.app.ApplicationProvider
 import com.tgspamshield.ShieldApplication
 import com.tgspamshield.data.repository.InMemoryAllowlistRepository
@@ -366,6 +373,169 @@ class SettingsScreenTest {
         composeRule.onNodeWithTag("switch_unified_inbox").assertIsOff()
     }
 
+    @Test
+    fun globalTelegramAndSmsSectionHeadersDisplayWithExpectedControlsAndOrder() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val powerManager = context.getSystemService(PowerManager::class.java)!!
+        Shadows.shadowOf(powerManager).setIgnoringBatteryOptimizations(context.packageName, true)
+
+        val viewModel = createViewModel()
+
+        composeRule.setContent {
+            TgSpamShieldTheme {
+                SettingsRoute(
+                    viewModel = viewModel,
+                    onOpenLocalAllowlist = {},
+                )
+            }
+        }
+
+        // Global section header & controls
+        composeRule.onNodeWithTag("section_header_global")
+            .performScrollTo()
+            .assertIsDisplayed()
+        composeRule.onNodeWithText("Global")
+            .performScrollTo()
+            .assertIsDisplayed()
+        composeRule.onNodeWithTag("switch_unified_inbox")
+            .performScrollTo()
+            .assertIsDisplayed()
+        composeRule.onNodeWithText("Battery Optimization")
+            .performScrollTo()
+            .assertIsDisplayed()
+        composeRule.onNodeWithText("Unrestricted")
+            .performScrollTo()
+            .assertIsDisplayed()
+        assertEquals(
+            0,
+            composeRule.onAllNodesWithTag("btn_battery_optimization_fix").fetchSemanticsNodes().size,
+        )
+
+        // Telegram section header & controls
+        composeRule.onNodeWithTag("section_header_telegram")
+            .performScrollTo()
+            .assertIsDisplayed()
+        composeRule.onNodeWithText("Telegram")
+            .performScrollTo()
+            .assertIsDisplayed()
+        composeRule.onNodeWithTag("settings_mutual_groups_switch")
+            .performScrollTo()
+            .assertIsDisplayed()
+        composeRule.onNodeWithTag("settings_open_local_allowlist")
+            .performScrollTo()
+            .assertIsDisplayed()
+        composeRule.onNodeWithTag("settings_auto_leave_groups_switch")
+            .performScrollTo()
+            .assertIsDisplayed()
+        composeRule.onNodeWithTag("settings_block_inviter_switch")
+            .performScrollTo()
+            .assertIsDisplayed()
+        composeRule.onNodeWithTag("settings_invite_privacy_button")
+            .performScrollTo()
+            .assertIsDisplayed()
+        composeRule.onNodeWithTag("switch_notify_allowed_dms")
+            .performScrollTo()
+            .assertIsDisplayed()
+        composeRule.onNodeWithTag("settings_logout_button")
+            .performScrollTo()
+            .assertIsDisplayed()
+
+        // SMS section header & controls
+        composeRule.onNodeWithTag("section_header_sms")
+            .performScrollTo()
+            .assertIsDisplayed()
+        composeRule.onNodeWithText("SMS")
+            .performScrollTo()
+            .assertIsDisplayed()
+        composeRule.onNodeWithTag("switch_sms_protection")
+            .performScrollTo()
+            .assertIsDisplayed()
+            .assertIsOn()
+            .performClick()
+        assertFalse(settingsRepository.settings.value.smsProtectionEnabled)
+        composeRule.onNodeWithTag("switch_sms_protection").assertIsOff()
+
+        composeRule.onNodeWithTag("switch_sms_skip_contacts")
+            .performScrollTo()
+            .assertIsDisplayed()
+        composeRule.onNodeWithTag("row_sms_filter_rules")
+            .performScrollTo()
+            .assertIsDisplayed()
+        composeRule.onNodeWithTag("row_blocked_sms_senders")
+            .performScrollTo()
+            .assertIsDisplayed()
+
+        // Verify section ordering: Global < Telegram < SMS
+        val globalTop = composeRule.onNodeWithTag("section_header_global")
+            .fetchSemanticsNode()
+            .positionInRoot.y
+        val telegramTop = composeRule.onNodeWithTag("section_header_telegram")
+            .fetchSemanticsNode()
+            .positionInRoot.y
+        val smsTop = composeRule.onNodeWithTag("section_header_sms")
+            .fetchSemanticsNode()
+            .positionInRoot.y
+        assertTrue(globalTop < telegramTop)
+        assertTrue(telegramTop < smsTop)
+    }
+
+    @Test
+    fun batteryOptimizationRowDisplaysOptimizedStateFiresExemptionIntentAndRefreshesOnResume() {
+        val app = ApplicationProvider.getApplicationContext<ShieldApplication>()
+        val powerManager = app.getSystemService(PowerManager::class.java)!!
+        val shadowPowerManager = Shadows.shadowOf(powerManager)
+        shadowPowerManager.setIgnoringBatteryOptimizations(app.packageName, false)
+
+        val lifecycleOwner = TestLifecycleOwner()
+        val viewModel = createViewModel()
+
+        composeRule.setContent {
+            TgSpamShieldTheme {
+                CompositionLocalProvider(LocalLifecycleOwner provides lifecycleOwner) {
+                    SettingsRoute(
+                        viewModel = viewModel,
+                        onOpenLocalAllowlist = {},
+                    )
+                }
+            }
+        }
+
+        composeRule.runOnIdle {
+            lifecycleOwner.registry.handleLifecycleEvent(Lifecycle.Event.ON_START)
+            lifecycleOwner.registry.handleLifecycleEvent(Lifecycle.Event.ON_RESUME)
+        }
+
+        composeRule.onNodeWithText("Battery Optimization")
+            .performScrollTo()
+            .assertIsDisplayed()
+        composeRule.onNodeWithText("Optimized")
+            .performScrollTo()
+            .assertIsDisplayed()
+        composeRule.onNodeWithTag("btn_battery_optimization_fix")
+            .performScrollTo()
+            .assertIsDisplayed()
+            .performClick()
+
+        val startedIntent = Shadows.shadowOf(app).nextStartedActivity
+        assertNotNull(startedIntent)
+        assertEquals(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS, startedIntent!!.action)
+        assertEquals("package:${app.packageName}", startedIntent.dataString)
+
+        composeRule.runOnIdle {
+            shadowPowerManager.setIgnoringBatteryOptimizations(app.packageName, true)
+            lifecycleOwner.registry.handleLifecycleEvent(Lifecycle.Event.ON_PAUSE)
+            lifecycleOwner.registry.handleLifecycleEvent(Lifecycle.Event.ON_RESUME)
+        }
+
+        composeRule.onNodeWithText("Unrestricted")
+            .performScrollTo()
+            .assertIsDisplayed()
+        assertEquals(
+            0,
+            composeRule.onAllNodesWithTag("btn_battery_optimization_fix").fetchSemanticsNodes().size,
+        )
+    }
+
     private fun createViewModel(appVersion: String = "0.1.0"): SettingsViewModel {
         return SettingsViewModel(
             telegramClient = fakeTelegramClient,
@@ -374,5 +544,11 @@ class SettingsScreenTest {
             serviceController = serviceController,
             appVersion = appVersion,
         )
+    }
+
+    private class TestLifecycleOwner : LifecycleOwner {
+        val registry = LifecycleRegistry(this)
+        override val lifecycle: Lifecycle
+            get() = registry
     }
 }
