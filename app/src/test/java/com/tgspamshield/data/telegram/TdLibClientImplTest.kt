@@ -6,6 +6,7 @@ import com.tgspamshield.data.repository.InMemoryAllowlistRepository
 import com.tgspamshield.data.repository.InMemoryBlockedEventRepository
 import com.tgspamshield.data.repository.InMemorySettingsRepository
 import com.tgspamshield.domain.filter.FilterPipeline
+import com.tgspamshield.domain.messaging.TelegramChatKind
 import com.tgspamshield.domain.model.ActionTaken
 import com.tgspamshield.domain.model.EnforcementMode
 import com.tgspamshield.domain.model.GroupAddEvent
@@ -96,11 +97,17 @@ class TdLibClientImplTest {
         type: TdApi.ChatType,
         title: String = "Chat $id",
         lastReadOutboxMessageId: Long = 0L,
+        lastMessage: TdApi.Message? = null,
+        unreadCount: Int = 0,
+        positions: Array<TdApi.ChatPosition>? = null,
     ): TdApi.Chat = TdApi.Chat().apply {
         this.id = id
         this.type = type
         this.title = title
         this.lastReadOutboxMessageId = lastReadOutboxMessageId
+        this.lastMessage = lastMessage
+        this.unreadCount = unreadCount
+        this.positions = positions
     }
 
     private fun tdMessage(
@@ -1285,5 +1292,436 @@ class TdLibClientImplTest {
         assertEquals(1, blockedEventRepo.getAll().size)
 
         processorJob.cancel()
+    }
+
+    // -------------------------------------------------------------------------
+    // Messaging Core (Milestone 13)
+    // -------------------------------------------------------------------------
+
+    @Test
+    fun getChatsMapsAllChatKindsArchivedPositionsAndSortsByLastMessageDesc() = runTest {
+        val fakeRaw = FakeTdRawClient()
+        val client = createClient(fakeRaw = fakeRaw)
+        bringClientToReady(client = client, fakeRaw = fakeRaw)
+
+        val privateChat = tdChat(
+            id = 101L,
+            type = TdApi.ChatTypePrivate(5001L),
+            title = "Alice DM",
+            unreadCount = 2,
+            lastMessage = tdMessage(
+                id = 1L,
+                chatId = 101L,
+                senderUserId = 5001L,
+                date = 1_700_000_200,
+                content = TdApi.MessageText(TdApi.FormattedText("Latest DM", emptyArray()), null, null),
+            ),
+            positions = arrayOf(TdApi.ChatPosition(TdApi.ChatListMain(), 10L, false, null)),
+        )
+        val basicGroupChat = tdChat(
+            id = -102L,
+            type = TdApi.ChatTypeBasicGroup(102L),
+            title = "Family Group",
+            unreadCount = 0,
+            lastMessage = tdMessage(
+                id = 2L,
+                chatId = -102L,
+                senderUserId = 5002L,
+                date = 1_700_000_400,
+                content = TdApi.MessageText(TdApi.FormattedText("Dinner at 7", emptyArray()), null, null),
+            ),
+        )
+        val supergroupChat = tdChat(
+            id = -100103L,
+            type = TdApi.ChatTypeSupergroup(103L, false),
+            title = "Kotlin Devs",
+            unreadCount = 5,
+            lastMessage = tdMessage(
+                id = 3L,
+                chatId = -100103L,
+                senderUserId = 5003L,
+                date = 1_700_000_300,
+                content = TdApi.MessagePhoto().apply { caption = null },
+            ),
+        )
+        val channelChat = tdChat(
+            id = -100104L,
+            type = TdApi.ChatTypeSupergroup(104L, true),
+            title = "Release Announcements",
+            unreadCount = 1,
+            lastMessage = tdMessage(
+                id = 4L,
+                chatId = -100104L,
+                senderUserId = 0L,
+                date = 1_700_000_100,
+                content = TdApi.MessageText(TdApi.FormattedText("v1.0 live", emptyArray()), null, null),
+            ),
+            positions = arrayOf(TdApi.ChatPosition(TdApi.ChatListArchive(), 5L, false, null)),
+        )
+
+        val chatsById = listOf(privateChat, basicGroupChat, supergroupChat, channelChat).associateBy { it.id }
+        fakeRaw.registerHandler<TdApi.GetChats> {
+            TdApi.Chats(4, longArrayOf(101L, -100104L, -102L, -100103L))
+        }
+        fakeRaw.registerHandler<TdApi.GetChat> { query ->
+            chatsById[query.chatId] ?: TdApi.Error(404, "Chat not found")
+        }
+
+        val summaries = client.getChats(limit = 25)
+
+        val getChatsQuery = fakeRaw.queriesOfType<TdApi.GetChats>().single()
+        assertTrue(getChatsQuery.chatList is TdApi.ChatListMain)
+        assertEquals(25, getChatsQuery.limit)
+
+        assertEquals(4, summaries.size)
+        // Sorted by lastMessageEpochMs DESC: -102 (400), -100103 (300), 101 (200), -100104 (100)
+        assertEquals(listOf(-102L, -100103L, 101L, -100104L), summaries.map { it.chatId })
+
+        val groupSummary = summaries[0]
+        assertEquals(TelegramChatKind.BASIC_GROUP, groupSummary.kind)
+        assertNull(groupSummary.peerUserId)
+        assertEquals("Dinner at 7", groupSummary.lastMessageText)
+        assertEquals(1_700_000_400_000L, groupSummary.lastMessageEpochMs)
+        assertFalse(groupSummary.isArchived)
+
+        val superSummary = summaries[1]
+        assertEquals(TelegramChatKind.SUPERGROUP, superSummary.kind)
+        assertNull(superSummary.peerUserId)
+        assertEquals("[Media]", superSummary.lastMessageText)
+        assertEquals(5, superSummary.unreadCount)
+
+        val dmSummary = summaries[2]
+        assertEquals(TelegramChatKind.PRIVATE, dmSummary.kind)
+        assertEquals(5001L, dmSummary.peerUserId)
+        assertEquals("Latest DM", dmSummary.lastMessageText)
+        assertEquals(2, dmSummary.unreadCount)
+        assertFalse(dmSummary.isArchived)
+
+        val channelSummary = summaries[3]
+        assertEquals(TelegramChatKind.CHANNEL, channelSummary.kind)
+        assertNull(channelSummary.peerUserId)
+        assertTrue(channelSummary.isArchived)
+    }
+
+    @Test
+    fun getChatsToleratesLoadChats404WhenInitialGetChatsIsEmptyAndRetryReturnsChats() = runTest {
+        val fakeRaw = FakeTdRawClient()
+        val client = createClient(fakeRaw = fakeRaw)
+        bringClientToReady(client = client, fakeRaw = fakeRaw)
+
+        val dmChat = tdChat(
+            id = 200L,
+            type = TdApi.ChatTypePrivate(200L),
+            title = "Bob",
+            lastMessage = tdMessage(
+                id = 10L,
+                chatId = 200L,
+                senderUserId = 200L,
+                date = 1_700_000_500,
+                content = TdApi.MessageText(TdApi.FormattedText("Hey there", emptyArray()), null, null),
+            ),
+        )
+
+        var getChatsCalls = 0
+        fakeRaw.registerHandler<TdApi.GetChats> {
+            getChatsCalls++
+            if (getChatsCalls == 1) {
+                TdApi.Chats(0, LongArray(0))
+            } else {
+                TdApi.Chats(1, longArrayOf(200L))
+            }
+        }
+        fakeRaw.registerHandler<TdApi.LoadChats> {
+            TdApi.Error(404, "Not found")
+        }
+        fakeRaw.registerHandler<TdApi.GetChat> { query ->
+            if (query.chatId == 200L) dmChat else TdApi.Error(404, "Chat not found")
+        }
+
+        val summaries = client.getChats(limit = 50)
+
+        assertEquals(2, fakeRaw.queriesOfType<TdApi.GetChats>().size)
+        val loadQuery = fakeRaw.queriesOfType<TdApi.LoadChats>().single()
+        assertTrue(loadQuery.chatList is TdApi.ChatListMain)
+        assertEquals(50, loadQuery.limit)
+
+        assertEquals(1, summaries.size)
+        assertEquals(200L, summaries.single().chatId)
+        assertEquals("Bob", summaries.single().title)
+        assertEquals(200L, summaries.single().peerUserId)
+    }
+
+    @Test
+    fun getChatsReturnsEmptyWhenRetryIsEmptyAndPropagatesNon404LoadChatsError() = runTest {
+        val fakeRaw = FakeTdRawClient()
+        val client = createClient(fakeRaw = fakeRaw)
+        bringClientToReady(client = client, fakeRaw = fakeRaw)
+
+        fakeRaw.registerHandler<TdApi.GetChats> { TdApi.Chats(0, LongArray(0)) }
+        fakeRaw.registerHandler<TdApi.LoadChats> { TdApi.Error(404, "Not found") }
+
+        assertTrue(client.getChats(limit = 10).isEmpty())
+
+        fakeRaw.registerHandler<TdApi.LoadChats> { TdApi.Error(500, "INTERNAL_SERVER_ERROR") }
+        val error = runCatching { client.getChats(limit = 10) }.exceptionOrNull()
+        assertTrue(error is TdLibException)
+        assertEquals(500, (error as TdLibException).code)
+    }
+
+    @Test
+    fun getChatMessagesSortsOldestToNewestResolvesSendersAndFlagsMedia() = runTest {
+        val fakeRaw = FakeTdRawClient()
+        val alice = tdUser(id = 301L, firstName = "Alice", lastName = "Smith")
+        val handleOnlyUser = tdUser(id = 302L, firstName = "", lastName = "", activeUsernames = arrayOf("anon_handle"))
+        val client = createClient(fakeRaw = fakeRaw)
+        bringClientToReady(
+            client = client,
+            fakeRaw = fakeRaw,
+            contacts = listOf(alice, handleOnlyUser),
+        )
+
+        val channelChat = tdChat(
+            id = -100777L,
+            type = TdApi.ChatTypeSupergroup(777L, true),
+            title = "News Wire",
+        )
+        val senderChannel = tdChat(
+            id = -100888L,
+            type = TdApi.ChatTypeSupergroup(888L, true),
+            title = "Forwarded Desk",
+        )
+        fakeRaw.pushUpdate(TdApi.UpdateNewChat(channelChat))
+        fakeRaw.pushUpdate(TdApi.UpdateNewChat(senderChannel))
+
+        val msgNewestMedia = tdMessage(
+            id = 40L,
+            chatId = -100777L,
+            senderUserId = 302L,
+            date = 1_700_000_300,
+            isOutgoing = false,
+            content = TdApi.MessagePhoto().apply {
+                caption = TdApi.FormattedText("Photo caption", emptyArray())
+            },
+        )
+        val msgTieHigherId = tdMessage(
+            id = 25L,
+            chatId = -100777L,
+            senderUserId = 9999L, // Unknown user -> 404 -> "User 9999"
+            date = 1_700_000_200,
+            isOutgoing = true,
+            content = TdApi.MessageText(TdApi.FormattedText("Second at 200", emptyArray()), null, null),
+        )
+        val msgTieLowerId = tdMessage(
+            id = 20L,
+            chatId = -100777L,
+            senderUserId = 301L,
+            date = 1_700_000_200,
+            isOutgoing = false,
+            content = TdApi.MessageText(TdApi.FormattedText("First at 200", emptyArray()), null, null),
+        )
+        val msgChannelSender = TdApi.Message().apply {
+            id = 10L
+            chatId = -100777L
+            senderId = TdApi.MessageSenderChat(-100888L)
+            date = 1_700_000_100
+            isOutgoing = false
+            content = TdApi.MessageText(TdApi.FormattedText("Channel broadcast", emptyArray()), null, null)
+        }
+        val msgUncachedChatSender = TdApi.Message().apply {
+            id = 15L
+            chatId = -100777L
+            senderId = TdApi.MessageSenderChat(-100999L)
+            date = 1_700_000_150
+            isOutgoing = false
+            content = TdApi.MessageText(TdApi.FormattedText("Fallback title post", emptyArray()), null, null)
+        }
+
+        fakeRaw.registerHandler<TdApi.GetChatHistory> {
+            TdApi.Messages(
+                5,
+                arrayOf(msgNewestMedia, msgTieHigherId, msgUncachedChatSender, msgTieLowerId, msgChannelSender),
+            )
+        }
+
+        val mapped = client.getChatMessages(chatId = -100777L, limit = 30)
+
+        val historyQuery = fakeRaw.queriesOfType<TdApi.GetChatHistory>().single()
+        assertEquals(-100777L, historyQuery.chatId)
+        assertEquals(0L, historyQuery.fromMessageId)
+        assertEquals(0, historyQuery.offset)
+        assertEquals(30, historyQuery.limit)
+        assertFalse(historyQuery.onlyLocal)
+
+        assertEquals(listOf(10L, 15L, 20L, 25L, 40L), mapped.map { it.id })
+
+        // MessageSenderChat with cached sender chat
+        assertNull(mapped[0].senderUserId)
+        assertEquals("Forwarded Desk", mapped[0].senderName)
+        assertEquals("Channel broadcast", mapped[0].text)
+        assertEquals(1_700_000_100_000L, mapped[0].timestampEpochMs)
+        assertFalse(mapped[0].isMediaPlaceholder)
+
+        // MessageSenderChat falling back to current chat title when sender chat isn't cached
+        assertNull(mapped[1].senderUserId)
+        assertEquals("News Wire", mapped[1].senderName)
+        assertFalse(mapped[1].isMediaPlaceholder)
+
+        // MessageSenderUser with full name
+        assertEquals(301L, mapped[2].senderUserId)
+        assertEquals("Alice Smith", mapped[2].senderName)
+        assertFalse(mapped[2].isOutgoing)
+        assertFalse(mapped[2].isMediaPlaceholder)
+
+        // MessageSenderUser unknown fallback
+        assertEquals(9999L, mapped[3].senderUserId)
+        assertEquals("User 9999", mapped[3].senderName)
+        assertTrue(mapped[3].isOutgoing)
+        assertFalse(mapped[3].isMediaPlaceholder)
+
+        // Non-text MessagePhoto -> isMediaPlaceholder = true and @username fallback
+        assertEquals(302L, mapped[4].senderUserId)
+        assertEquals("@anon_handle", mapped[4].senderName)
+        assertEquals("Photo caption", mapped[4].text)
+        assertTrue(mapped[4].isMediaPlaceholder)
+    }
+
+    @Test
+    fun sendTextMessageSendsInputMessageTextWithClearDraftAndReturnsMappedMessage() = runTest {
+        val fakeRaw = FakeTdRawClient()
+        val client = createClient(fakeRaw = fakeRaw)
+        bringClientToReady(client = client, fakeRaw = fakeRaw)
+
+        fakeRaw.registerHandler<TdApi.SendMessage> { query ->
+            val inputText = query.inputMessageContent as TdApi.InputMessageText
+            tdMessage(
+                id = 888L,
+                chatId = query.chatId,
+                senderUserId = 1001L,
+                date = 1_700_000_777,
+                isOutgoing = true,
+                content = TdApi.MessageText(inputText.text, null, null),
+            )
+        }
+
+        val result = client.sendTextMessage(chatId = 200L, text = "Hello world")
+
+        val sendQuery = fakeRaw.queriesOfType<TdApi.SendMessage>().single()
+        assertEquals(200L, sendQuery.chatId)
+        assertNull(sendQuery.topicId)
+        assertNull(sendQuery.replyTo)
+        assertNull(sendQuery.options)
+        assertNull(sendQuery.replyMarkup)
+        assertTrue(sendQuery.inputMessageContent is TdApi.InputMessageText)
+        val inputContent = sendQuery.inputMessageContent as TdApi.InputMessageText
+        assertEquals("Hello world", inputContent.text.text)
+        assertNull(inputContent.text.entities)
+        assertTrue(inputContent.clearDraft)
+
+        assertEquals(888L, result.id)
+        assertEquals(200L, result.chatId)
+        assertEquals(1001L, result.senderUserId)
+        assertEquals("Self User", result.senderName)
+        assertEquals("Hello world", result.text)
+        assertEquals(1_700_000_777_000L, result.timestampEpochMs)
+        assertTrue(result.isOutgoing)
+        assertFalse(result.isMediaPlaceholder)
+    }
+
+    @Test
+    fun markChatReadSendsViewMessagesWithForceReadAndSkipsWhenEmpty() = runTest {
+        val fakeRaw = FakeTdRawClient()
+        val client = createClient(fakeRaw = fakeRaw)
+        bringClientToReady(client = client, fakeRaw = fakeRaw)
+
+        fakeRaw.registerHandler<TdApi.ViewMessages> { TdApi.Ok() }
+
+        client.markChatRead(chatId = 200L, messageIds = emptyList())
+        assertTrue(fakeRaw.queriesOfType<TdApi.ViewMessages>().isEmpty())
+
+        client.markChatRead(chatId = 200L, messageIds = listOf(101L, 102L, 103L))
+        val viewQuery = fakeRaw.queriesOfType<TdApi.ViewMessages>().single()
+        assertEquals(200L, viewQuery.chatId)
+        assertTrue(viewQuery.forceRead)
+        assertNull(viewQuery.source)
+        assertEquals(listOf(101L, 102L, 103L), viewQuery.messageIds.toList())
+    }
+
+    @Test
+    fun chatUpdatesEmitsChatIdsAndRefreshesChatCacheForLastMessageReadInboxNewMessageAndNewChat() = runTest {
+        val fakeRaw = FakeTdRawClient()
+        val client = createClient(fakeRaw = fakeRaw)
+        bringClientToReady(client = client, fakeRaw = fakeRaw)
+
+        val emittedChatIds = mutableListOf<Long>()
+        val collectJob = backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) {
+            client.chatUpdates.toList(emittedChatIds)
+        }
+
+        val initialChat = tdChat(
+            id = 300L,
+            type = TdApi.ChatTypePrivate(300L),
+            title = "Carol",
+            unreadCount = 3,
+            lastMessage = tdMessage(
+                id = 1L,
+                chatId = 300L,
+                senderUserId = 300L,
+                date = 1_700_000_100,
+                content = TdApi.MessageText(TdApi.FormattedText("Initial", emptyArray()), null, null),
+            ),
+            positions = arrayOf(TdApi.ChatPosition(TdApi.ChatListMain(), 1L, false, null)),
+        )
+
+        // 1. UpdateNewChat
+        fakeRaw.pushUpdate(TdApi.UpdateNewChat(initialChat))
+
+        // 2. UpdateChatLastMessage refreshes lastMessage and positions in chatCache
+        val updatedLastMessage = tdMessage(
+            id = 2L,
+            chatId = 300L,
+            senderUserId = 300L,
+            date = 1_700_000_250,
+            content = TdApi.MessageText(TdApi.FormattedText("Updated snippet", emptyArray()), null, null),
+        )
+        fakeRaw.pushUpdate(
+            TdApi.UpdateChatLastMessage(
+                300L,
+                updatedLastMessage,
+                arrayOf(TdApi.ChatPosition(TdApi.ChatListArchive(), 2L, false, null)),
+            ),
+        )
+
+        // 3. UpdateChatReadInbox refreshes unreadCount in chatCache
+        fakeRaw.pushUpdate(TdApi.UpdateChatReadInbox(300L, 2L, 0))
+
+        // 4. UpdateNewMessage
+        fakeRaw.pushUpdate(
+            TdApi.UpdateNewMessage(
+                tdMessage(
+                    id = 3L,
+                    chatId = 300L,
+                    senderUserId = 300L,
+                    date = 1_700_000_260,
+                    content = TdApi.MessageText(TdApi.FormattedText("Ping", emptyArray()), null, null),
+                ),
+            ),
+        )
+        advanceUntilIdle()
+
+        assertEquals(listOf(300L, 300L, 300L, 300L), emittedChatIds)
+
+        // Verify chatCache was updated in place without needing GetChat
+        fakeRaw.registerHandler<TdApi.GetChats> { TdApi.Chats(1, longArrayOf(300L)) }
+        fakeRaw.clearSentQueries()
+        val summaries = client.getChats()
+        assertTrue(fakeRaw.queriesOfType<TdApi.GetChat>().isEmpty())
+
+        val summary = summaries.single()
+        assertEquals("Updated snippet", summary.lastMessageText)
+        assertEquals(1_700_000_250_000L, summary.lastMessageEpochMs)
+        assertEquals(0, summary.unreadCount)
+        assertTrue(summary.isArchived)
+
+        collectJob.cancel()
     }
 }

@@ -141,6 +141,13 @@ class SettingsStore(
         }
     }
 
+    override suspend fun setUnifiedInboxEnabled(enabled: Boolean) {
+        dataStore.edit { prefs ->
+            prefs[KEY_UNIFIED_INBOX_ENABLED] = enabled
+            _settings.value = prefs.toShieldSettings()
+        }
+    }
+
     override suspend fun updateSettings(transform: (ShieldSettings) -> ShieldSettings) {
         dataStore.edit { prefs ->
             val current = prefs.toShieldSettings()
@@ -167,6 +174,7 @@ class SettingsStore(
             notifyAllowedDms = this[KEY_NOTIFY_ALLOWED_DMS] ?: false,
             smsProtectionEnabled = this[KEY_SMS_PROTECTION_ENABLED] ?: true,
             smsSkipSavedContacts = this[KEY_SMS_SKIP_SAVED_CONTACTS] ?: true,
+            unifiedInboxEnabled = this[KEY_UNIFIED_INBOX_ENABLED] ?: false,
         )
     }
 
@@ -182,6 +190,7 @@ class SettingsStore(
         this[KEY_NOTIFY_ALLOWED_DMS] = settings.notifyAllowedDms
         this[KEY_SMS_PROTECTION_ENABLED] = settings.smsProtectionEnabled
         this[KEY_SMS_SKIP_SAVED_CONTACTS] = settings.smsSkipSavedContacts
+        this[KEY_UNIFIED_INBOX_ENABLED] = settings.unifiedInboxEnabled
     }
 
     companion object {
@@ -198,6 +207,7 @@ class SettingsStore(
         private val KEY_NOTIFY_ALLOWED_DMS = booleanPreferencesKey("notify_allowed_dms")
         private val KEY_SMS_PROTECTION_ENABLED = booleanPreferencesKey("sms_protection_enabled")
         private val KEY_SMS_SKIP_SAVED_CONTACTS = booleanPreferencesKey("sms_skip_saved_contacts")
+        private val KEY_UNIFIED_INBOX_ENABLED = booleanPreferencesKey("unified_inbox_enabled")
 
         private val dataStoreCache = ConcurrentHashMap<String, DataStore<Preferences>>()
 

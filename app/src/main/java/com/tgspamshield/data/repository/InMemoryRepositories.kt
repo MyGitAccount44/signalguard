@@ -74,6 +74,10 @@ class InMemorySettingsRepository(initial: ShieldSettings = ShieldSettings()) : S
         stateFlow.update { it.copy(smsSkipSavedContacts = skip) }
     }
 
+    override suspend fun setUnifiedInboxEnabled(enabled: Boolean) {
+        stateFlow.update { it.copy(unifiedInboxEnabled = enabled) }
+    }
+
     override suspend fun updateSettings(transform: (ShieldSettings) -> ShieldSettings) {
         stateFlow.update(transform)
     }

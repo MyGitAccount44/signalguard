@@ -3,6 +3,8 @@ package com.tgspamshield.fakes
 import com.tgspamshield.data.telegram.AuthState
 import com.tgspamshield.data.telegram.ConnectionState
 import com.tgspamshield.data.telegram.TelegramClient
+import com.tgspamshield.domain.messaging.TelegramChatMessage
+import com.tgspamshield.domain.messaging.TelegramChatSummary
 import com.tgspamshield.domain.model.IncomingEvent
 import com.tgspamshield.domain.model.UserProfile
 import kotlinx.coroutines.flow.Flow
@@ -31,13 +33,20 @@ class FakeTelegramClient(
     val authStateFlow = MutableStateFlow<AuthState>(AuthState.Uninitialized)
     val connectionStateFlow = MutableStateFlow(ConnectionState.CONNECTED)
     val incomingEventsFlow = MutableSharedFlow<IncomingEvent>(extraBufferCapacity = 64)
+    val chatUpdatesFlow = MutableSharedFlow<Long>(extraBufferCapacity = 64)
 
     override val authState: StateFlow<AuthState> get() = authStateFlow
     override val connectionState: StateFlow<ConnectionState> get() = connectionStateFlow
     override val incomingEvents: Flow<IncomingEvent> get() = incomingEventsFlow
+    override val chatUpdates: Flow<Long> get() = chatUpdatesFlow
 
     val callRecords: MutableList<CallRecord> = mutableListOf()
     val operations: MutableList<String> = mutableListOf()
+
+    val chats: MutableList<TelegramChatSummary> = mutableListOf()
+    val messagesByChat: MutableMap<Long, MutableList<TelegramChatMessage>> = mutableMapOf()
+    val sentMessages: MutableList<Pair<Long, String>> = mutableListOf()
+    val markedReadCalls: MutableList<Pair<Long, List<Long>>> = mutableListOf()
 
     val blockedUserIds: MutableList<Long> = mutableListOf()
     val unblockedUserIds: MutableList<Long> = mutableListOf()
@@ -140,6 +149,60 @@ class FakeTelegramClient(
     override suspend fun getInvitePrivacyContactsOnly(): Boolean {
         record("getInvitePrivacyContactsOnly")
         return invitePrivacyContactsOnly
+    }
+
+    override suspend fun getChats(limit: Int): List<TelegramChatSummary> {
+        record("getChats")
+        return chats
+            .sortedWith(
+                compareByDescending<TelegramChatSummary> { it.lastMessageEpochMs }
+                    .thenBy { it.chatId },
+            )
+            .take(limit)
+    }
+
+    override suspend fun getChatMessages(chatId: Long, limit: Int): List<TelegramChatMessage> {
+        record("getChatMessages", chatId)
+        return messagesByChat[chatId]
+            .orEmpty()
+            .sortedWith(
+                compareBy<TelegramChatMessage> { it.timestampEpochMs }
+                    .thenBy { it.id },
+            )
+            .takeLast(limit)
+    }
+
+    override suspend fun sendTextMessage(chatId: Long, text: String): TelegramChatMessage {
+        record("sendTextMessage", chatId)
+        sentMessages.add(chatId to text)
+        val chatMessages = messagesByChat.getOrPut(chatId) { mutableListOf() }
+        val nextId = (chatMessages.maxOfOrNull { it.id } ?: 0L) + 1L
+        val nextTimestamp = maxOf(
+            System.currentTimeMillis(),
+            (chatMessages.maxOfOrNull { it.timestampEpochMs } ?: 0L) + 1L,
+        )
+        val senderName = listOf(currentUser.firstName, currentUser.lastName)
+            .filter { it.isNotBlank() }
+            .joinToString(" ")
+            .ifBlank { currentUser.username?.let { "@$it" } ?: "User ${currentUser.id}" }
+        val message = TelegramChatMessage(
+            id = nextId,
+            chatId = chatId,
+            senderName = senderName,
+            senderUserId = currentUser.id,
+            text = text,
+            timestampEpochMs = nextTimestamp,
+            isOutgoing = true,
+        )
+        chatMessages.add(message)
+        chatUpdatesFlow.tryEmit(chatId)
+        return message
+    }
+
+    override suspend fun markChatRead(chatId: Long, messageIds: List<Long>) {
+        record("markChatRead", chatId)
+        markedReadCalls.add(chatId to messageIds.toList())
+        chatUpdatesFlow.tryEmit(chatId)
     }
 
     override suspend fun blockSender(userId: Long) {

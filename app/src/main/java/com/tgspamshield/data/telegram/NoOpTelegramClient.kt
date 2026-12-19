@@ -1,5 +1,7 @@
 package com.tgspamshield.data.telegram
 
+import com.tgspamshield.domain.messaging.TelegramChatMessage
+import com.tgspamshield.domain.messaging.TelegramChatSummary
 import com.tgspamshield.domain.model.IncomingEvent
 import com.tgspamshield.domain.model.UserProfile
 import kotlinx.coroutines.flow.Flow
@@ -15,6 +17,7 @@ class NoOpTelegramClient : TelegramClient {
     override val connectionState: StateFlow<ConnectionState> = _connectionState
 
     override val incomingEvents: Flow<IncomingEvent> = emptyFlow()
+    override val chatUpdates: Flow<Long> = emptyFlow()
 
     override suspend fun initialize() {}
     override suspend fun submitPhoneNumber(phoneNumber: String) {}
@@ -33,6 +36,21 @@ class NoOpTelegramClient : TelegramClient {
     override suspend fun hasPriorOutgoingMessage(chatId: Long): Boolean = false
     override suspend fun getGroupsInCommonCount(userId: Long): Int = 0
     override suspend fun getInvitePrivacyContactsOnly(): Boolean = false
+
+    override suspend fun getChats(limit: Int): List<TelegramChatSummary> = emptyList()
+    override suspend fun getChatMessages(chatId: Long, limit: Int): List<TelegramChatMessage> = emptyList()
+    override suspend fun sendTextMessage(chatId: Long, text: String): TelegramChatMessage =
+        TelegramChatMessage(
+            id = 0L,
+            chatId = chatId,
+            senderName = "",
+            senderUserId = null,
+            text = text,
+            timestampEpochMs = 0L,
+            isOutgoing = true,
+        )
+
+    override suspend fun markChatRead(chatId: Long, messageIds: List<Long>) {}
 
     override suspend fun blockSender(userId: Long) {}
     override suspend fun unblockSender(userId: Long) {}

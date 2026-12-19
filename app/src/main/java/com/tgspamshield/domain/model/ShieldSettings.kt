@@ -18,4 +18,5 @@ data class ShieldSettings(
     val notifyAllowedDms: Boolean = false,
     val smsProtectionEnabled: Boolean = true,
     val smsSkipSavedContacts: Boolean = true,
+    val unifiedInboxEnabled: Boolean = false,
 )

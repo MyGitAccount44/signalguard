@@ -28,7 +28,8 @@
 | M9: Optional Notify for Allowed DMs | `milestone-9-allowed-dm-notify` | Merged to `main` | PASS (`153/153` tests, `lintDebug`, `<queries>` verified) | `PR #103` |
 | M10: Telegram-Shield App & Notification Icons (`v0.1.2`) | `milestone-10-app-icons` | PR Open | Pending Lead | `PR #107` |
 | M11: Default SMS App (`ROLE_SMS`) Core, Room v2 & Receivers | `milestone-11-sms-core` | Merged to `main` | PASS (`176/176` tests) | `PR #124` |
-| M12: SMS Inbox/Composer UI & SMS Filter Rules Settings (`v0.2.0`) | `milestone-12-sms-ui` | PR Open | Pending Lead | `PR #136` |
+| M12: SMS Inbox/Composer UI & SMS Filter Rules Settings (`v0.2.0`) | `milestone-12-sms-ui` | Merged to `main` | PASS (`190/190` tests) | `PR #136` |
+| M13: TDLib Messaging Core & Unified Inbox Engine | `milestone-13-unified-core` | PR Open | Pending Lead | Pending |
 
 ## Ticket Board
 | ID | GH Issue / PR | Milestone | Tier | Role | Summary | Status |
@@ -54,6 +55,11 @@
 | `T-1203` | `#127` / `PR #130` | M12 | `flash` | `dev_worker` | `BlockedLogViewModel` SMS spam unblock routing & version bump (`v0.2.0`, `versionCode=4`) | Merged (`PR #130`) |
 | `T-1204` | `#128` / `PR #133` | M12 | `flash` | `dev_worker` | 4-tab `ShieldApp` navigation shell (`Messages`), nested SMS routes & `MainActivity` SMS deep-links | Merged (`PR #133`) |
 | `T-1205` | `#129` / `PR #135` | M12 | `flash` | `qa_worker` | Robolectric Compose UI tests, `BUG-1201` fix & Gradle verification (190/190 tests, 0 lint errors) | Merged (`PR #135`) |
+| `T-1301` | `#137` / `PR #142` | M13 | `flash_lite` | `dev_worker` | Pure Kotlin messaging & unified inbox domain models (`MessagingModels.kt`) | Merged (`PR #142`) |
+| `T-1302` | `#138` / `PR #144` | M13 | `flash` | `dev_worker` | Pure Kotlin `UnifiedInboxMerger` & `UnifiedInboxMergerTest` | Merged (`PR #144`) |
+| `T-1303` | `#139` / `PR #143` | M13 | `flash` | `dev_worker` | `unifiedInboxEnabled` settings flag (`false` default, preserved on logout) & `SettingsStoreTest` | Merged (`PR #143`) |
+| `T-1304` | `#140` / `PR #145` | M13 | `flash` | `dev_worker` | Extend `TelegramClient`, `TdLibClientImpl`, `TdLibMappers`, `NoOpTelegramClient` & `FakeTelegramClient` | Merged (`PR #145`) |
+| `T-1305` | `#141` / `PR #148` | M13 | `flash` | `qa_worker` | `TdLibClientImplTest` (7 new tests), `BUG-1301` verification, domain import/privacy audit & Gradle QA (203/203 tests, 0 lint errors) | Merged (`PR #148`) |
 
 ## Bug Tracker (`BUG-*` synced with GitHub Issues)
 | Bug ID | GH Issue | Milestone | Found By | Summary | Status |
@@ -69,3 +75,4 @@
 | `BUG-902` | `#104` | M9 | `Lead` (`PR #103` audit) | Missing Android 11+ `<queries>` declaration for `tg://` scheme in `AndroidManifest.xml` preventing Telegram chat deep-link resolution | Closed (`PR #103`) |
 | `BUG-1101` | `#122` | M11 | `qa_worker` (`T-1106`) | Missing optional `<uses-feature android:name="android.hardware.telephony" android:required="false" />` caused 5 `PermissionImpliesUnsupportedChromeOsHardware` `lintDebug` errors | Closed (`PR #123`) |
 | `BUG-1201` | `#134` | M12 | `qa_worker` (`T-1205`) | `MainShell` `LaunchedEffect(pendingSmsDeepLink)` fired before `NavHost` graph attached, throwing `IllegalArgumentException` on cold-start SMS deep links; guarded on `navBackStackEntry != null` | Closed (`PR #135`) |
+| `BUG-1301` | `#146` | M13 | `qa_worker` (`T-1305`) | `TdLibClientImpl.getChats` called `mapNotNull` on `LongArray` (`TdApi.Chats.chatIds`), failing `:app:compileDebugKotlin`; replaced with `buildList` iteration | Closed (`PR #147`) |
