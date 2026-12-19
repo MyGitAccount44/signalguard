@@ -36,7 +36,6 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.ExitToApp
-import androidx.compose.material.icons.automirrored.filled.Send
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.PlayArrow
@@ -46,14 +45,15 @@ import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -78,6 +78,10 @@ import com.tgspamshield.domain.messaging.TelegramChatKind
 import com.tgspamshield.domain.messaging.TelegramChatMessage
 import com.tgspamshield.domain.messaging.TelegramMediaInfo
 import com.tgspamshield.domain.messaging.TelegramMediaKind
+import com.tgspamshield.ui.common.ChatDateDivider
+import com.tgspamshield.ui.common.FloatingComposerBar
+import com.tgspamshield.ui.common.formatChatDateDivider
+import com.tgspamshield.ui.common.modernBubbleShape
 import kotlinx.coroutines.launch
 import java.time.Instant
 import java.time.ZoneId
@@ -85,7 +89,7 @@ import java.time.format.DateTimeFormatter
 import java.util.Locale
 
 private val TG_MESSAGE_TIMESTAMP_FORMATTER: DateTimeFormatter =
-    DateTimeFormatter.ofPattern("MMM d · HH:mm", Locale.getDefault())
+    DateTimeFormatter.ofPattern("HH:mm", Locale.getDefault())
 
 private val QUICK_REACTION_EMOJIS = listOf("👍", "❤️", "😂", "🔥", "😮")
 
@@ -303,34 +307,61 @@ fun TelegramChatContent(
                     }
 
                     else -> {
+                        val zoneId = ZoneId.systemDefault()
                         LazyColumn(
                             state = listState,
                             modifier = Modifier.fillMaxSize(),
                             contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
-                            verticalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalArrangement = Arrangement.spacedBy(0.dp),
                         ) {
                             itemsIndexed(
                                 items = uiState.messages,
                                 key = { index, message -> "${message.id}_$index" },
-                            ) { _, message ->
-                                TelegramMessageBubble(
-                                    message = message,
-                                    showSenderName = showSenderNameInBubbles,
-                                    downloadedPaths = uiState.downloadedPaths,
-                                    onRequestMediaDownload = onRequestMediaDownload,
-                                    onOpenLightbox = onOpenLightbox,
-                                    onOpenMessageActions = onOpenMessageActions,
-                                    onToggleReaction = onToggleReaction,
-                                )
+                            ) { index, message ->
+                                val currentDate = if (message.timestampEpochMs > 0L) {
+                                    Instant.ofEpochMilli(message.timestampEpochMs).atZone(zoneId).toLocalDate()
+                                } else {
+                                    null
+                                }
+                                val previousMessage = if (index > 0) uiState.messages[index - 1] else null
+                                val previousDate = if (previousMessage != null && previousMessage.timestampEpochMs > 0L) {
+                                    Instant.ofEpochMilli(previousMessage.timestampEpochMs).atZone(zoneId).toLocalDate()
+                                } else {
+                                    null
+                                }
+                                val showDateDivider = currentDate != null && (index == 0 || currentDate != previousDate)
+                                val isGroupedWithPrevious = !showDateDivider &&
+                                    previousMessage != null &&
+                                    isSameTelegramSender(previousMessage, message)
+
+                                Column(modifier = Modifier.fillMaxWidth()) {
+                                    if (showDateDivider) {
+                                        ChatDateDivider(
+                                            label = formatChatDateDivider(message.timestampEpochMs),
+                                            modifier = Modifier.padding(vertical = 8.dp),
+                                        )
+                                    }
+                                    TelegramMessageBubble(
+                                        message = message,
+                                        showSenderName = showSenderNameInBubbles && !isGroupedWithPrevious,
+                                        downloadedPaths = uiState.downloadedPaths,
+                                        onRequestMediaDownload = onRequestMediaDownload,
+                                        onOpenLightbox = onOpenLightbox,
+                                        onOpenMessageActions = onOpenMessageActions,
+                                        onToggleReaction = onToggleReaction,
+                                        modifier = Modifier.padding(
+                                            top = if (isGroupedWithPrevious) 2.dp else 8.dp,
+                                        ),
+                                    )
+                                }
                             }
                         }
                     }
                 }
             }
 
-            HorizontalDivider()
-
             if (uiState.kind == TelegramChatKind.CHANNEL) {
+                HorizontalDivider()
                 Surface(
                     color = MaterialTheme.colorScheme.surfaceVariant,
                     contentColor = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -347,6 +378,7 @@ fun TelegramChatContent(
             } else {
                 val replyingTo = uiState.replyingTo
                 if (replyingTo != null) {
+                    HorizontalDivider()
                     Surface(
                         color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.7f),
                         modifier = Modifier
@@ -399,6 +431,7 @@ fun TelegramChatContent(
 
                 val pendingPhotoPath = uiState.pendingPhotoPath
                 if (pendingPhotoPath != null) {
+                    HorizontalDivider()
                     var thumbBitmap by remember(pendingPhotoPath) {
                         mutableStateOf(LocalBitmapCache.getCached(pendingPhotoPath, 256))
                     }
@@ -458,44 +491,26 @@ fun TelegramChatContent(
                     HorizontalDivider()
                 }
 
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 8.dp, vertical = 8.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                ) {
-                    IconButton(
-                        onClick = onPickPhoto,
-                        modifier = Modifier.testTag("btn_attach_photo"),
-                    ) {
-                        Icon(
-                            imageVector = Icons.Default.Add,
-                            contentDescription = "Attach photo",
-                        )
-                    }
-                    OutlinedTextField(
-                        value = uiState.draft,
-                        onValueChange = onDraftChange,
-                        placeholder = {
-                            Text(if (pendingPhotoPath != null) "Caption" else "Message")
-                        },
-                        maxLines = 4,
-                        modifier = Modifier
-                            .weight(1f)
-                            .testTag("input_tg_message"),
-                    )
-                    IconButton(
-                        onClick = onSend,
-                        enabled = (uiState.draft.isNotBlank() || pendingPhotoPath != null) && !uiState.isSending,
-                        modifier = Modifier.testTag("btn_tg_send"),
-                    ) {
-                        Icon(
-                            imageVector = Icons.AutoMirrored.Filled.Send,
-                            contentDescription = "Send",
-                        )
-                    }
-                }
+                FloatingComposerBar(
+                    draft = uiState.draft,
+                    onDraftChange = onDraftChange,
+                    placeholder = if (pendingPhotoPath != null) "Caption" else "Message",
+                    sendEnabled = (uiState.draft.isNotBlank() || pendingPhotoPath != null) && !uiState.isSending,
+                    onSend = onSend,
+                    inputTestTag = "input_tg_message",
+                    sendButtonTestTag = "btn_tg_send",
+                    leadingAction = {
+                        IconButton(
+                            onClick = onPickPhoto,
+                            modifier = Modifier.testTag("btn_attach_photo"),
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.Add,
+                                contentDescription = "Attach photo",
+                            )
+                        }
+                    },
+                )
             }
         }
     }
@@ -515,13 +530,14 @@ private fun TelegramMessageBubble(
 ) {
     val isIncoming = !message.isOutgoing
     val alignment = if (isIncoming) Alignment.Start else Alignment.End
+    val bubbleShape = modernBubbleShape(isOutgoing = message.isOutgoing)
     val containerColor = if (isIncoming) {
-        MaterialTheme.colorScheme.surfaceVariant
+        MaterialTheme.colorScheme.surfaceContainerHigh
     } else {
         MaterialTheme.colorScheme.primaryContainer
     }
     val contentColor = if (isIncoming) {
-        MaterialTheme.colorScheme.onSurfaceVariant
+        MaterialTheme.colorScheme.onSurface
     } else {
         MaterialTheme.colorScheme.onPrimaryContainer
     }
@@ -542,22 +558,20 @@ private fun TelegramMessageBubble(
             )
         }
 
-        Surface(
-            color = containerColor,
-            contentColor = contentColor,
-            shape = RoundedCornerShape(16.dp),
+        Box(
             modifier = Modifier
                 .widthIn(max = 300.dp)
-                .clip(RoundedCornerShape(16.dp))
+                .background(color = containerColor, shape = bubbleShape)
                 .combinedClickable(
                     onClick = { onOpenMessageActions(message) },
                     onLongClick = { onOpenMessageActions(message) },
                 ),
         ) {
-            Column(
-                modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
-                verticalArrangement = Arrangement.spacedBy(6.dp),
-            ) {
+            CompositionLocalProvider(LocalContentColor provides contentColor) {
+                Column(
+                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
                 val replyPreview = message.replyPreview
                 if (replyPreview != null) {
                     Surface(
@@ -756,13 +770,15 @@ private fun TelegramMessageBubble(
                     }
                 }
 
-                if (message.timestampEpochMs > 0L) {
-                    Text(
-                        text = formatTgMessageTimestamp(message.timestampEpochMs),
-                        style = MaterialTheme.typography.labelSmall,
-                        fontWeight = FontWeight.Normal,
-                        color = contentColor.copy(alpha = 0.75f),
-                    )
+                    if (message.timestampEpochMs > 0L) {
+                        Text(
+                            text = formatTgMessageTimestamp(message.timestampEpochMs),
+                            style = MaterialTheme.typography.labelSmall,
+                            fontWeight = FontWeight.Normal,
+                            color = contentColor.copy(alpha = 0.75f),
+                            modifier = Modifier.align(Alignment.End),
+                        )
+                    }
                 }
             }
         }
@@ -967,6 +983,20 @@ private fun formatDuration(durationSec: Int): String {
     } else {
         String.format(Locale.US, "%d:%02d", minutes, seconds)
     }
+}
+
+private fun isSameTelegramSender(
+    previous: TelegramChatMessage,
+    current: TelegramChatMessage,
+): Boolean {
+    if (previous.isOutgoing != current.isOutgoing) return false
+    if (current.isOutgoing) return true
+    val prevId = previous.senderUserId
+    val currId = current.senderUserId
+    if (prevId != null && currId != null) {
+        return prevId == currId
+    }
+    return previous.senderName == current.senderName
 }
 
 private fun formatTgMessageTimestamp(epochMs: Long): String {

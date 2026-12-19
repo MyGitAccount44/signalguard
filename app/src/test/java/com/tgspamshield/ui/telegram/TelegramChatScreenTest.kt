@@ -1,6 +1,7 @@
 package com.tgspamshield.ui.telegram
 
 import android.graphics.Bitmap
+import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
@@ -560,5 +561,61 @@ class TelegramChatScreenTest {
         } finally {
             tempFile.delete()
         }
+    }
+
+    @Test
+    fun rendersTwoDateDividersWhenMessagesSpanTwoCalendarDays() {
+        val dayTwoMs = 1_735_000_000_000L
+        val dayOneMs = dayTwoMs - 2 * 86_400_000L
+
+        val fakeClient = FakeTelegramClient().apply {
+            messagesByChat[701L] = mutableListOf(
+                TelegramChatMessage(
+                    id = 1L,
+                    chatId = 701L,
+                    senderName = "Alice TG",
+                    senderUserId = 9001L,
+                    text = "Day one hello",
+                    timestampEpochMs = dayOneMs,
+                    isOutgoing = false,
+                ),
+                TelegramChatMessage(
+                    id = 2L,
+                    chatId = 701L,
+                    senderName = "Test User",
+                    senderUserId = 1001L,
+                    text = "Day one reply",
+                    timestampEpochMs = dayOneMs + 120_000L,
+                    isOutgoing = true,
+                ),
+                TelegramChatMessage(
+                    id = 3L,
+                    chatId = 701L,
+                    senderName = "Alice TG",
+                    senderUserId = 9001L,
+                    text = "Day two follow up",
+                    timestampEpochMs = dayTwoMs,
+                    isOutgoing = false,
+                ),
+            )
+        }
+        val viewModel = TelegramChatViewModel(
+            telegramClient = fakeClient,
+            chatId = 701L,
+            title = "Alice TG",
+            kind = TelegramChatKind.PRIVATE,
+            peerUserId = 9001L,
+        )
+
+        composeRule.setContent {
+            TgSpamShieldTheme {
+                TelegramChatRoute(
+                    viewModel = viewModel,
+                    onBack = {},
+                )
+            }
+        }
+
+        composeRule.onAllNodesWithTag("chat_date_divider").assertCountEquals(2)
     }
 }

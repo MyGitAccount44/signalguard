@@ -7,6 +7,7 @@ import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performTextInput
 import com.tgspamshield.domain.messaging.TelegramChatKind
 import com.tgspamshield.domain.messaging.TelegramChatSummary
 import com.tgspamshield.fakes.FakeTelegramClient
@@ -185,5 +186,67 @@ class TelegramInboxScreenTest {
 
         composeRule.onNodeWithTag("tg_filter_channels").performClick()
         composeRule.onNodeWithText("No channels found").assertIsDisplayed()
+    }
+
+    @Test
+    fun searchBarFiltersChatsCaseInsensitivelyShowsEmptyStateAndClearsSearch() {
+        val fakeClient = FakeTelegramClient().apply {
+            chats.addAll(
+                listOf(
+                    TelegramChatSummary(
+                        chatId = 101L,
+                        title = "Alice DM",
+                        kind = TelegramChatKind.PRIVATE,
+                        peerUserId = 5001L,
+                        lastMessageText = "Hey there!",
+                        lastMessageEpochMs = 1_735_000_400_000L,
+                    ),
+                    TelegramChatSummary(
+                        chatId = -201L,
+                        title = "Kotlin Developers",
+                        kind = TelegramChatKind.SUPERGROUP,
+                        lastMessageText = "Compose tips for release",
+                        lastMessageEpochMs = 1_735_000_300_000L,
+                    ),
+                ),
+            )
+        }
+        val viewModel = TelegramInboxViewModel(telegramClient = fakeClient)
+
+        composeRule.setContent {
+            TgSpamShieldTheme {
+                TelegramInboxRoute(
+                    viewModel = viewModel,
+                    onOpenChat = {},
+                )
+            }
+        }
+
+        // Case-insensitive match on title
+        composeRule.onNodeWithTag("inbox_search_field").performTextInput("ALICE")
+        composeRule.onNodeWithTag("tg_chat_row_101").assertIsDisplayed()
+        assertEquals(0, composeRule.onAllNodesWithTag("tg_chat_row_-201").fetchSemanticsNodes().size)
+
+        // Clear restores all rows
+        composeRule.onNodeWithTag("btn_clear_inbox_search").performClick()
+        composeRule.onNodeWithTag("tg_chat_row_101").assertIsDisplayed()
+        composeRule.onNodeWithTag("tg_chat_row_-201").assertIsDisplayed()
+
+        // Case-insensitive match on snippet
+        composeRule.onNodeWithTag("inbox_search_field").performTextInput("COMPOSE TIPS")
+        assertEquals(0, composeRule.onAllNodesWithTag("tg_chat_row_101").fetchSemanticsNodes().size)
+        composeRule.onNodeWithTag("tg_chat_row_-201").assertIsDisplayed()
+
+        // No match shows empty search state
+        composeRule.onNodeWithTag("btn_clear_inbox_search").performClick()
+        composeRule.onNodeWithTag("inbox_search_field").performTextInput("zzz")
+        assertEquals(0, composeRule.onAllNodesWithTag("tg_chat_row_101").fetchSemanticsNodes().size)
+        assertEquals(0, composeRule.onAllNodesWithTag("tg_chat_row_-201").fetchSemanticsNodes().size)
+        composeRule.onNodeWithText("No conversations match \"zzz\"").assertIsDisplayed()
+
+        // Clear button restores all rows from empty search state
+        composeRule.onNodeWithTag("btn_clear_inbox_search").performClick()
+        composeRule.onNodeWithTag("tg_chat_row_101").assertIsDisplayed()
+        composeRule.onNodeWithTag("tg_chat_row_-201").assertIsDisplayed()
     }
 }

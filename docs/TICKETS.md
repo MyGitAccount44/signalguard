@@ -34,6 +34,7 @@
 | M15: TDLib Rich Media, Replies & Reactions Core | `milestone-15-media-core` | Merged to `main` | PASS (`225/225` tests) | `PR #172` |
 | M16: Inline Telegram Photo Viewing/Sending, Replies & Quick Reactions (`v0.4.0`) | `milestone-16-media-ui` | Merged to `main` | PASS (`230/230` tests) | `PR #182` |
 | M17: Dashboard & Blocked Log Telegram/SMS Clarity + Sectional Settings | `milestone-17-ux-clarity` | PR Open | Pending Lead | Pending |
+| M18: Modernized Messaging UI & Midnight Cyber Theme Polish (v0.5.0) | `milestone-18-modern-ui` | PR Open | Pending Lead | Pending |
 
 ## Ticket Board
 | ID | GH Issue / PR | Milestone | Tier | Role | Summary | Status |
@@ -80,6 +81,10 @@
 | `T-1702` | `#184` / `PR #187` | M17 | `flash` | `dev_worker` | Blocked Log `All`/`Telegram`/`SMS` filter chips, filtered empty states & per-card channel source badges (`#163`) | Merged (`PR #187`) |
 | `T-1703` | `#185` / `PR #188` | M17 | `flash` | `dev_worker` | Sectional Settings (`Global` / `Telegram` / `SMS`) with section headers & Battery Optimization diagnostics row (`#164`) | Merged (`PR #188`) |
 | `T-1704` | `#186` / `PR #190` | M17 | `flash` | `qa_worker` | Expanded `DashboardScreenTest`, `BlockedLogScreenTest`, `SettingsScreenTest` (+7 tests), domain/PII audit & Gradle QA (`237/237` tests, `assembleDebug` & `lintDebug` PASS) | Merged (`PR #190`) |
+| `T-1801` | `#192` / `PR #196` | M18 | `flash` | `dev_worker` | Midnight Cyber theme polish, shared messaging components (`ConversationAvatar`, `InboxSearchBar`, `ChatDateDivider`, `FloatingComposerBar`, relative/divider formatters) & `v0.5.0` (`versionCode=7`) bump | Merged (`PR #196`) |
+| `T-1802` | `#193` / `PR #198` | M18 | `flash` | `dev_worker` | Modernize Telegram, SMS & Unified inbox screens with `InboxSearchBar`, `ConversationAvatar` & relative timestamps | Merged (`PR #198`) |
+| `T-1803` | `#194` / `PR #197` | M18 | `flash` | `dev_worker` | Modernize Telegram chat & SMS thread screens with `ChatDateDivider`, grouped bubbles & `FloatingComposerBar` | Merged (`PR #197`) |
+| `T-1804` | `#195` / `Pending` | M18 | `flash` | `qa_worker` | `MessagingComponentsTest` (+5 JVM tests), expanded Compose UI search/date-divider tests (+5 UI tests), `BUG-1801` verified, `TICKETS.md`, domain/PII audit & Gradle QA (`247/247` tests, `assembleDebug` & `lintDebug` PASS) | Pending |
 
 ## Bug Tracker (`BUG-*` synced with GitHub Issues)
 | Bug ID | GH Issue | Milestone | Found By | Summary | Status |
@@ -98,3 +103,4 @@
 | `BUG-1301` | `#146` | M13 | `qa_worker` (`T-1305`) | `TdLibClientImpl.getChats` called `mapNotNull` on `LongArray` (`TdApi.Chats.chatIds`), failing `:app:compileDebugKotlin`; replaced with `buildList` iteration | Closed (`PR #147`) |
 | `BUG-1401` | `#160` | M14 | `qa_worker` (`T-1405`) | `TelegramChatViewModel.refresh()` called `markChatRead` unconditionally triggering `chatUpdates` infinite loop/OOM, plus `ShieldAppTest`/`ShieldForegroundServiceTest` regressions | Closed (`PR #159`) |
 | `BUG-1601` | `#180` | M16 | `qa_worker` (`T-1604`) | 3 `produceState` bitmap loaders in `TelegramChatScreen.kt` triggered `ProduceStateDoesNotAssignValue` lint & risked stale state on key change; replaced with `remember(path) { mutableStateOf(...) }` + `LaunchedEffect(path)` | Closed (`PR #181`) |
+| `BUG-1801` | `#199` | M18 | `qa_worker` (`T-1804`) | `Surface(shape=modernBubbleShape)+clip` in `TelegramMessageBubble` dropped pointer hit-testing on inline photo after resize; replaced with `Box+background+CompositionLocalProvider` | Closed (`PR #200`) |
