@@ -9,20 +9,24 @@ import androidx.activity.enableEdgeToEdge
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import com.tgspamshield.service.AndroidAllowedMessageNotifier
 import com.tgspamshield.sms.AndroidIncomingSmsNotifier
 import com.tgspamshield.ui.navigation.ShieldApp
 import com.tgspamshield.ui.navigation.SmsDeepLink
+import com.tgspamshield.ui.navigation.TelegramDeepLink
 import com.tgspamshield.ui.theme.TgSpamShieldTheme
 
 class MainActivity : ComponentActivity() {
 
     private var pendingSmsDeepLink by mutableStateOf<SmsDeepLink?>(null)
+    private var pendingTelegramDeepLink by mutableStateOf<TelegramDeepLink?>(null)
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
         if (savedInstanceState == null) {
             pendingSmsDeepLink = parseSmsDeepLink(intent)
+            pendingTelegramDeepLink = parseTelegramDeepLink(intent)
         }
         val container = (application as ShieldApplication).container
         setContent {
@@ -31,6 +35,8 @@ class MainActivity : ComponentActivity() {
                     container = container,
                     pendingSmsDeepLink = pendingSmsDeepLink,
                     onConsumeSmsDeepLink = { pendingSmsDeepLink = null },
+                    pendingTelegramDeepLink = pendingTelegramDeepLink,
+                    onConsumeTelegramDeepLink = { pendingTelegramDeepLink = null },
                 )
             }
         }
@@ -42,7 +48,34 @@ class MainActivity : ComponentActivity() {
         parseSmsDeepLink(intent)?.let { deepLink ->
             pendingSmsDeepLink = deepLink
         }
+        parseTelegramDeepLink(intent)?.let { deepLink ->
+            pendingTelegramDeepLink = deepLink
+        }
     }
+}
+
+internal fun parseTelegramDeepLink(intent: Intent?): TelegramDeepLink? {
+    if (intent == null) return null
+    if (!intent.hasExtra(AndroidAllowedMessageNotifier.EXTRA_OPEN_TG_CHAT_ID)) {
+        return null
+    }
+    val chatId = intent.getLongExtra(
+        AndroidAllowedMessageNotifier.EXTRA_OPEN_TG_CHAT_ID,
+        0L,
+    )
+    if (chatId == 0L) return null
+    val title = intent.getStringExtra(AndroidAllowedMessageNotifier.EXTRA_OPEN_TG_TITLE)
+        .orEmpty()
+        .trim()
+    val peerUserId = intent.getLongExtra(
+        AndroidAllowedMessageNotifier.EXTRA_OPEN_TG_PEER_ID,
+        0L,
+    ).takeIf { it > 0L }
+    return TelegramDeepLink(
+        chatId = chatId,
+        title = title,
+        peerUserId = peerUserId,
+    )
 }
 
 internal fun parseSmsDeepLink(intent: Intent?): SmsDeepLink? {
