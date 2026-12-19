@@ -11,6 +11,7 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.conflate
 import kotlinx.coroutines.flow.filter
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
@@ -46,12 +47,14 @@ class TelegramChatViewModel(
     val uiState: StateFlow<TelegramChatUiState> = _uiState.asStateFlow()
 
     private var refreshJob: Job? = null
+    private val markedReadMessageIds = mutableSetOf<Long>()
 
     init {
         refresh()
         viewModelScope.launch {
             telegramClient.chatUpdates
                 .filter { updatedChatId -> updatedChatId == chatId }
+                .conflate()
                 .collect {
                     refresh()
                 }
@@ -72,11 +75,15 @@ class TelegramChatViewModel(
                         errorMessage = null,
                     )
                 }
-                val incomingIds = loaded.filter { !it.isOutgoing }.map { it.id }
-                if (incomingIds.isNotEmpty()) {
+                val unreadIncomingIds = loaded
+                    .filter { !it.isOutgoing && it.id !in markedReadMessageIds }
+                    .map { it.id }
+                if (unreadIncomingIds.isNotEmpty()) {
                     try {
-                        telegramClient.markChatRead(chatId, incomingIds)
+                        markedReadMessageIds.addAll(unreadIncomingIds)
+                        telegramClient.markChatRead(chatId, unreadIncomingIds)
                     } catch (e: CancellationException) {
+                        markedReadMessageIds.removeAll(unreadIncomingIds.toSet())
                         throw e
                     } catch (_: Exception) {
                         // Read receipt failure is non-fatal.

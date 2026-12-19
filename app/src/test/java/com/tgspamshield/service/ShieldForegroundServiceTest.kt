@@ -122,7 +122,7 @@ class ShieldForegroundServiceTest {
 
         val foregroundNotification = shadowService.lastForegroundNotification
         assertNotNull(foregroundNotification)
-        assertEquals(0xFF2AABEE.toInt(), foregroundNotification.color)
+        assertEquals(0xFF38BDF8.toInt(), foregroundNotification.color)
         assertEquals(R.drawable.ic_shield_notification, foregroundNotification.smallIcon?.resId)
         assertTrue((foregroundNotification.flags and Notification.FLAG_ONGOING_EVENT) != 0)
         assertNotNull(foregroundNotification.contentIntent)

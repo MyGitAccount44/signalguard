@@ -337,6 +337,35 @@ class SettingsScreenTest {
         assertEquals(0L, settingsRepository.settings.value.lastProcessedMessageEpochSec)
     }
 
+    @Test
+    fun unifiedInboxToggleRendersAndUpdatesSettingsRepository() {
+        val viewModel = createViewModel()
+
+        composeRule.setContent {
+            TgSpamShieldTheme {
+                SettingsRoute(
+                    viewModel = viewModel,
+                    onOpenLocalAllowlist = {},
+                )
+            }
+        }
+
+        assertFalse(settingsRepository.settings.value.unifiedInboxEnabled)
+        composeRule.onNodeWithTag("switch_unified_inbox")
+            .performScrollTo()
+            .assertIsDisplayed()
+            .assertIsOff()
+            .performClick()
+
+        assertTrue(settingsRepository.settings.value.unifiedInboxEnabled)
+        composeRule.onNodeWithTag("switch_unified_inbox").assertIsOn()
+
+        composeRule.onNodeWithTag("switch_unified_inbox").performClick()
+
+        assertFalse(settingsRepository.settings.value.unifiedInboxEnabled)
+        composeRule.onNodeWithTag("switch_unified_inbox").assertIsOff()
+    }
+
     private fun createViewModel(appVersion: String = "0.1.0"): SettingsViewModel {
         return SettingsViewModel(
             telegramClient = fakeTelegramClient,
