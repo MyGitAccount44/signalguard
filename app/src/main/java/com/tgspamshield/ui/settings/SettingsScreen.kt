@@ -19,6 +19,10 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.Send
+import androidx.compose.material.icons.filled.Email
+import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -26,6 +30,7 @@ import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedCard
@@ -41,6 +46,8 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
@@ -51,6 +58,7 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.tgspamshield.ShieldApplication
 import com.tgspamshield.data.telegram.ConnectionState
+import com.tgspamshield.service.BatteryOptimizationHelper
 import com.tgspamshield.sms.DefaultSmsRoleHelper
 import java.time.Instant
 import java.time.ZoneId
@@ -72,11 +80,15 @@ fun SettingsRoute(
     var isDefaultSmsApp by remember(context) {
         mutableStateOf(DefaultSmsRoleHelper.isDefaultSmsApp(context))
     }
+    var isBatteryExempt by remember(context) {
+        mutableStateOf(BatteryOptimizationHelper.isIgnoringBatteryOptimizations(context))
+    }
 
     DisposableEffect(lifecycleOwner, context) {
         val observer = LifecycleEventObserver { _, event ->
             if (event == Lifecycle.Event.ON_RESUME) {
                 isDefaultSmsApp = DefaultSmsRoleHelper.isDefaultSmsApp(context)
+                isBatteryExempt = BatteryOptimizationHelper.isIgnoringBatteryOptimizations(context)
             }
         }
         lifecycleOwner.lifecycle.addObserver(observer)
@@ -140,6 +152,10 @@ fun SettingsRoute(
         onUnifiedInboxEnabledChange = viewModel::setUnifiedInboxEnabled,
         onOpenSmsFilterRules = onOpenSmsFilterRules,
         onOpenBlockedSmsSenders = onOpenBlockedSmsSenders,
+        isBatteryExempt = isBatteryExempt,
+        onRequestBatteryExemption = {
+            BatteryOptimizationHelper.requestExemption(context)
+        },
     )
 }
 
@@ -165,6 +181,8 @@ fun SettingsContent(
     onUnifiedInboxEnabledChange: (Boolean) -> Unit = {},
     onOpenSmsFilterRules: () -> Unit = {},
     onOpenBlockedSmsSenders: () -> Unit = {},
+    isBatteryExempt: Boolean = true,
+    onRequestBatteryExemption: () -> Unit = {},
 ) {
     Column(
         modifier = modifier
@@ -205,6 +223,58 @@ fun SettingsContent(
                 }
             }
         }
+
+        SettingsSectionHeader(
+            title = "Global",
+            subtitle = "App layout, background reliability & diagnostics",
+            icon = Icons.Default.Settings,
+            containerColor = MaterialTheme.colorScheme.primaryContainer,
+            contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
+            modifier = Modifier.testTag("section_header_global"),
+        )
+
+        SettingsSectionCard(title = "Inbox Layout") {
+            SettingsToggleRow(
+                title = "Combine Telegram & SMS in one inbox",
+                subtitle = "Off: Separate Telegram and SMS tabs (recommended). On: Single combined Messages tab.",
+                checked = uiState.settings.unifiedInboxEnabled,
+                onCheckedChange = onUnifiedInboxEnabledChange,
+                switchTestTag = "switch_unified_inbox",
+            )
+        }
+
+        SettingsSectionCard(title = "App & Diagnostics") {
+            DiagnosticRow(
+                label = "Version",
+                value = uiState.appVersion,
+            )
+            HorizontalDivider(modifier = Modifier.padding(vertical = 8.dp))
+            BatteryOptimizationRow(
+                isBatteryExempt = isBatteryExempt,
+                onRequestBatteryExemption = onRequestBatteryExemption,
+            )
+            HorizontalDivider(modifier = Modifier.padding(vertical = 8.dp))
+            DiagnosticRow(
+                label = "Connection",
+                value = formatConnectionState(uiState.connectionState),
+            )
+            HorizontalDivider(modifier = Modifier.padding(vertical = 8.dp))
+            DiagnosticRow(
+                label = "Activated",
+                value = formatActivatedAt(uiState.settings.activatedAtEpochSec),
+            )
+        }
+
+        Spacer(modifier = Modifier.height(4.dp))
+
+        SettingsSectionHeader(
+            title = "Telegram",
+            subtitle = "DM & group spam rules, notifications & account",
+            icon = Icons.AutoMirrored.Filled.Send,
+            containerColor = MaterialTheme.colorScheme.secondaryContainer,
+            contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
+            modifier = Modifier.testTag("section_header_telegram"),
+        )
 
         SettingsSectionCard(title = "Allowlist Rules") {
             SettingsToggleRow(
@@ -290,16 +360,6 @@ fun SettingsContent(
             }
         }
 
-        SettingsSectionCard(title = "Inbox Layout") {
-            SettingsToggleRow(
-                title = "Combine Telegram & SMS in one inbox",
-                subtitle = "Off: Separate Telegram and SMS tabs (recommended). On: Single combined Messages tab.",
-                checked = uiState.settings.unifiedInboxEnabled,
-                onCheckedChange = onUnifiedInboxEnabledChange,
-                switchTestTag = "switch_unified_inbox",
-            )
-        }
-
         SettingsSectionCard(title = "Smart Notifications") {
             SettingsToggleRow(
                 title = "Notify for Allowed DMs",
@@ -344,6 +404,66 @@ fun SettingsContent(
                 }
             }
         }
+
+        SettingsSectionCard(title = "Account & Session") {
+            val currentUser = uiState.currentUser
+            if (currentUser != null) {
+                Text(
+                    text = currentUser.displayName,
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.Medium,
+                )
+                val username = currentUser.username?.trim()?.removePrefix("@")
+                if (!username.isNullOrBlank()) {
+                    Text(
+                        text = "@$username",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+                val phone = currentUser.phoneNumber?.trim()
+                if (!phone.isNullOrBlank()) {
+                    val formattedPhone = if (phone.startsWith("+")) phone else "+$phone"
+                    Text(
+                        text = formattedPhone,
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+            } else {
+                Text(
+                    text = "Not signed in",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+
+            Spacer(modifier = Modifier.height(12.dp))
+
+            OutlinedButton(
+                onClick = onRequestLogOut,
+                enabled = !uiState.isLoggingOut,
+                colors = ButtonDefaults.outlinedButtonColors(
+                    contentColor = MaterialTheme.colorScheme.error,
+                ),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("settings_logout_button"),
+            ) {
+                Text(text = if (uiState.isLoggingOut) "Logging Out..." else "Log Out")
+            }
+        }
+
+        Spacer(modifier = Modifier.height(4.dp))
+
+        SettingsSectionHeader(
+            title = "SMS",
+            subtitle = "Default SMS handler, keyword rules & blocked senders",
+            icon = Icons.Default.Email,
+            containerColor = MaterialTheme.colorScheme.tertiaryContainer,
+            contentColor = MaterialTheme.colorScheme.onTertiaryContainer,
+            modifier = Modifier.testTag("section_header_sms"),
+        )
 
         SettingsSectionCard(title = "SMS Protection") {
             Row(
@@ -456,72 +576,6 @@ fun SettingsContent(
                 }
             }
         }
-
-        SettingsSectionCard(title = "Account & Session") {
-            val currentUser = uiState.currentUser
-            if (currentUser != null) {
-                Text(
-                    text = currentUser.displayName,
-                    style = MaterialTheme.typography.titleMedium,
-                    fontWeight = FontWeight.Medium,
-                )
-                val username = currentUser.username?.trim()?.removePrefix("@")
-                if (!username.isNullOrBlank()) {
-                    Text(
-                        text = "@$username",
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                }
-                val phone = currentUser.phoneNumber?.trim()
-                if (!phone.isNullOrBlank()) {
-                    val formattedPhone = if (phone.startsWith("+")) phone else "+$phone"
-                    Text(
-                        text = formattedPhone,
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                }
-            } else {
-                Text(
-                    text = "Not signed in",
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-            }
-
-            Spacer(modifier = Modifier.height(12.dp))
-
-            OutlinedButton(
-                onClick = onRequestLogOut,
-                enabled = !uiState.isLoggingOut,
-                colors = ButtonDefaults.outlinedButtonColors(
-                    contentColor = MaterialTheme.colorScheme.error,
-                ),
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .testTag("settings_logout_button"),
-            ) {
-                Text(text = if (uiState.isLoggingOut) "Logging Out..." else "Log Out")
-            }
-        }
-
-        SettingsSectionCard(title = "Diagnostics") {
-            DiagnosticRow(
-                label = "Version",
-                value = uiState.appVersion,
-            )
-            HorizontalDivider(modifier = Modifier.padding(vertical = 8.dp))
-            DiagnosticRow(
-                label = "Connection",
-                value = formatConnectionState(uiState.connectionState),
-            )
-            HorizontalDivider(modifier = Modifier.padding(vertical = 8.dp))
-            DiagnosticRow(
-                label = "Activated",
-                value = formatActivatedAt(uiState.settings.activatedAtEpochSec),
-            )
-        }
     }
 
     if (uiState.showLogoutConfirmDialog) {
@@ -550,6 +604,97 @@ fun SettingsContent(
                 }
             },
         )
+    }
+}
+
+@Composable
+private fun SettingsSectionHeader(
+    title: String,
+    subtitle: String,
+    icon: ImageVector,
+    containerColor: Color,
+    contentColor: Color,
+    modifier: Modifier = Modifier,
+) {
+    Surface(
+        modifier = modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(14.dp),
+        color = containerColor.copy(alpha = 0.45f),
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 14.dp, vertical = 12.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            Surface(
+                shape = RoundedCornerShape(10.dp),
+                color = containerColor,
+                contentColor = contentColor,
+            ) {
+                Icon(
+                    imageVector = icon,
+                    contentDescription = null,
+                    modifier = Modifier
+                        .padding(8.dp)
+                        .size(20.dp),
+                )
+            }
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = title,
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.Bold,
+                    color = MaterialTheme.colorScheme.onSurface,
+                )
+                Text(
+                    text = subtitle,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun BatteryOptimizationRow(
+    isBatteryExempt: Boolean,
+    onRequestBatteryExemption: () -> Unit,
+) {
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Column(modifier = Modifier.weight(1f)) {
+            Text(
+                text = "Battery Optimization",
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            Spacer(modifier = Modifier.height(2.dp))
+            Text(
+                text = if (isBatteryExempt) "Unrestricted" else "Optimized",
+                style = MaterialTheme.typography.bodyMedium,
+                fontWeight = FontWeight.Medium,
+                color = if (isBatteryExempt) {
+                    MaterialTheme.colorScheme.onSurface
+                } else {
+                    MaterialTheme.colorScheme.error
+                },
+            )
+        }
+        if (!isBatteryExempt) {
+            Spacer(modifier = Modifier.width(12.dp))
+            OutlinedButton(
+                onClick = onRequestBatteryExemption,
+                modifier = Modifier.testTag("btn_battery_optimization_fix"),
+            ) {
+                Text(text = "Fix")
+            }
+        }
     }
 }
 
