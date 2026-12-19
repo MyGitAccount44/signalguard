@@ -616,6 +616,7 @@ class ShieldAppTest {
                 isOutgoing = false,
             ),
         )
+        fakeSmsStore.displayNames["+15550100"] = "Alex Neighbor"
         fakeSmsStore.threads.add(
             SmsThreadSummary(
                 threadId = 55L,
@@ -623,6 +624,7 @@ class ShieldAppTest {
                 displayName = "Alex Neighbor",
                 snippet = "Unified SMS message",
                 dateEpochMs = 1_735_000_000_000L,
+                unreadCount = 0,
             ),
         )
 
@@ -678,6 +680,12 @@ class ShieldAppTest {
             composeRule.onNodeWithTag("btn_tg_chat_back").assertIsDisplayed()
             composeRule.onNodeWithText("Unified TG message").assertIsDisplayed()
             composeRule.onNodeWithTag("btn_tg_chat_back").performClick()
+            composeRule.onNodeWithTag(MainTab.MESSAGES.testTag).assertIsDisplayed().assertIsSelected()
+
+            composeRule.onNodeWithTag("unified_row_sms:55").performClick()
+            composeRule.onNodeWithTag("btn_sms_thread_back").assertIsDisplayed()
+            composeRule.onNodeWithText("Alex Neighbor").assertIsDisplayed()
+            composeRule.onNodeWithTag("btn_sms_thread_back").performClick()
             composeRule.onNodeWithTag(MainTab.MESSAGES.testTag).assertIsDisplayed().assertIsSelected()
 
             // Toggle switch_unified_inbox OFF -> restores 5-tab Separate layout
