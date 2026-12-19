@@ -9,6 +9,8 @@ import android.os.PowerManager
 import android.view.ViewGroup
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsOff
+import androidx.compose.ui.test.assertIsOn
 import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithTag
@@ -33,6 +35,9 @@ import com.tgspamshield.data.repository.InMemorySmsRuleRepository
 import com.tgspamshield.data.telegram.AuthState
 import com.tgspamshield.data.telegram.ConnectionState
 import com.tgspamshield.di.DefaultAppContainer
+import com.tgspamshield.domain.messaging.TelegramChatKind
+import com.tgspamshield.domain.messaging.TelegramChatMessage
+import com.tgspamshield.domain.messaging.TelegramChatSummary
 import com.tgspamshield.domain.model.EnforcementMode
 import com.tgspamshield.domain.model.ShieldSettings
 import com.tgspamshield.domain.sms.SmsMessageRecord
@@ -41,6 +46,8 @@ import com.tgspamshield.fakes.FakeIncomingSmsNotifier
 import com.tgspamshield.fakes.FakeSmsStore
 import com.tgspamshield.fakes.FakeTelegramClient
 import com.tgspamshield.parseSmsDeepLink
+import com.tgspamshield.parseTelegramDeepLink
+import com.tgspamshield.service.AndroidAllowedMessageNotifier
 import com.tgspamshield.service.ShieldServiceController
 import com.tgspamshield.sms.AndroidIncomingSmsNotifier
 import com.tgspamshield.ui.auth.AuthOnboardingRoute
@@ -118,8 +125,10 @@ class ShieldAppTest {
         assertEquals(
             listOf(
                 Triple(MainTab.DASHBOARD, "Dashboard", "nav_tab_dashboard"),
+                Triple(MainTab.TELEGRAM, "Telegram", "nav_tab_telegram"),
+                Triple(MainTab.SMS, "SMS", "nav_tab_sms"),
                 Triple(MainTab.MESSAGES, "Messages", "nav_tab_messages"),
-                Triple(MainTab.BLOCKED_LOG, "Blocked Log", "nav_tab_blocked_log"),
+                Triple(MainTab.BLOCKED_LOG, "Blocked", "nav_tab_blocked_log"),
                 Triple(MainTab.SETTINGS, "Settings", "nav_tab_settings"),
             ),
             MainTab.entries.map { Triple(it, it.label, it.testTag) },
@@ -464,6 +473,28 @@ class ShieldAppTest {
 
     @Test
     fun switchesToMessagesTabAndNavigatesToSmsSettingsRoutesHidingBottomBar() {
+        fakeTelegramClient.chats.add(
+            TelegramChatSummary(
+                chatId = 701L,
+                title = "Alice TG",
+                kind = TelegramChatKind.PRIVATE,
+                peerUserId = 9001L,
+                lastMessageText = "Hey from Telegram",
+                lastMessageEpochMs = 1_735_000_005_000L,
+                unreadCount = 1,
+            ),
+        )
+        fakeTelegramClient.messagesByChat[701L] = mutableListOf(
+            TelegramChatMessage(
+                id = 11L,
+                chatId = 701L,
+                senderName = "Alice TG",
+                senderUserId = 9001L,
+                text = "Hey from Telegram",
+                timestampEpochMs = 1_735_000_005_000L,
+                isOutgoing = false,
+            ),
+        )
         fakeSmsStore.threads.add(
             SmsThreadSummary(
                 threadId = 55L,
@@ -499,9 +530,32 @@ class ShieldAppTest {
                 }
             }
 
-            // Switch to Messages tab
-            composeRule.onNodeWithTag(MainTab.MESSAGES.testTag).performClick()
-            composeRule.onNodeWithTag(MainTab.MESSAGES.testTag).assertIsSelected()
+            // Default 5-tab Separate layout: Telegram & SMS visible, combined Messages hidden
+            composeRule.onNodeWithTag(MainTab.TELEGRAM.testTag).assertIsDisplayed()
+            composeRule.onNodeWithTag(MainTab.SMS.testTag).assertIsDisplayed()
+            assertEquals(
+                0,
+                composeRule.onAllNodesWithTag(MainTab.MESSAGES.testTag).fetchSemanticsNodes().size,
+            )
+
+            // Switch to Telegram tab and open TelegramChatRoute -> bottom bar hidden
+            composeRule.onNodeWithTag(MainTab.TELEGRAM.testTag).performClick()
+            composeRule.onNodeWithTag(MainTab.TELEGRAM.testTag).assertIsSelected()
+            composeRule.onNodeWithText("Alice TG").assertIsDisplayed()
+
+            composeRule.onNodeWithTag("tg_chat_row_701").performClick()
+            composeRule.onNodeWithTag("btn_tg_chat_back").assertIsDisplayed()
+            composeRule.onNodeWithText("Hey from Telegram").assertIsDisplayed()
+            assertEquals(
+                0,
+                composeRule.onAllNodesWithTag(MainTab.TELEGRAM.testTag).fetchSemanticsNodes().size,
+            )
+            composeRule.onNodeWithTag("btn_tg_chat_back").performClick()
+            composeRule.onNodeWithTag(MainTab.TELEGRAM.testTag).assertIsDisplayed().assertIsSelected()
+
+            // Switch to SMS tab -> SmsInboxRoute
+            composeRule.onNodeWithTag(MainTab.SMS.testTag).performClick()
+            composeRule.onNodeWithTag(MainTab.SMS.testTag).assertIsSelected()
             composeRule.onNodeWithText("Alex Neighbor").assertIsDisplayed()
 
             // Open SMS thread -> bottom bar hidden
@@ -509,10 +563,10 @@ class ShieldAppTest {
             composeRule.onNodeWithTag("btn_sms_thread_back").assertIsDisplayed()
             assertEquals(
                 0,
-                composeRule.onAllNodesWithTag(MainTab.MESSAGES.testTag).fetchSemanticsNodes().size,
+                composeRule.onAllNodesWithTag(MainTab.SMS.testTag).fetchSemanticsNodes().size,
             )
             composeRule.onNodeWithTag("btn_sms_thread_back").performClick()
-            composeRule.onNodeWithTag(MainTab.MESSAGES.testTag).assertIsDisplayed().assertIsSelected()
+            composeRule.onNodeWithTag(MainTab.SMS.testTag).assertIsDisplayed().assertIsSelected()
 
             // Switch to Settings -> open sms_filter_rules -> bottom bar hidden
             composeRule.onNodeWithTag(MainTab.SETTINGS.testTag).performClick()
@@ -534,6 +588,112 @@ class ShieldAppTest {
             )
             composeRule.onNodeWithTag("btn_blocked_sms_back").performClick()
             composeRule.onNodeWithTag(MainTab.SETTINGS.testTag).assertIsDisplayed().assertIsSelected()
+        } finally {
+            onboardedContainer.close()
+        }
+    }
+
+    @Test
+    fun togglingUnifiedInboxInSettingsSwitchesBetweenSeparateAndCombinedTabsWithoutCrashing() {
+        fakeTelegramClient.chats.add(
+            TelegramChatSummary(
+                chatId = 701L,
+                title = "Alice TG",
+                kind = TelegramChatKind.PRIVATE,
+                peerUserId = 9001L,
+                lastMessageText = "Unified TG message",
+                lastMessageEpochMs = 1_735_000_005_000L,
+            ),
+        )
+        fakeTelegramClient.messagesByChat[701L] = mutableListOf(
+            TelegramChatMessage(
+                id = 11L,
+                chatId = 701L,
+                senderName = "Alice TG",
+                senderUserId = 9001L,
+                text = "Unified TG message",
+                timestampEpochMs = 1_735_000_005_000L,
+                isOutgoing = false,
+            ),
+        )
+        fakeSmsStore.threads.add(
+            SmsThreadSummary(
+                threadId = 55L,
+                address = "+15550100",
+                displayName = "Alex Neighbor",
+                snippet = "Unified SMS message",
+                dateEpochMs = 1_735_000_000_000L,
+            ),
+        )
+
+        val onboardedSettings = InMemorySettingsRepository(
+            ShieldSettings(onboardingCompleted = true, unifiedInboxEnabled = false),
+        )
+        val onboardedContainer = createContainerWith(onboardedSettings)
+        try {
+            fakeTelegramClient.authStateFlow.value = AuthState.Ready(fakeTelegramClient.currentUser)
+
+            composeRule.setContent {
+                TgSpamShieldTheme {
+                    ShieldApp(container = onboardedContainer)
+                }
+            }
+
+            // Initially 5-tab Separate layout
+            composeRule.onNodeWithTag(MainTab.TELEGRAM.testTag).assertIsDisplayed()
+            composeRule.onNodeWithTag(MainTab.SMS.testTag).assertIsDisplayed()
+            assertEquals(
+                0,
+                composeRule.onAllNodesWithTag(MainTab.MESSAGES.testTag).fetchSemanticsNodes().size,
+            )
+
+            // Toggle switch_unified_inbox ON in Settings
+            composeRule.onNodeWithTag(MainTab.SETTINGS.testTag).performClick()
+            composeRule.onNodeWithTag("switch_unified_inbox")
+                .performScrollTo()
+                .assertIsOff()
+                .performClick()
+
+            assertTrue(onboardedSettings.settings.value.unifiedInboxEnabled)
+            composeRule.onNodeWithTag("switch_unified_inbox").assertIsOn()
+
+            // Bottom bar switches to 4-tab Combined layout cleanly
+            composeRule.onNodeWithTag(MainTab.MESSAGES.testTag).assertIsDisplayed()
+            assertEquals(
+                0,
+                composeRule.onAllNodesWithTag(MainTab.TELEGRAM.testTag).fetchSemanticsNodes().size,
+            )
+            assertEquals(
+                0,
+                composeRule.onAllNodesWithTag(MainTab.SMS.testTag).fetchSemanticsNodes().size,
+            )
+
+            // Combined Messages tab renders both sources and opens TelegramChatRoute
+            composeRule.onNodeWithTag(MainTab.MESSAGES.testTag).performClick()
+            composeRule.onNodeWithTag(MainTab.MESSAGES.testTag).assertIsSelected()
+            composeRule.onNodeWithText("Alice TG").assertIsDisplayed()
+            composeRule.onNodeWithText("Alex Neighbor").assertIsDisplayed()
+
+            composeRule.onNodeWithTag("unified_row_tg:701").performClick()
+            composeRule.onNodeWithTag("btn_tg_chat_back").assertIsDisplayed()
+            composeRule.onNodeWithText("Unified TG message").assertIsDisplayed()
+            composeRule.onNodeWithTag("btn_tg_chat_back").performClick()
+            composeRule.onNodeWithTag(MainTab.MESSAGES.testTag).assertIsDisplayed().assertIsSelected()
+
+            // Toggle switch_unified_inbox OFF -> restores 5-tab Separate layout
+            composeRule.onNodeWithTag(MainTab.SETTINGS.testTag).performClick()
+            composeRule.onNodeWithTag("switch_unified_inbox")
+                .performScrollTo()
+                .assertIsOn()
+                .performClick()
+
+            assertFalse(onboardedSettings.settings.value.unifiedInboxEnabled)
+            composeRule.onNodeWithTag(MainTab.TELEGRAM.testTag).assertIsDisplayed()
+            composeRule.onNodeWithTag(MainTab.SMS.testTag).assertIsDisplayed()
+            assertEquals(
+                0,
+                composeRule.onAllNodesWithTag(MainTab.MESSAGES.testTag).fetchSemanticsNodes().size,
+            )
         } finally {
             onboardedContainer.close()
         }
@@ -614,6 +774,84 @@ class ShieldAppTest {
         assertNull(parseSmsDeepLink(null))
         assertNull(parseSmsDeepLink(Intent(Intent.ACTION_MAIN)))
         assertNull(parseSmsDeepLink(Intent(Intent.ACTION_VIEW, Uri.parse("https://example.com"))))
+    }
+
+    @Test
+    fun shieldAppConsumesPendingTelegramDeepLinkAndOpensChat() {
+        fakeTelegramClient.messagesByChat[707L] = mutableListOf(
+            TelegramChatMessage(
+                id = 1L,
+                chatId = 707L,
+                senderName = "Bob TG",
+                senderUserId = 9002L,
+                text = "Deep linked Telegram",
+                timestampEpochMs = 1_735_000_000_000L,
+                isOutgoing = false,
+            ),
+        )
+        val onboardedSettings = InMemorySettingsRepository(
+            ShieldSettings(onboardingCompleted = true),
+        )
+        val onboardedContainer = createContainerWith(onboardedSettings)
+        var consumed = 0
+        try {
+            fakeTelegramClient.authStateFlow.value = AuthState.Ready(fakeTelegramClient.currentUser)
+
+            composeRule.setContent {
+                TgSpamShieldTheme {
+                    ShieldApp(
+                        container = onboardedContainer,
+                        pendingTelegramDeepLink = TelegramDeepLink(
+                            chatId = 707L,
+                            title = "Bob TG",
+                            peerUserId = 9002L,
+                        ),
+                        onConsumeTelegramDeepLink = { consumed += 1 },
+                    )
+                }
+            }
+
+            composeRule.onNodeWithText("Bob TG").assertIsDisplayed()
+            composeRule.onNodeWithText("Deep linked Telegram").assertIsDisplayed()
+            composeRule.onNodeWithTag("btn_tg_chat_back").assertIsDisplayed()
+            assertEquals(
+                0,
+                composeRule.onAllNodesWithTag(MainTab.DASHBOARD.testTag).fetchSemanticsNodes().size,
+            )
+            assertEquals(1, consumed)
+        } finally {
+            onboardedContainer.close()
+        }
+    }
+
+    @Test
+    fun parseTelegramDeepLinkParsesExtrasAndIgnoresInvalidOrUnrelated() {
+        val dmIntent = Intent().apply {
+            putExtra(AndroidAllowedMessageNotifier.EXTRA_OPEN_TG_CHAT_ID, 707L)
+            putExtra(AndroidAllowedMessageNotifier.EXTRA_OPEN_TG_TITLE, "  Bob TG  ")
+            putExtra(AndroidAllowedMessageNotifier.EXTRA_OPEN_TG_PEER_ID, 9002L)
+        }
+        assertEquals(
+            TelegramDeepLink(chatId = 707L, title = "Bob TG", peerUserId = 9002L),
+            parseTelegramDeepLink(dmIntent),
+        )
+
+        val groupIntent = Intent().apply {
+            putExtra(AndroidAllowedMessageNotifier.EXTRA_OPEN_TG_CHAT_ID, -100123456L)
+            putExtra(AndroidAllowedMessageNotifier.EXTRA_OPEN_TG_TITLE, "Group Chat")
+        }
+        assertEquals(
+            TelegramDeepLink(chatId = -100123456L, title = "Group Chat", peerUserId = null),
+            parseTelegramDeepLink(groupIntent),
+        )
+
+        val zeroChatIntent = Intent().apply {
+            putExtra(AndroidAllowedMessageNotifier.EXTRA_OPEN_TG_CHAT_ID, 0L)
+            putExtra(AndroidAllowedMessageNotifier.EXTRA_OPEN_TG_TITLE, "Invalid")
+        }
+        assertNull(parseTelegramDeepLink(zeroChatIntent))
+        assertNull(parseTelegramDeepLink(null))
+        assertNull(parseTelegramDeepLink(Intent(Intent.ACTION_MAIN)))
     }
 
     private fun createContainerWith(

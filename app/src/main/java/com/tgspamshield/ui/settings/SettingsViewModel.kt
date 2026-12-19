@@ -191,6 +191,14 @@ class SettingsViewModel(
         }
     }
 
+    fun setUnifiedInboxEnabled(enabled: Boolean) {
+        viewModelScope.launch {
+            runSettingsAction {
+                settingsRepository.setUnifiedInboxEnabled(enabled)
+            }
+        }
+    }
+
     fun enableContactsOnlyInvitePrivacy() {
         if (localState.value.isUpdatingInvitePrivacy) return
         viewModelScope.launch {

@@ -6,6 +6,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.List
+import androidx.compose.material.icons.automirrored.filled.Send
 import androidx.compose.material.icons.filled.Email
 import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.filled.Settings
@@ -36,10 +37,13 @@ import androidx.navigation.compose.rememberNavController
 import androidx.navigation.navArgument
 import com.tgspamshield.data.telegram.AuthState
 import com.tgspamshield.di.AppContainer
+import com.tgspamshield.domain.messaging.TelegramChatKind
 import com.tgspamshield.ui.auth.AuthOnboardingRoute
 import com.tgspamshield.ui.auth.AuthViewModel
 import com.tgspamshield.ui.dashboard.DashboardRoute
 import com.tgspamshield.ui.dashboard.DashboardViewModel
+import com.tgspamshield.ui.inbox.UnifiedInboxRoute
+import com.tgspamshield.ui.inbox.UnifiedInboxViewModel
 import com.tgspamshield.ui.log.BlockedLogRoute
 import com.tgspamshield.ui.log.BlockedLogViewModel
 import com.tgspamshield.ui.settings.BlockedSmsSendersRoute
@@ -52,6 +56,10 @@ import com.tgspamshield.ui.sms.SmsInboxRoute
 import com.tgspamshield.ui.sms.SmsInboxViewModel
 import com.tgspamshield.ui.sms.SmsThreadRoute
 import com.tgspamshield.ui.sms.SmsThreadViewModel
+import com.tgspamshield.ui.telegram.TelegramChatRoute
+import com.tgspamshield.ui.telegram.TelegramChatViewModel
+import com.tgspamshield.ui.telegram.TelegramInboxRoute
+import com.tgspamshield.ui.telegram.TelegramInboxViewModel
 
 data class SmsDeepLink(
     val threadId: Long = 0L,
@@ -59,10 +67,18 @@ data class SmsDeepLink(
     val draft: String = "",
 )
 
+data class TelegramDeepLink(
+    val chatId: Long,
+    val title: String = "",
+    val peerUserId: Long? = null,
+)
+
 enum class MainTab(val label: String, val testTag: String) {
     DASHBOARD("Dashboard", "nav_tab_dashboard"),
+    TELEGRAM("Telegram", "nav_tab_telegram"),
+    SMS("SMS", "nav_tab_sms"),
     MESSAGES("Messages", "nav_tab_messages"),
-    BLOCKED_LOG("Blocked Log", "nav_tab_blocked_log"),
+    BLOCKED_LOG("Blocked", "nav_tab_blocked_log"),
     SETTINGS("Settings", "nav_tab_settings"),
 }
 
@@ -70,6 +86,8 @@ private const val LOCAL_ALLOWLIST_ROUTE = "local_allowlist"
 private const val SMS_FILTER_RULES_ROUTE = "sms_filter_rules"
 private const val BLOCKED_SMS_SENDERS_ROUTE = "blocked_sms_senders"
 private const val SMS_THREAD_ROUTE_PATTERN = "sms_thread/{threadId}?address={address}&draft={draft}"
+private const val TELEGRAM_CHAT_ROUTE_PATTERN =
+    "telegram_chat/{chatId}?title={title}&kind={kind}&peerUserId={peerUserId}"
 
 internal fun smsThreadRoute(
     threadId: Long,
@@ -77,9 +95,22 @@ internal fun smsThreadRoute(
     draft: String = "",
 ): String = "sms_thread/$threadId?address=${Uri.encode(address)}&draft=${Uri.encode(draft)}"
 
+internal fun telegramChatRoute(
+    chatId: Long,
+    title: String = "",
+    kind: TelegramChatKind = TelegramChatKind.PRIVATE,
+    peerUserId: Long? = null,
+): String {
+    val encodedTitle = Uri.encode(title)
+    val peerIdArg = peerUserId?.takeIf { it > 0L } ?: -1L
+    return "telegram_chat/$chatId?title=$encodedTitle&kind=${kind.name}&peerUserId=$peerIdArg"
+}
+
 private val MainTab.navRoute: String
     get() = when (this) {
         MainTab.DASHBOARD -> "dashboard"
+        MainTab.TELEGRAM -> "telegram"
+        MainTab.SMS -> "sms"
         MainTab.MESSAGES -> "messages"
         MainTab.BLOCKED_LOG -> "blocked_log"
         MainTab.SETTINGS -> "settings"
@@ -90,6 +121,8 @@ private val TOP_LEVEL_ROUTES: Set<String> = MainTab.entries.map { it.navRoute }.
 private val MainTab.icon: ImageVector
     get() = when (this) {
         MainTab.DASHBOARD -> Icons.Default.Home
+        MainTab.TELEGRAM -> Icons.AutoMirrored.Filled.Send
+        MainTab.SMS -> Icons.Default.Email
         MainTab.MESSAGES -> Icons.Default.Email
         MainTab.BLOCKED_LOG -> Icons.AutoMirrored.Filled.List
         MainTab.SETTINGS -> Icons.Default.Settings
@@ -101,6 +134,8 @@ fun ShieldApp(
     modifier: Modifier = Modifier,
     pendingSmsDeepLink: SmsDeepLink? = null,
     onConsumeSmsDeepLink: () -> Unit = {},
+    pendingTelegramDeepLink: TelegramDeepLink? = null,
+    onConsumeTelegramDeepLink: () -> Unit = {},
 ) {
     LaunchedEffect(container.telegramClient) {
         container.telegramClient.initialize()
@@ -140,8 +175,11 @@ fun ShieldApp(
             MainShell(
                 container = container,
                 shellGeneration = shellGeneration,
+                unifiedInboxEnabled = settings.unifiedInboxEnabled,
                 pendingSmsDeepLink = pendingSmsDeepLink,
                 onConsumeSmsDeepLink = onConsumeSmsDeepLink,
+                pendingTelegramDeepLink = pendingTelegramDeepLink,
+                onConsumeTelegramDeepLink = onConsumeTelegramDeepLink,
                 modifier = modifier,
             )
         }
@@ -152,8 +190,11 @@ fun ShieldApp(
 private fun MainShell(
     container: AppContainer,
     shellGeneration: Int,
+    unifiedInboxEnabled: Boolean,
     pendingSmsDeepLink: SmsDeepLink?,
     onConsumeSmsDeepLink: () -> Unit,
+    pendingTelegramDeepLink: TelegramDeepLink?,
+    onConsumeTelegramDeepLink: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val navController = rememberNavController()
@@ -162,6 +203,23 @@ private fun MainShell(
     val currentRoute = navBackStackEntry?.destination?.route ?: MainTab.DASHBOARD.navRoute
     val showBottomBar = currentRoute in TOP_LEVEL_ROUTES
 
+    val visibleTabs = if (unifiedInboxEnabled) {
+        listOf(
+            MainTab.DASHBOARD,
+            MainTab.MESSAGES,
+            MainTab.BLOCKED_LOG,
+            MainTab.SETTINGS,
+        )
+    } else {
+        listOf(
+            MainTab.DASHBOARD,
+            MainTab.TELEGRAM,
+            MainTab.SMS,
+            MainTab.BLOCKED_LOG,
+            MainTab.SETTINGS,
+        )
+    }
+
     LaunchedEffect(pendingSmsDeepLink, hasNavGraph) {
         if (!hasNavGraph) return@LaunchedEffect
         val link = pendingSmsDeepLink ?: return@LaunchedEffect
@@ -169,6 +227,22 @@ private fun MainShell(
             launchSingleTop = true
         }
         onConsumeSmsDeepLink()
+    }
+
+    LaunchedEffect(pendingTelegramDeepLink, hasNavGraph) {
+        if (!hasNavGraph) return@LaunchedEffect
+        val link = pendingTelegramDeepLink ?: return@LaunchedEffect
+        navController.navigate(
+            telegramChatRoute(
+                chatId = link.chatId,
+                title = link.title,
+                kind = TelegramChatKind.PRIVATE,
+                peerUserId = link.peerUserId,
+            ),
+        ) {
+            launchSingleTop = true
+        }
+        onConsumeTelegramDeepLink()
     }
 
     val settingsViewModel: SettingsViewModel = viewModel(
@@ -195,7 +269,7 @@ private fun MainShell(
         bottomBar = {
             if (showBottomBar) {
                 NavigationBar {
-                    MainTab.entries.forEach { tab ->
+                    visibleTabs.forEach { tab ->
                         val selected = currentRoute == tab.navRoute
                         NavigationBarItem(
                             selected = selected,
@@ -216,7 +290,7 @@ private fun MainShell(
                                     contentDescription = tab.label,
                                 )
                             },
-                            label = { Text(text = tab.label) },
+                            label = { Text(text = tab.label, maxLines = 1) },
                             modifier = Modifier.testTag(tab.testTag),
                         )
                     }
@@ -244,7 +318,31 @@ private fun MainShell(
                 DashboardRoute(viewModel = dashboardViewModel)
             }
 
-            composable(MainTab.MESSAGES.navRoute) {
+            composable(MainTab.TELEGRAM.navRoute) {
+                val telegramInboxViewModel: TelegramInboxViewModel = viewModel(
+                    key = "tg_inbox_vm_$shellGeneration",
+                    factory = TelegramInboxViewModel.factory(
+                        telegramClient = container.telegramClient,
+                    ),
+                )
+                TelegramInboxRoute(
+                    viewModel = telegramInboxViewModel,
+                    onOpenChat = { chat ->
+                        navController.navigate(
+                            telegramChatRoute(
+                                chatId = chat.chatId,
+                                title = chat.title,
+                                kind = chat.kind,
+                                peerUserId = chat.peerUserId,
+                            ),
+                        ) {
+                            launchSingleTop = true
+                        }
+                    },
+                )
+            }
+
+            composable(MainTab.SMS.navRoute) {
                 val smsInboxViewModel: SmsInboxViewModel = viewModel(
                     key = "sms_inbox_vm_$shellGeneration",
                     factory = SmsInboxViewModel.factory(smsStore = container.smsStore),
@@ -256,6 +354,80 @@ private fun MainShell(
                             launchSingleTop = true
                         }
                     },
+                )
+            }
+
+            composable(MainTab.MESSAGES.navRoute) {
+                val unifiedInboxViewModel: UnifiedInboxViewModel = viewModel(
+                    key = "unified_inbox_vm_$shellGeneration",
+                    factory = UnifiedInboxViewModel.factory(
+                        telegramClient = container.telegramClient,
+                        smsStore = container.smsStore,
+                    ),
+                )
+                UnifiedInboxRoute(
+                    viewModel = unifiedInboxViewModel,
+                    onOpenTelegramChat = { chatId, title, kind, peerUserId ->
+                        navController.navigate(
+                            telegramChatRoute(
+                                chatId = chatId,
+                                title = title,
+                                kind = kind,
+                                peerUserId = peerUserId,
+                            ),
+                        ) {
+                            launchSingleTop = true
+                        }
+                    },
+                    onOpenSmsThread = { threadId, address ->
+                        navController.navigate(smsThreadRoute(threadId, address)) {
+                            launchSingleTop = true
+                        }
+                    },
+                )
+            }
+
+            composable(
+                route = TELEGRAM_CHAT_ROUTE_PATTERN,
+                arguments = listOf(
+                    navArgument("chatId") {
+                        type = NavType.LongType
+                    },
+                    navArgument("title") {
+                        type = NavType.StringType
+                        defaultValue = ""
+                    },
+                    navArgument("kind") {
+                        type = NavType.StringType
+                        defaultValue = TelegramChatKind.PRIVATE.name
+                    },
+                    navArgument("peerUserId") {
+                        type = NavType.LongType
+                        defaultValue = -1L
+                    },
+                ),
+            ) { backStackEntry ->
+                val chatId = backStackEntry.arguments?.getLong("chatId") ?: 0L
+                val title = backStackEntry.arguments?.getString("title").orEmpty()
+                val kindName = backStackEntry.arguments?.getString("kind")
+                    ?: TelegramChatKind.PRIVATE.name
+                val kind = TelegramChatKind.entries.firstOrNull { it.name == kindName }
+                    ?: TelegramChatKind.PRIVATE
+                val peerUserId = backStackEntry.arguments?.getLong("peerUserId")
+                    ?.takeIf { it > 0L }
+                val telegramChatViewModel: TelegramChatViewModel = viewModel(
+                    key = "tg_chat_${chatId}_${backStackEntry.id}",
+                    factory = TelegramChatViewModel.factory(
+                        telegramClient = container.telegramClient,
+                        chatId = chatId,
+                        title = title,
+                        kind = kind,
+                        peerUserId = peerUserId,
+                    ),
+                )
+                TelegramChatRoute(
+                    viewModel = telegramChatViewModel,
+                    onBack = { navController.popBackStack() },
                 )
             }
 
