@@ -45,6 +45,7 @@ import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
@@ -52,6 +53,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -556,22 +558,20 @@ private fun TelegramMessageBubble(
             )
         }
 
-        Surface(
-            color = containerColor,
-            contentColor = contentColor,
-            shape = bubbleShape,
+        Box(
             modifier = Modifier
                 .widthIn(max = 300.dp)
-                .clip(bubbleShape)
+                .background(color = containerColor, shape = bubbleShape)
                 .combinedClickable(
                     onClick = { onOpenMessageActions(message) },
                     onLongClick = { onOpenMessageActions(message) },
                 ),
         ) {
-            Column(
-                modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
-                verticalArrangement = Arrangement.spacedBy(6.dp),
-            ) {
+            CompositionLocalProvider(LocalContentColor provides contentColor) {
+                Column(
+                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
                 val replyPreview = message.replyPreview
                 if (replyPreview != null) {
                     Surface(
@@ -770,14 +770,15 @@ private fun TelegramMessageBubble(
                     }
                 }
 
-                if (message.timestampEpochMs > 0L) {
-                    Text(
-                        text = formatTgMessageTimestamp(message.timestampEpochMs),
-                        style = MaterialTheme.typography.labelSmall,
-                        fontWeight = FontWeight.Normal,
-                        color = contentColor.copy(alpha = 0.75f),
-                        modifier = Modifier.align(Alignment.End),
-                    )
+                    if (message.timestampEpochMs > 0L) {
+                        Text(
+                            text = formatTgMessageTimestamp(message.timestampEpochMs),
+                            style = MaterialTheme.typography.labelSmall,
+                            fontWeight = FontWeight.Normal,
+                            color = contentColor.copy(alpha = 0.75f),
+                            modifier = Modifier.align(Alignment.End),
+                        )
+                    }
                 }
             }
         }
