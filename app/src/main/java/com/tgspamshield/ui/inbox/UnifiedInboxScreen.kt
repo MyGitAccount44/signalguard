@@ -9,6 +9,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -16,6 +17,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Refresh
@@ -59,13 +61,9 @@ import com.tgspamshield.domain.messaging.MessageSource
 import com.tgspamshield.domain.messaging.TelegramChatKind
 import com.tgspamshield.domain.messaging.UnifiedConversation
 import com.tgspamshield.sms.DefaultSmsRoleHelper
-import java.time.Instant
-import java.time.ZoneId
-import java.time.format.DateTimeFormatter
-import java.util.Locale
-
-private val CONVERSATION_TIMESTAMP_FORMATTER: DateTimeFormatter =
-    DateTimeFormatter.ofPattern("MMM d · HH:mm", Locale.getDefault())
+import com.tgspamshield.ui.common.ConversationAvatar
+import com.tgspamshield.ui.common.InboxSearchBar
+import com.tgspamshield.ui.common.formatRelativeTimestamp
 
 private val TELEGRAM_BADGE_BG = Color(0xFF38BDF8)
 private val TELEGRAM_BADGE_TEXT = Color(0xFF0F172A)
@@ -141,6 +139,20 @@ fun UnifiedInboxContent(
     onDismissError: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
+    var searchQuery by remember { mutableStateOf("") }
+    val trimmedQuery = searchQuery.trim()
+    val displayedItems = remember(uiState.items, trimmedQuery) {
+        if (trimmedQuery.isEmpty()) {
+            uiState.items
+        } else {
+            uiState.items.filter { item ->
+                item.title.contains(trimmedQuery, ignoreCase = true) ||
+                    (item.smsAddress?.contains(trimmedQuery, ignoreCase = true) == true) ||
+                    item.snippet.contains(trimmedQuery, ignoreCase = true)
+            }
+        }
+    }
+
     Scaffold(
         modifier = modifier.fillMaxSize(),
         topBar = {
@@ -165,6 +177,13 @@ fun UnifiedInboxContent(
                 .fillMaxSize()
                 .padding(innerPadding),
         ) {
+            InboxSearchBar(
+                query = searchQuery,
+                onQueryChange = { searchQuery = it },
+                placeholder = "Search messages",
+                modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp),
+            )
+
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -265,11 +284,18 @@ fun UnifiedInboxContent(
                     }
                 }
 
-                !uiState.isLoading && uiState.items.isEmpty() -> {
-                    UnifiedInboxEmptyState(
-                        selectedFilter = uiState.selectedFilter,
-                        modifier = Modifier.fillMaxSize(),
-                    )
+                !uiState.isLoading && displayedItems.isEmpty() -> {
+                    if (trimmedQuery.isNotEmpty()) {
+                        UnifiedSearchEmptyState(
+                            query = trimmedQuery,
+                            modifier = Modifier.fillMaxSize(),
+                        )
+                    } else {
+                        UnifiedInboxEmptyState(
+                            selectedFilter = uiState.selectedFilter,
+                            modifier = Modifier.fillMaxSize(),
+                        )
+                    }
                 }
 
                 else -> {
@@ -278,7 +304,7 @@ fun UnifiedInboxContent(
                         contentPadding = PaddingValues(bottom = 24.dp),
                     ) {
                         itemsIndexed(
-                            items = uiState.items,
+                            items = displayedItems,
                             key = { _, item -> item.key },
                         ) { index, item ->
                             UnifiedConversationRow(
@@ -302,8 +328,11 @@ fun UnifiedInboxContent(
                                     }
                                 },
                             )
-                            if (index < uiState.items.lastIndex) {
-                                HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp))
+                            if (index < displayedItems.lastIndex) {
+                                HorizontalDivider(
+                                    modifier = Modifier.padding(start = 74.dp, end = 16.dp),
+                                    color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f),
+                                )
                             }
                         }
                     }
@@ -320,11 +349,7 @@ private fun UnifiedConversationRow(
     modifier: Modifier = Modifier,
 ) {
     val hasUnread = item.unreadCount > 0
-    val formattedDate = if (item.timestampEpochMs > 0L) {
-        formatConversationTimestamp(item.timestampEpochMs)
-    } else {
-        ""
-    }
+    val formattedDate = formatRelativeTimestamp(item.timestampEpochMs)
 
     Row(
         modifier = modifier
@@ -334,30 +359,53 @@ private fun UnifiedConversationRow(
             .padding(horizontal = 16.dp, vertical = 12.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
+        ConversationAvatar(
+            title = item.title,
+            source = item.source,
+        )
+        Spacer(modifier = Modifier.width(12.dp))
+
         Column(
             modifier = Modifier.weight(1f),
             verticalArrangement = Arrangement.spacedBy(4.dp),
         ) {
             Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
             ) {
                 Text(
                     text = item.title,
                     style = MaterialTheme.typography.titleMedium,
-                    fontWeight = if (hasUnread) FontWeight.Bold else FontWeight.Medium,
+                    fontWeight = if (hasUnread) FontWeight.ExtraBold else FontWeight.SemiBold,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier
-                        .weight(1f)
-                        .padding(end = 8.dp),
+                    modifier = Modifier.weight(1f, fill = false),
                 )
 
                 SourceBadgePill(source = item.source)
+            }
 
+            Text(
+                text = item.snippet,
+                style = MaterialTheme.typography.bodyMedium,
+                fontWeight = if (hasUnread) FontWeight.SemiBold else FontWeight.Normal,
+                color = if (hasUnread) {
+                    MaterialTheme.colorScheme.onSurface
+                } else {
+                    MaterialTheme.colorScheme.onSurfaceVariant
+                },
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
+
+        if (formattedDate.isNotEmpty() || hasUnread) {
+            Spacer(modifier = Modifier.width(12.dp))
+            Column(
+                horizontalAlignment = Alignment.End,
+                verticalArrangement = Arrangement.spacedBy(4.dp),
+            ) {
                 if (formattedDate.isNotEmpty()) {
-                    Spacer(modifier = Modifier.width(8.dp))
                     Text(
                         text = formattedDate,
                         style = MaterialTheme.typography.labelSmall,
@@ -369,40 +417,24 @@ private fun UnifiedConversationRow(
                         },
                     )
                 }
-            }
-
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Text(
-                    text = item.snippet,
-                    style = MaterialTheme.typography.bodyMedium,
-                    fontWeight = if (hasUnread) FontWeight.SemiBold else FontWeight.Normal,
-                    color = if (hasUnread) {
-                        MaterialTheme.colorScheme.onSurface
-                    } else {
-                        MaterialTheme.colorScheme.onSurfaceVariant
-                    },
-                    maxLines = 2,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.weight(1f),
-                )
-
                 if (hasUnread) {
-                    Spacer(modifier = Modifier.width(8.dp))
                     Surface(
                         color = MaterialTheme.colorScheme.primary,
                         contentColor = MaterialTheme.colorScheme.onPrimary,
-                        shape = RoundedCornerShape(12.dp),
+                        shape = CircleShape,
                     ) {
-                        Text(
-                            text = item.unreadCount.toString(),
-                            style = MaterialTheme.typography.labelSmall,
-                            fontWeight = FontWeight.Bold,
-                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
-                        )
+                        Box(
+                            modifier = Modifier
+                                .defaultMinSize(minWidth = 22.dp, minHeight = 22.dp)
+                                .padding(horizontal = 6.dp, vertical = 2.dp),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Text(
+                                text = item.unreadCount.toString(),
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = FontWeight.Bold,
+                            )
+                        }
                     }
                 }
             }
@@ -431,6 +463,32 @@ private fun SourceBadgePill(
             style = MaterialTheme.typography.labelSmall,
             fontWeight = FontWeight.SemiBold,
             modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp),
+        )
+    }
+}
+
+@Composable
+private fun UnifiedSearchEmptyState(
+    query: String,
+    modifier: Modifier = Modifier,
+) {
+    Column(
+        modifier = modifier.padding(32.dp),
+        verticalArrangement = Arrangement.Center,
+        horizontalAlignment = Alignment.CenterHorizontally,
+    ) {
+        Text(
+            text = "No conversations match \"$query\"",
+            style = MaterialTheme.typography.titleMedium,
+            fontWeight = FontWeight.SemiBold,
+            textAlign = TextAlign.Center,
+        )
+        Spacer(modifier = Modifier.height(8.dp))
+        Text(
+            text = "Try a different contact name, phone number, or message keyword.",
+            style = MaterialTheme.typography.bodyMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            textAlign = TextAlign.Center,
         )
     }
 }
@@ -465,10 +523,4 @@ private fun UnifiedInboxEmptyState(
             textAlign = TextAlign.Center,
         )
     }
-}
-
-private fun formatConversationTimestamp(epochMs: Long): String {
-    return CONVERSATION_TIMESTAMP_FORMATTER
-        .withZone(ZoneId.systemDefault())
-        .format(Instant.ofEpochMilli(epochMs))
 }
