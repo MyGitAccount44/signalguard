@@ -31,7 +31,8 @@
 | M12: SMS Inbox/Composer UI & SMS Filter Rules Settings (`v0.2.0`) | `milestone-12-sms-ui` | Merged to `main` | PASS (`190/190` tests) | `PR #136` |
 | M13: TDLib Messaging Core & Unified Inbox Engine | `milestone-13-unified-core` | Merged to `main` | PASS (`203/203` tests) | `PR #149` |
 | M14: SignalGuard Rebrand, Option 3 Icon, Telegram Chat UI & Separate/Combined Inbox (`v0.3.0`) | `milestone-14-signalguard-ui` | Merged to `main` | PASS (`217/217` tests) | `PR #161` |
-| M15: TDLib Rich Media, Replies & Reactions Core | `milestone-15-media-core` | PR Open | Pending Lead | Pending |
+| M15: TDLib Rich Media, Replies & Reactions Core | `milestone-15-media-core` | Merged to `main` | PASS (`225/225` tests) | `PR #172` |
+| M16: Inline Telegram Photo Viewing/Sending, Replies & Quick Reactions (`v0.4.0`) | `milestone-16-media-ui` | PR Open | Pending Lead | Pending |
 
 ## Ticket Board
 | ID | GH Issue / PR | Milestone | Tier | Role | Summary | Status |
@@ -70,6 +71,10 @@
 | `T-1501` | `#166` / `PR #169` | M15 | `flash_lite` | `dev_worker` | Pure Kotlin rich messaging domain models (`TelegramMediaKind`, `TelegramMediaInfo`, `TelegramReplyPreview`, `TelegramReactionCount`, defaulted `TelegramChatMessage` fields) | Merged (`PR #169`) |
 | `T-1502` | `#167` / `PR #170` | M15 | `flash` | `dev_worker` | Enable `useFileDatabase=true`, extend `TelegramClient`/`TdLibClientImpl`/`TdLibMappers`/`NoOpTelegramClient`/`FakeTelegramClient` for media, replies, reactions & `UpdateMessageInteractionInfo` | Merged (`PR #170`) |
 | `T-1503` | `#168` / `PR #171` | M15 | `flash` | `qa_worker` | `TdLibClientImplTest` (+8 tests, 32/32), domain import/PII audit & Gradle QA (`225/225` tests, `assembleDebug` & `lintDebug` PASS) | Merged (`PR #171`) |
+| `T-1601` | `#173` / `PR #177` | M16 | `flash` | `dev_worker` | Zero-dependency `LocalMediaHelper` (`LocalBitmapCache`, `loadDownsampledBitmap`, `stageUriToCacheFile`) & `v0.4.0` (`versionCode=6`) bump | Merged (`PR #177`) |
+| `T-1602` | `#174` / `PR #178` | M16 | `flash` | `dev_worker` | Upgrade `TelegramChatViewModel` for deduplicated media downloads, replies, quick reactions, lightbox, pending photo & `sendMessage` | Merged (`PR #178`) |
+| `T-1603` | `#175` / `PR #179` | M16 | `flash` | `dev_worker` | Upgrade `TelegramChatScreen` for inline photos, lightbox dialog, rich media cards, quoted replies, reaction chips, action menu & composer banners | Merged (`PR #179`) |
+| `T-1604` | `#176` / `PR #181` | M16 | `flash` | `qa_worker` | Expanded `TelegramChatScreenTest` (+5 Compose UI tests), `BUG-1601` fix, domain/PII audit & Gradle QA (`230/230` tests, `assembleDebug` & `lintDebug` PASS) | Merged (`PR #181`) |
 
 ## Bug Tracker (`BUG-*` synced with GitHub Issues)
 | Bug ID | GH Issue | Milestone | Found By | Summary | Status |
@@ -87,3 +92,4 @@
 | `BUG-1201` | `#134` | M12 | `qa_worker` (`T-1205`) | `MainShell` `LaunchedEffect(pendingSmsDeepLink)` fired before `NavHost` graph attached, throwing `IllegalArgumentException` on cold-start SMS deep links; guarded on `navBackStackEntry != null` | Closed (`PR #135`) |
 | `BUG-1301` | `#146` | M13 | `qa_worker` (`T-1305`) | `TdLibClientImpl.getChats` called `mapNotNull` on `LongArray` (`TdApi.Chats.chatIds`), failing `:app:compileDebugKotlin`; replaced with `buildList` iteration | Closed (`PR #147`) |
 | `BUG-1401` | `#160` | M14 | `qa_worker` (`T-1405`) | `TelegramChatViewModel.refresh()` called `markChatRead` unconditionally triggering `chatUpdates` infinite loop/OOM, plus `ShieldAppTest`/`ShieldForegroundServiceTest` regressions | Closed (`PR #159`) |
+| `BUG-1601` | `#180` | M16 | `qa_worker` (`T-1604`) | 3 `produceState` bitmap loaders in `TelegramChatScreen.kt` triggered `ProduceStateDoesNotAssignValue` lint & risked stale state on key change; replaced with `remember(path) { mutableStateOf(...) }` + `LaunchedEffect(path)` | Closed (`PR #181`) |

@@ -1,5 +1,6 @@
 package com.tgspamshield.ui.telegram
 
+import android.graphics.Bitmap
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
@@ -11,15 +12,20 @@ import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTextInput
 import com.tgspamshield.domain.messaging.TelegramChatKind
 import com.tgspamshield.domain.messaging.TelegramChatMessage
+import com.tgspamshield.domain.messaging.TelegramMediaInfo
+import com.tgspamshield.domain.messaging.TelegramMediaKind
 import com.tgspamshield.fakes.FakeTelegramClient
 import com.tgspamshield.ui.theme.TgSpamShieldTheme
+import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
+import org.junit.Before
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
+import java.io.File
 
 @RunWith(RobolectricTestRunner::class)
 @Config(qualifiers = "w411dp-h891dp")
@@ -27,6 +33,30 @@ class TelegramChatScreenTest {
 
     @get:Rule
     val composeRule = createComposeRule()
+
+    @Before
+    fun setUp() {
+        LocalBitmapCache.clear()
+    }
+
+    @After
+    fun tearDown() {
+        LocalBitmapCache.clear()
+    }
+
+    private fun createTempPngFile(): File {
+        val file = File.createTempFile("tg_test_", ".png")
+        file.deleteOnExit()
+        val bitmap = Bitmap.createBitmap(16, 16, Bitmap.Config.ARGB_8888)
+        try {
+            file.outputStream().use { out ->
+                assertTrue(bitmap.compress(Bitmap.CompressFormat.PNG, 100, out))
+            }
+        } finally {
+            bitmap.recycle()
+        }
+        return file
+    }
 
     @Test
     fun rendersIncomingOutgoingAndMediaPlaceholderMessagesChronologically() {
@@ -216,5 +246,319 @@ class TelegramChatScreenTest {
         composeRule.onNodeWithText("Bob Builder").assertIsDisplayed()
         composeRule.onNodeWithText("Pushed the fix").assertIsDisplayed()
         composeRule.onNodeWithTag("input_tg_message").assertIsDisplayed()
+    }
+
+    @Test
+    fun inlinePhotoDownloadsRendersAndOpensDismissesLightbox() {
+        val tempFile = createTempPngFile()
+        try {
+            val fileId = 555
+            val messageId = 11L
+            val fakeClient = FakeTelegramClient().apply {
+                downloadableFiles[fileId] = tempFile.absolutePath
+                messagesByChat[701L] = mutableListOf(
+                    TelegramChatMessage(
+                        id = messageId,
+                        chatId = 701L,
+                        senderName = "Alice TG",
+                        senderUserId = 9001L,
+                        text = "[Photo]",
+                        timestampEpochMs = 1_735_000_100_000L,
+                        isOutgoing = false,
+                        isMediaPlaceholder = true,
+                        media = TelegramMediaInfo(
+                            kind = TelegramMediaKind.PHOTO,
+                            fileId = fileId,
+                            localPath = null,
+                        ),
+                    ),
+                )
+            }
+            val viewModel = TelegramChatViewModel(
+                telegramClient = fakeClient,
+                chatId = 701L,
+                title = "Alice TG",
+                kind = TelegramChatKind.PRIVATE,
+                peerUserId = 9001L,
+            )
+
+            composeRule.setContent {
+                TgSpamShieldTheme {
+                    TelegramChatRoute(
+                        viewModel = viewModel,
+                        onBack = {},
+                    )
+                }
+            }
+
+            composeRule.waitUntil(timeoutMillis = 5_000) {
+                composeRule.onAllNodesWithTag("media_photo_$messageId")
+                    .fetchSemanticsNodes().isNotEmpty()
+            }
+
+            assertTrue(fakeClient.downloadedFileIds.contains(fileId))
+            composeRule.onNodeWithTag("media_photo_$messageId")
+                .assertIsDisplayed()
+                .performClick()
+
+            composeRule.onNodeWithTag("btn_close_lightbox").assertIsDisplayed()
+            composeRule.waitUntil(timeoutMillis = 5_000) {
+                composeRule.onAllNodesWithTag("lightbox_image")
+                    .fetchSemanticsNodes().isNotEmpty()
+            }
+            composeRule.onNodeWithTag("lightbox_image").assertIsDisplayed()
+
+            composeRule.onNodeWithTag("btn_close_lightbox").performClick()
+            assertEquals(0, composeRule.onAllNodesWithTag("btn_close_lightbox").fetchSemanticsNodes().size)
+        } finally {
+            tempFile.delete()
+        }
+    }
+
+    @Test
+    fun richMediaCardsRenderVoiceNoteDurationAndDocumentFileName() {
+        val fakeClient = FakeTelegramClient().apply {
+            messagesByChat[701L] = mutableListOf(
+                TelegramChatMessage(
+                    id = 21L,
+                    chatId = 701L,
+                    senderName = "Alice TG",
+                    senderUserId = 9001L,
+                    text = "[Voice note]",
+                    timestampEpochMs = 1_735_000_100_000L,
+                    isOutgoing = false,
+                    isMediaPlaceholder = true,
+                    media = TelegramMediaInfo(
+                        kind = TelegramMediaKind.VOICE_NOTE,
+                        fileId = 201,
+                        durationSec = 12,
+                    ),
+                ),
+                TelegramChatMessage(
+                    id = 22L,
+                    chatId = 701L,
+                    senderName = "Alice TG",
+                    senderUserId = 9001L,
+                    text = "[Document]",
+                    timestampEpochMs = 1_735_000_200_000L,
+                    isOutgoing = false,
+                    isMediaPlaceholder = true,
+                    media = TelegramMediaInfo(
+                        kind = TelegramMediaKind.DOCUMENT,
+                        fileId = 202,
+                        fileName = "report.pdf",
+                    ),
+                ),
+            )
+        }
+        val viewModel = TelegramChatViewModel(
+            telegramClient = fakeClient,
+            chatId = 701L,
+            title = "Alice TG",
+            kind = TelegramChatKind.PRIVATE,
+            peerUserId = 9001L,
+        )
+
+        composeRule.setContent {
+            TgSpamShieldTheme {
+                TelegramChatRoute(
+                    viewModel = viewModel,
+                    onBack = {},
+                )
+            }
+        }
+
+        composeRule.onNodeWithTag("media_card_21", useUnmergedTree = true).assertIsDisplayed()
+        composeRule.onNodeWithText("Voice note • 0:12").assertIsDisplayed()
+        composeRule.onNodeWithTag("media_card_22", useUnmergedTree = true).assertIsDisplayed()
+        composeRule.onNodeWithText("Document • report.pdf").assertIsDisplayed()
+    }
+
+    @Test
+    fun replyingToMessageShowsComposerBannerSendsReplyAndRendersReplyPreview() {
+        val chatId = 701L
+        val targetId = 1L
+        val fakeClient = FakeTelegramClient().apply {
+            messagesByChat[chatId] = mutableListOf(
+                TelegramChatMessage(
+                    id = targetId,
+                    chatId = chatId,
+                    senderName = "Alice TG",
+                    senderUserId = 9001L,
+                    text = "Can we ship today?",
+                    timestampEpochMs = 1_735_000_100_000L,
+                    isOutgoing = false,
+                ),
+            )
+        }
+        val viewModel = TelegramChatViewModel(
+            telegramClient = fakeClient,
+            chatId = chatId,
+            title = "Alice TG",
+            kind = TelegramChatKind.PRIVATE,
+            peerUserId = 9001L,
+        )
+
+        composeRule.setContent {
+            TgSpamShieldTheme {
+                TelegramChatRoute(
+                    viewModel = viewModel,
+                    onBack = {},
+                )
+            }
+        }
+
+        composeRule.onNodeWithText("Can we ship today?").performClick()
+        composeRule.onNodeWithTag("btn_reply_message").assertIsDisplayed().performClick()
+
+        composeRule.onNodeWithTag("reply_composer_banner").assertIsDisplayed()
+        composeRule.onNodeWithText("Replying to Alice TG").assertIsDisplayed()
+
+        val replyText = "Yes, ready to ship!"
+        composeRule.onNodeWithTag("input_tg_message").performTextInput(replyText)
+        composeRule.onNodeWithTag("btn_tg_send").assertIsEnabled().performClick()
+
+        assertTrue(fakeClient.sentReplies.contains(Triple(chatId, replyText, targetId)))
+        assertEquals(0, composeRule.onAllNodesWithTag("reply_composer_banner").fetchSemanticsNodes().size)
+        composeRule.onNodeWithTag("reply_preview_2", useUnmergedTree = true).assertIsDisplayed()
+        composeRule.onNodeWithText(replyText).assertIsDisplayed()
+    }
+
+    @Test
+    fun quickEmojiReactionTogglesOnAndOff() {
+        val chatId = 701L
+        val msgId = 1L
+        val fakeClient = FakeTelegramClient().apply {
+            messagesByChat[chatId] = mutableListOf(
+                TelegramChatMessage(
+                    id = msgId,
+                    chatId = chatId,
+                    senderName = "Alice TG",
+                    senderUserId = 9001L,
+                    text = "Great progress!",
+                    timestampEpochMs = 1_735_000_100_000L,
+                    isOutgoing = false,
+                ),
+            )
+        }
+        val viewModel = TelegramChatViewModel(
+            telegramClient = fakeClient,
+            chatId = chatId,
+            title = "Alice TG",
+            kind = TelegramChatKind.PRIVATE,
+            peerUserId = 9001L,
+        )
+
+        composeRule.setContent {
+            TgSpamShieldTheme {
+                TelegramChatRoute(
+                    viewModel = viewModel,
+                    onBack = {},
+                )
+            }
+        }
+
+        composeRule.onNodeWithText("Great progress!").performClick()
+        composeRule.onNodeWithTag("quick_react_👍").assertIsDisplayed().performClick()
+
+        assertTrue(
+            fakeClient.toggledReactions.contains(
+                FakeTelegramClient.ToggledReactionRecord(
+                    chatId = chatId,
+                    messageId = msgId,
+                    emoji = "👍",
+                    currentlyChosen = false,
+                ),
+            ),
+        )
+        composeRule.waitUntil(timeoutMillis = 5_000) {
+            composeRule.onAllNodesWithTag("reaction_chip_${msgId}_👍")
+                .fetchSemanticsNodes().isNotEmpty()
+        }
+        composeRule.onNodeWithTag("reaction_chip_${msgId}_👍").assertIsDisplayed().performClick()
+
+        assertTrue(
+            fakeClient.toggledReactions.contains(
+                FakeTelegramClient.ToggledReactionRecord(
+                    chatId = chatId,
+                    messageId = msgId,
+                    emoji = "👍",
+                    currentlyChosen = true,
+                ),
+            ),
+        )
+        composeRule.waitUntil(timeoutMillis = 5_000) {
+            composeRule.onAllNodesWithTag("reaction_chip_${msgId}_👍")
+                .fetchSemanticsNodes().isEmpty()
+        }
+    }
+
+    @Test
+    fun sendingStagedPhotoWithCaptionDispatchesPhotoAndClearsBanner() {
+        val tempFile = createTempPngFile()
+        try {
+            val chatId = 701L
+            val fakeClient = FakeTelegramClient().apply {
+                messagesByChat[chatId] = mutableListOf(
+                    TelegramChatMessage(
+                        id = 1L,
+                        chatId = chatId,
+                        senderName = "Alice TG",
+                        senderUserId = 9001L,
+                        text = "Send the screenshot",
+                        timestampEpochMs = 1_735_000_100_000L,
+                        isOutgoing = false,
+                    ),
+                )
+            }
+            val viewModel = TelegramChatViewModel(
+                telegramClient = fakeClient,
+                chatId = chatId,
+                title = "Alice TG",
+                kind = TelegramChatKind.PRIVATE,
+                peerUserId = 9001L,
+            )
+
+            composeRule.setContent {
+                TgSpamShieldTheme {
+                    TelegramChatRoute(
+                        viewModel = viewModel,
+                        onBack = {},
+                    )
+                }
+            }
+
+            composeRule.onNodeWithTag("btn_tg_send").assertIsNotEnabled()
+            composeRule.runOnUiThread {
+                viewModel.attachPhoto(tempFile.absolutePath)
+            }
+
+            composeRule.onNodeWithTag("pending_photo_banner").assertIsDisplayed()
+            composeRule.onNodeWithTag("btn_tg_send").assertIsEnabled()
+
+            val caption = "Latest build screenshot"
+            composeRule.onNodeWithTag("input_tg_message").performTextInput(caption)
+            composeRule.onNodeWithTag("btn_tg_send").performClick()
+
+            assertTrue(
+                fakeClient.sentPhotos.contains(
+                    FakeTelegramClient.SentPhotoRecord(
+                        chatId = chatId,
+                        localFilePath = tempFile.absolutePath,
+                        caption = caption,
+                        replyToMessageId = null,
+                    ),
+                ),
+            )
+            assertEquals(0, composeRule.onAllNodesWithTag("pending_photo_banner").fetchSemanticsNodes().size)
+            composeRule.waitUntil(timeoutMillis = 5_000) {
+                composeRule.onAllNodesWithTag("media_photo_2")
+                    .fetchSemanticsNodes().isNotEmpty()
+            }
+            composeRule.onNodeWithTag("media_photo_2").assertIsDisplayed()
+            composeRule.onNodeWithText(caption).assertIsDisplayed()
+        } finally {
+            tempFile.delete()
+        }
     }
 }
