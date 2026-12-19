@@ -9,6 +9,7 @@ import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performTextInput
 import com.tgspamshield.domain.messaging.TelegramChatKind
 import com.tgspamshield.domain.messaging.TelegramChatSummary
 import com.tgspamshield.domain.sms.SmsThreadSummary
@@ -187,5 +188,70 @@ class UnifiedInboxScreenTest {
 
         assertEquals(0, composeRule.onAllNodesWithTag("unified_sms_setup_banner").fetchSemanticsNodes().size)
         composeRule.onNodeWithText("No messages yet").assertIsDisplayed()
+    }
+
+    @Test
+    fun searchBarFiltersCombinedTelegramAndSmsRowsAndShowsEmptyState() {
+        val fakeClient = FakeTelegramClient().apply {
+            chats.add(
+                TelegramChatSummary(
+                    chatId = 701L,
+                    title = "Alice TG",
+                    kind = TelegramChatKind.PRIVATE,
+                    peerUserId = 9001L,
+                    lastMessageText = "Telegram deployment ready",
+                    lastMessageEpochMs = 1_735_000_200_000L,
+                ),
+            )
+        }
+        val fakeSmsStore = FakeSmsStore(
+            initialThreads = listOf(
+                SmsThreadSummary(
+                    threadId = 55L,
+                    address = "+15550100",
+                    displayName = "Alex Neighbor",
+                    snippet = "Pickup at noon",
+                    dateEpochMs = 1_735_000_100_000L,
+                    unreadCount = 0,
+                ),
+            ),
+        )
+        val viewModel = UnifiedInboxViewModel(
+            telegramClient = fakeClient,
+            smsStore = fakeSmsStore,
+        )
+
+        composeRule.setContent {
+            TgSpamShieldTheme {
+                UnifiedInboxRoute(
+                    viewModel = viewModel,
+                    onOpenTelegramChat = { _, _, _, _ -> },
+                    onOpenSmsThread = { _, _ -> },
+                )
+            }
+        }
+
+        // Matches Telegram item by title
+        composeRule.onNodeWithTag("inbox_search_field").performTextInput("alice")
+        composeRule.onNodeWithTag("unified_row_tg:701").assertIsDisplayed()
+        assertEquals(0, composeRule.onAllNodesWithTag("unified_row_sms:55").fetchSemanticsNodes().size)
+
+        // Matches SMS item by address
+        composeRule.onNodeWithTag("btn_clear_inbox_search").performClick()
+        composeRule.onNodeWithTag("inbox_search_field").performTextInput("0100")
+        assertEquals(0, composeRule.onAllNodesWithTag("unified_row_tg:701").fetchSemanticsNodes().size)
+        composeRule.onNodeWithTag("unified_row_sms:55").assertIsDisplayed()
+
+        // Empty state when query matches neither source
+        composeRule.onNodeWithTag("btn_clear_inbox_search").performClick()
+        composeRule.onNodeWithTag("inbox_search_field").performTextInput("unmatched")
+        assertEquals(0, composeRule.onAllNodesWithTag("unified_row_tg:701").fetchSemanticsNodes().size)
+        assertEquals(0, composeRule.onAllNodesWithTag("unified_row_sms:55").fetchSemanticsNodes().size)
+        composeRule.onNodeWithText("No conversations match \"unmatched\"").assertIsDisplayed()
+
+        // Clearing search restores both Telegram and SMS rows
+        composeRule.onNodeWithTag("btn_clear_inbox_search").performClick()
+        composeRule.onNodeWithTag("unified_row_tg:701").assertIsDisplayed()
+        composeRule.onNodeWithTag("unified_row_sms:55").assertIsDisplayed()
     }
 }
