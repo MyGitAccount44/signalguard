@@ -250,8 +250,10 @@ class TdLibClientImpl(
         if (chatIds == null || chatIds.isEmpty()) {
             return emptyList()
         }
-        return chatIds.mapNotNull { chatId ->
-            getOrFetchChat(chatId)?.toTelegramChatSummary()
+        return buildList {
+            for (chatId in chatIds) {
+                getOrFetchChat(chatId)?.toTelegramChatSummary()?.let(::add)
+            }
         }.sortedWith(
             compareByDescending<TelegramChatSummary> { it.lastMessageEpochMs }
                 .thenBy { it.chatId },
