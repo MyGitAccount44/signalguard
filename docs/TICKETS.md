@@ -84,7 +84,7 @@
 | `T-1801` | `#192` / `PR #196` | M18 | `flash` | `dev_worker` | Midnight Cyber theme polish, shared messaging components (`ConversationAvatar`, `InboxSearchBar`, `ChatDateDivider`, `FloatingComposerBar`, relative/divider formatters) & `v0.5.0` (`versionCode=7`) bump | Merged (`PR #196`) |
 | `T-1802` | `#193` / `PR #198` | M18 | `flash` | `dev_worker` | Modernize Telegram, SMS & Unified inbox screens with `InboxSearchBar`, `ConversationAvatar` & relative timestamps | Merged (`PR #198`) |
 | `T-1803` | `#194` / `PR #197` | M18 | `flash` | `dev_worker` | Modernize Telegram chat & SMS thread screens with `ChatDateDivider`, grouped bubbles & `FloatingComposerBar` | Merged (`PR #197`) |
-| `T-1804` | `#195` / `Pending` | M18 | `flash` | `qa_worker` | `MessagingComponentsTest` (+5 JVM tests), expanded Compose UI search/date-divider tests (+5 UI tests), `TICKETS.md`, domain/PII audit & Gradle QA | Pending |
+| `T-1804` | `#195` / `Pending` | M18 | `flash` | `qa_worker` | `MessagingComponentsTest` (+5 JVM tests), expanded Compose UI search/date-divider tests (+5 UI tests), `BUG-1801` verified, `TICKETS.md`, domain/PII audit & Gradle QA (`247/247` tests, `assembleDebug` & `lintDebug` PASS) | Pending |
 
 ## Bug Tracker (`BUG-*` synced with GitHub Issues)
 | Bug ID | GH Issue | Milestone | Found By | Summary | Status |
@@ -103,3 +103,4 @@
 | `BUG-1301` | `#146` | M13 | `qa_worker` (`T-1305`) | `TdLibClientImpl.getChats` called `mapNotNull` on `LongArray` (`TdApi.Chats.chatIds`), failing `:app:compileDebugKotlin`; replaced with `buildList` iteration | Closed (`PR #147`) |
 | `BUG-1401` | `#160` | M14 | `qa_worker` (`T-1405`) | `TelegramChatViewModel.refresh()` called `markChatRead` unconditionally triggering `chatUpdates` infinite loop/OOM, plus `ShieldAppTest`/`ShieldForegroundServiceTest` regressions | Closed (`PR #159`) |
 | `BUG-1601` | `#180` | M16 | `qa_worker` (`T-1604`) | 3 `produceState` bitmap loaders in `TelegramChatScreen.kt` triggered `ProduceStateDoesNotAssignValue` lint & risked stale state on key change; replaced with `remember(path) { mutableStateOf(...) }` + `LaunchedEffect(path)` | Closed (`PR #181`) |
+| `BUG-1801` | `#199` | M18 | `qa_worker` (`T-1804`) | `Surface(shape=modernBubbleShape)+clip` in `TelegramMessageBubble` dropped pointer hit-testing on inline photo after resize; replaced with `Box+background+CompositionLocalProvider` | Closed (`PR #200`) |
