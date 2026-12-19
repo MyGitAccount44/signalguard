@@ -29,7 +29,8 @@
 | M10: Telegram-Shield App & Notification Icons (`v0.1.2`) | `milestone-10-app-icons` | PR Open | Pending Lead | `PR #107` |
 | M11: Default SMS App (`ROLE_SMS`) Core, Room v2 & Receivers | `milestone-11-sms-core` | Merged to `main` | PASS (`176/176` tests) | `PR #124` |
 | M12: SMS Inbox/Composer UI & SMS Filter Rules Settings (`v0.2.0`) | `milestone-12-sms-ui` | Merged to `main` | PASS (`190/190` tests) | `PR #136` |
-| M13: TDLib Messaging Core & Unified Inbox Engine | `milestone-13-unified-core` | PR Open | Pending Lead | Pending |
+| M13: TDLib Messaging Core & Unified Inbox Engine | `milestone-13-unified-core` | Merged to `main` | PASS (`203/203` tests) | `PR #149` |
+| M14: SignalGuard Rebrand, Option 3 Icon, Telegram Chat UI & Separate/Combined Inbox (`v0.3.0`) | `milestone-14-signalguard-ui` | PR Open | Pending Lead | Pending |
 
 ## Ticket Board
 | ID | GH Issue / PR | Milestone | Tier | Role | Summary | Status |
@@ -60,6 +61,11 @@
 | `T-1303` | `#139` / `PR #143` | M13 | `flash` | `dev_worker` | `unifiedInboxEnabled` settings flag (`false` default, preserved on logout) & `SettingsStoreTest` | Merged (`PR #143`) |
 | `T-1304` | `#140` / `PR #145` | M13 | `flash` | `dev_worker` | Extend `TelegramClient`, `TdLibClientImpl`, `TdLibMappers`, `NoOpTelegramClient` & `FakeTelegramClient` | Merged (`PR #145`) |
 | `T-1305` | `#141` / `PR #148` | M13 | `flash` | `qa_worker` | `TdLibClientImplTest` (7 new tests), `BUG-1301` verification, domain import/privacy audit & Gradle QA (203/203 tests, 0 lint errors) | Merged (`PR #148`) |
+| `T-1401` | `#150` / `PR #157` | M14 | `flash` | `dev_worker` | SignalGuard rebrand, Option 3 Midnight Cyber launcher/notification icons, `#38BDF8` accent & in-app deep-link extras, `v0.3.0` (`versionCode=5`) | Merged (`PR #157`) |
+| `T-1402` | `#151` / `PR #156` | M14 | `flash` | `dev_worker` | Telegram Inbox & Chat UI (`TelegramInbox*`, `TelegramChat*`) with filter chips, live updates, Open in Telegram & channel read-only footer | Merged (`PR #156`) |
+| `T-1403` | `#152` / `PR #155` | M14 | `flash` | `dev_worker` | Unified Combined Inbox UI (`UnifiedInbox*`) merging Telegram & SMS via `UnifiedInboxMerger` with source badges & graceful SMS fallback | Merged (`PR #155`) |
+| `T-1404` | `#153` / `PR #158` | M14 | `flash` | `dev_worker` | Dynamic 5-tab Separate (default) vs. 4-tab Combined `ShieldApp` navigation, `switch_unified_inbox` Settings toggle & `MainActivity` Telegram deep-link | Merged (`PR #158`) |
+| `T-1405` | `#154` / `PR #159` | M14 | `flash` | `qa_worker` | Robolectric Compose UI tests (`TelegramInbox*`, `TelegramChat*`, `UnifiedInbox*`, `Settings*`, `ShieldApp*`), `BUG-1401` fix & Gradle QA (217/217 tests, 0 lint errors) | Merged (`PR #159`) |
 
 ## Bug Tracker (`BUG-*` synced with GitHub Issues)
 | Bug ID | GH Issue | Milestone | Found By | Summary | Status |
@@ -76,3 +82,4 @@
 | `BUG-1101` | `#122` | M11 | `qa_worker` (`T-1106`) | Missing optional `<uses-feature android:name="android.hardware.telephony" android:required="false" />` caused 5 `PermissionImpliesUnsupportedChromeOsHardware` `lintDebug` errors | Closed (`PR #123`) |
 | `BUG-1201` | `#134` | M12 | `qa_worker` (`T-1205`) | `MainShell` `LaunchedEffect(pendingSmsDeepLink)` fired before `NavHost` graph attached, throwing `IllegalArgumentException` on cold-start SMS deep links; guarded on `navBackStackEntry != null` | Closed (`PR #135`) |
 | `BUG-1301` | `#146` | M13 | `qa_worker` (`T-1305`) | `TdLibClientImpl.getChats` called `mapNotNull` on `LongArray` (`TdApi.Chats.chatIds`), failing `:app:compileDebugKotlin`; replaced with `buildList` iteration | Closed (`PR #147`) |
+| `BUG-1401` | `#160` | M14 | `qa_worker` (`T-1405`) | `TelegramChatViewModel.refresh()` called `markChatRead` unconditionally triggering `chatUpdates` infinite loop/OOM, plus `ShieldAppTest`/`ShieldForegroundServiceTest` regressions | Closed (`PR #159`) |
