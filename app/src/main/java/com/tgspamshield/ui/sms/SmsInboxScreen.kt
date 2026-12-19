@@ -12,6 +12,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -19,7 +20,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
-import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
@@ -63,21 +64,18 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.tgspamshield.domain.messaging.MessageSource
 import com.tgspamshield.domain.sms.SmsThreadSummary
 import com.tgspamshield.sms.DefaultSmsRoleHelper
-import java.time.Instant
-import java.time.ZoneId
-import java.time.format.DateTimeFormatter
-import java.util.Locale
+import com.tgspamshield.ui.common.ConversationAvatar
+import com.tgspamshield.ui.common.InboxSearchBar
+import com.tgspamshield.ui.common.formatRelativeTimestamp
 
 private val SMS_PERMISSIONS = arrayOf(
     Manifest.permission.READ_SMS,
     Manifest.permission.SEND_SMS,
     Manifest.permission.RECEIVE_SMS,
 )
-
-private val THREAD_TIMESTAMP_FORMATTER: DateTimeFormatter =
-    DateTimeFormatter.ofPattern("MMM d · HH:mm", Locale.getDefault())
 
 @Composable
 fun SmsInboxRoute(
@@ -160,6 +158,20 @@ fun SmsInboxContent(
     onDismissError: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
+    var searchQuery by remember { mutableStateOf("") }
+    val trimmedQuery = searchQuery.trim()
+    val displayedThreads = remember(uiState.threads, trimmedQuery) {
+        if (trimmedQuery.isEmpty()) {
+            uiState.threads
+        } else {
+            uiState.threads.filter { thread ->
+                (thread.displayName?.contains(trimmedQuery, ignoreCase = true) == true) ||
+                    thread.address.contains(trimmedQuery, ignoreCase = true) ||
+                    thread.snippet.contains(trimmedQuery, ignoreCase = true)
+            }
+        }
+    }
+
     var showNewMessageDialog by remember { mutableStateOf(false) }
     var newMessageAddress by remember { mutableStateOf("") }
 
@@ -201,6 +213,13 @@ fun SmsInboxContent(
                 .fillMaxSize()
                 .padding(innerPadding),
         ) {
+            InboxSearchBar(
+                query = searchQuery,
+                onQueryChange = { searchQuery = it },
+                placeholder = "Search SMS conversations",
+                modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp),
+            )
+
             if (!isDefaultSmsApp) {
                 SmsPromptBanner(
                     title = "Set as Default SMS App",
@@ -261,8 +280,15 @@ fun SmsInboxContent(
                     }
                 }
 
-                uiState.threads.isEmpty() && !uiState.isLoading -> {
-                    SmsInboxEmptyState(modifier = Modifier.fillMaxSize())
+                displayedThreads.isEmpty() && !uiState.isLoading -> {
+                    if (trimmedQuery.isNotEmpty()) {
+                        SmsSearchEmptyState(
+                            query = trimmedQuery,
+                            modifier = Modifier.fillMaxSize(),
+                        )
+                    } else {
+                        SmsInboxEmptyState(modifier = Modifier.fillMaxSize())
+                    }
                 }
 
                 else -> {
@@ -271,15 +297,18 @@ fun SmsInboxContent(
                         contentPadding = PaddingValues(bottom = 88.dp),
                     ) {
                         itemsIndexed(
-                            items = uiState.threads,
+                            items = displayedThreads,
                             key = { index, thread -> "${thread.threadId}_$index" },
                         ) { index, thread ->
                             SmsThreadRow(
                                 thread = thread,
                                 onClick = { onOpenThread(thread.threadId, thread.address) },
                             )
-                            if (index < uiState.threads.lastIndex) {
-                                HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp))
+                            if (index < displayedThreads.lastIndex) {
+                                HorizontalDivider(
+                                    modifier = Modifier.padding(start = 74.dp, end = 16.dp),
+                                    color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f),
+                                )
                             }
                         }
                     }
@@ -389,7 +418,7 @@ private fun SmsThreadRow(
 ) {
     val hasUnread = thread.unreadCount > 0
     val title = thread.displayName?.takeIf { it.isNotBlank() } ?: thread.address
-    val formattedDate = formatThreadTimestamp(thread.dateEpochMs)
+    val formattedDate = formatRelativeTimestamp(thread.dateEpochMs)
 
     Row(
         modifier = modifier
@@ -399,73 +428,104 @@ private fun SmsThreadRow(
             .padding(horizontal = 16.dp, vertical = 12.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
+        ConversationAvatar(
+            title = title,
+            source = MessageSource.SMS,
+        )
+        Spacer(modifier = Modifier.width(12.dp))
+
         Column(
             modifier = Modifier.weight(1f),
             verticalArrangement = Arrangement.spacedBy(4.dp),
         ) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Text(
-                    text = title,
-                    style = MaterialTheme.typography.titleMedium,
-                    fontWeight = if (hasUnread) FontWeight.Bold else FontWeight.Medium,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier
-                        .weight(1f)
-                        .padding(end = 8.dp),
-                )
-                Text(
-                    text = formattedDate,
-                    style = MaterialTheme.typography.labelSmall,
-                    fontWeight = if (hasUnread) FontWeight.Bold else FontWeight.Normal,
-                    color = if (hasUnread) {
-                        MaterialTheme.colorScheme.primary
-                    } else {
-                        MaterialTheme.colorScheme.onSurfaceVariant
-                    },
-                )
-            }
+            Text(
+                text = title,
+                style = MaterialTheme.typography.titleMedium,
+                fontWeight = if (hasUnread) FontWeight.ExtraBold else FontWeight.SemiBold,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
 
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Text(
-                    text = thread.snippet,
-                    style = MaterialTheme.typography.bodyMedium,
-                    fontWeight = if (hasUnread) FontWeight.SemiBold else FontWeight.Normal,
-                    color = if (hasUnread) {
-                        MaterialTheme.colorScheme.onSurface
-                    } else {
-                        MaterialTheme.colorScheme.onSurfaceVariant
-                    },
-                    maxLines = 2,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.weight(1f),
-                )
+            Text(
+                text = thread.snippet,
+                style = MaterialTheme.typography.bodyMedium,
+                fontWeight = if (hasUnread) FontWeight.SemiBold else FontWeight.Normal,
+                color = if (hasUnread) {
+                    MaterialTheme.colorScheme.onSurface
+                } else {
+                    MaterialTheme.colorScheme.onSurfaceVariant
+                },
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
 
+        if (formattedDate.isNotEmpty() || hasUnread) {
+            Spacer(modifier = Modifier.width(12.dp))
+            Column(
+                horizontalAlignment = Alignment.End,
+                verticalArrangement = Arrangement.spacedBy(4.dp),
+            ) {
+                if (formattedDate.isNotEmpty()) {
+                    Text(
+                        text = formattedDate,
+                        style = MaterialTheme.typography.labelSmall,
+                        fontWeight = if (hasUnread) FontWeight.Bold else FontWeight.Normal,
+                        color = if (hasUnread) {
+                            MaterialTheme.colorScheme.primary
+                        } else {
+                            MaterialTheme.colorScheme.onSurfaceVariant
+                        },
+                    )
+                }
                 if (hasUnread) {
-                    Spacer(modifier = Modifier.width(8.dp))
                     Surface(
                         color = MaterialTheme.colorScheme.primary,
                         contentColor = MaterialTheme.colorScheme.onPrimary,
-                        shape = RoundedCornerShape(12.dp),
+                        shape = CircleShape,
                     ) {
-                        Text(
-                            text = thread.unreadCount.toString(),
-                            style = MaterialTheme.typography.labelSmall,
-                            fontWeight = FontWeight.Bold,
-                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
-                        )
+                        Box(
+                            modifier = Modifier
+                                .defaultMinSize(minWidth = 22.dp, minHeight = 22.dp)
+                                .padding(horizontal = 6.dp, vertical = 2.dp),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Text(
+                                text = thread.unreadCount.toString(),
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = FontWeight.Bold,
+                            )
+                        }
                     }
                 }
             }
         }
+    }
+}
+
+@Composable
+private fun SmsSearchEmptyState(
+    query: String,
+    modifier: Modifier = Modifier,
+) {
+    Column(
+        modifier = modifier.padding(32.dp),
+        verticalArrangement = Arrangement.Center,
+        horizontalAlignment = Alignment.CenterHorizontally,
+    ) {
+        Text(
+            text = "No conversations match \"$query\"",
+            style = MaterialTheme.typography.titleMedium,
+            fontWeight = FontWeight.SemiBold,
+            textAlign = TextAlign.Center,
+        )
+        Spacer(modifier = Modifier.height(8.dp))
+        Text(
+            text = "Try a different contact name, phone number, or message keyword.",
+            style = MaterialTheme.typography.bodyMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            textAlign = TextAlign.Center,
+        )
     }
 }
 
@@ -496,10 +556,4 @@ private fun hasRequiredSmsPermissions(context: Context): Boolean {
     return SMS_PERMISSIONS.all { permission ->
         ContextCompat.checkSelfPermission(context, permission) == PackageManager.PERMISSION_GRANTED
     }
-}
-
-private fun formatThreadTimestamp(epochMs: Long): String {
-    return THREAD_TIMESTAMP_FORMATTER
-        .withZone(ZoneId.systemDefault())
-        .format(Instant.ofEpochMilli(epochMs))
 }
