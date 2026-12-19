@@ -1,5 +1,7 @@
 package com.tgspamshield.data.telegram
 
+import com.tgspamshield.domain.messaging.TelegramChatKind
+import com.tgspamshield.domain.messaging.TelegramChatSummary
 import com.tgspamshield.domain.model.UserProfile
 import com.tgspamshield.domain.model.UserType
 import org.drinkless.tdlib.TdApi
@@ -56,4 +58,31 @@ fun TdApi.UserPrivacySettingRules.isContactsOnlyInvitePrivacy(): Boolean {
     val hasAllowContacts = ruleArray.any { it is TdApi.UserPrivacySettingRuleAllowContacts }
     val hasAllowAll = ruleArray.any { it is TdApi.UserPrivacySettingRuleAllowAll }
     return hasAllowContacts && !hasAllowAll
+}
+
+fun TdApi.Chat.toTelegramChatSummary(): TelegramChatSummary {
+    val (kind, peerUserId) = when (val chatType = type) {
+        is TdApi.ChatTypePrivate -> TelegramChatKind.PRIVATE to chatType.userId
+        is TdApi.ChatTypeBasicGroup -> TelegramChatKind.BASIC_GROUP to null
+        is TdApi.ChatTypeSupergroup -> {
+            val mappedKind = if (chatType.isChannel) {
+                TelegramChatKind.CHANNEL
+            } else {
+                TelegramChatKind.SUPERGROUP
+            }
+            mappedKind to null
+        }
+        else -> TelegramChatKind.PRIVATE to null
+    }
+
+    return TelegramChatSummary(
+        chatId = id,
+        title = title.orEmpty(),
+        kind = kind,
+        peerUserId = peerUserId,
+        lastMessageText = lastMessage?.content?.extractMessageSnippet().orEmpty(),
+        lastMessageEpochMs = lastMessage?.date?.toLong()?.times(1000L) ?: 0L,
+        unreadCount = unreadCount,
+        isArchived = positions?.any { it?.list is TdApi.ChatListArchive } == true,
+    )
 }

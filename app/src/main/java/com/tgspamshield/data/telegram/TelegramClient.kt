@@ -1,5 +1,7 @@
 package com.tgspamshield.data.telegram
 
+import com.tgspamshield.domain.messaging.TelegramChatMessage
+import com.tgspamshield.domain.messaging.TelegramChatSummary
 import com.tgspamshield.domain.model.IncomingEvent
 import com.tgspamshield.domain.model.UserProfile
 import kotlinx.coroutines.flow.Flow
@@ -9,6 +11,7 @@ interface TelegramClient {
     val authState: StateFlow<AuthState>
     val connectionState: StateFlow<ConnectionState>
     val incomingEvents: Flow<IncomingEvent>
+    val chatUpdates: Flow<Long>
 
     suspend fun initialize()
     suspend fun submitPhoneNumber(phoneNumber: String)
@@ -23,6 +26,11 @@ interface TelegramClient {
     suspend fun hasPriorOutgoingMessage(chatId: Long): Boolean
     suspend fun getGroupsInCommonCount(userId: Long): Int
     suspend fun getInvitePrivacyContactsOnly(): Boolean
+
+    suspend fun getChats(limit: Int = 50): List<TelegramChatSummary>
+    suspend fun getChatMessages(chatId: Long, limit: Int = 50): List<TelegramChatMessage>
+    suspend fun sendTextMessage(chatId: Long, text: String): TelegramChatMessage
+    suspend fun markChatRead(chatId: Long, messageIds: List<Long>)
 
     suspend fun blockSender(userId: Long)
     suspend fun unblockSender(userId: Long)
