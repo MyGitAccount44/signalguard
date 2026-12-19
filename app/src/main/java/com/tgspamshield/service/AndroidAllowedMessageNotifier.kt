@@ -10,7 +10,6 @@ import android.content.Intent
 import android.content.pm.PackageManager
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
-import android.net.Uri
 import android.os.Build
 import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
@@ -63,17 +62,11 @@ class AndroidAllowedMessageNotifier(context: Context) : AllowedMessageNotifier {
         ensureChannel()
 
         val notificationId = notificationIdForChat(notification.chatId)
-        val tgIntent = Intent(
-            Intent.ACTION_VIEW,
-            Uri.parse("tg://openmessage?user_id=${notification.senderUserId}"),
-        ).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-
-        val launchIntent = if (tgIntent.resolveActivity(appContext.packageManager) != null) {
-            tgIntent
-        } else {
-            Intent(appContext, MainActivity::class.java)
-                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP)
-        }
+        val launchIntent = Intent(appContext, MainActivity::class.java)
+            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP)
+            .putExtra(EXTRA_OPEN_TG_CHAT_ID, notification.chatId)
+            .putExtra(EXTRA_OPEN_TG_TITLE, notification.senderDisplayName)
+            .putExtra(EXTRA_OPEN_TG_PEER_ID, notification.senderUserId)
 
         val pendingIntent = PendingIntent.getActivity(
             appContext,
@@ -108,7 +101,10 @@ class AndroidAllowedMessageNotifier(context: Context) : AllowedMessageNotifier {
 
     companion object {
         const val NOTIFICATION_ID_BASE = 20_000
-        const val TELEGRAM_SHIELD_BLUE = 0xFF2AABEE.toInt()
+        const val TELEGRAM_SHIELD_BLUE = 0xFF38BDF8.toInt()
+        const val EXTRA_OPEN_TG_CHAT_ID = "extra_open_tg_chat_id"
+        const val EXTRA_OPEN_TG_TITLE = "extra_open_tg_title"
+        const val EXTRA_OPEN_TG_PEER_ID = "extra_open_tg_peer_id"
 
         fun notificationIdForChat(chatId: Long): Int =
             NOTIFICATION_ID_BASE + ((chatId xor (chatId ushr 32)).toInt() and 0x7FFF)

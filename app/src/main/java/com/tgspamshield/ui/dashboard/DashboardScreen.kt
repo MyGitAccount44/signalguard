@@ -102,7 +102,7 @@ fun DashboardContent(
         verticalArrangement = Arrangement.spacedBy(16.dp),
     ) {
         Text(
-            text = "TG Spam Shield",
+            text = "SignalGuard",
             style = MaterialTheme.typography.headlineSmall,
             fontWeight = FontWeight.SemiBold,
         )

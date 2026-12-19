@@ -60,7 +60,7 @@ class AuthOnboardingScreenTest {
             }
         }
 
-        composeRule.onNodeWithText("TG Spam Shield").assertIsDisplayed()
+        composeRule.onNodeWithText("SignalGuard").assertIsDisplayed()
         composeRule.onNodeWithText(
             "Your quiet companion that keeps unsolicited stranger messages and spam group invites out of Telegram.",
         ).assertIsDisplayed()

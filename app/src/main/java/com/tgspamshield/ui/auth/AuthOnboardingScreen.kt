@@ -231,7 +231,7 @@ private fun WelcomeStep(
 ) {
     Spacer(modifier = Modifier.height(12.dp))
     Text(
-        text = "TG Spam Shield",
+        text = "SignalGuard",
         style = MaterialTheme.typography.headlineMedium,
         fontWeight = FontWeight.Bold,
     )
@@ -620,7 +620,7 @@ private fun SetupChecklistStep(
     // Step 1: Notifications
     ChecklistCard(
         title = "1. Silent Background Notification",
-        description = "Allows Android to keep TG Spam Shield running quietly in the background.",
+        description = "Allows Android to keep SignalGuard running quietly in the background.",
         isCompleted = isNotificationPermissionGranted,
         completedLabel = "Granted",
         completedTestTag = "checklist_notification_status",
@@ -639,7 +639,7 @@ private fun SetupChecklistStep(
     // Step 2: Battery Optimization
     ChecklistCard(
         title = "2. Battery Optimization Exemption",
-        description = "Prevents Android from pausing TG Spam Shield when your screen is off so incoming spam is stopped right away.",
+        description = "Prevents Android from pausing SignalGuard when your screen is off so incoming spam is stopped right away.",
         isCompleted = isBatteryExempt,
         completedLabel = "Exempt",
         completedTestTag = "checklist_battery_status",

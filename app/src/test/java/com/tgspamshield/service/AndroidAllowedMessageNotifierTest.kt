@@ -3,10 +3,7 @@ package com.tgspamshield.service
 import android.Manifest
 import android.app.Notification
 import android.app.NotificationManager
-import android.content.ComponentName
 import android.content.Intent
-import android.content.IntentFilter
-import android.net.Uri
 import androidx.core.app.NotificationCompat
 import androidx.test.core.app.ApplicationProvider
 import com.tgspamshield.MainActivity
@@ -93,7 +90,7 @@ class AndroidAllowedMessageNotifierTest {
         )
         assertEquals(NotificationCompat.CATEGORY_MESSAGE, posted.category)
         assertEquals(AndroidAllowedMessageNotifier.TELEGRAM_SHIELD_BLUE, posted.color)
-        assertEquals(0xFF2AABEE.toInt(), posted.color)
+        assertEquals(0xFF38BDF8.toInt(), posted.color)
         assertEquals(R.drawable.ic_shield_notification, posted.smallIcon?.resId)
         assertNotNull(posted.getLargeIcon())
         assertTrue((posted.flags and Notification.FLAG_AUTO_CANCEL) != 0)
@@ -122,39 +119,34 @@ class AndroidAllowedMessageNotifierTest {
     }
 
     @Test
-    fun contentIntentDeepLinksToTelegramWhenResolvedAndFallsBackToMainActivityOtherwise() {
-        val message = sampleNotification(chatId = 888L, senderUserId = 987654L)
+    fun contentIntentRoutesDirectlyToMainActivityWithTelegramChatExtras() {
+        val message = sampleNotification(
+            chatId = 888L,
+            senderUserId = 987654L,
+            senderDisplayName = "Bob",
+        )
         val notificationId = AndroidAllowedMessageNotifier.notificationIdForChat(message.chatId)
 
-        // Case 1: No Telegram activity resolves tg://openmessage -> fallback to MainActivity.
         notifier.notifyAllowedMessage(message)
-        val fallbackNotification = Shadows.shadowOf(notificationManager).getNotification(notificationId)
-        assertNotNull(fallbackNotification)
-        val fallbackIntent = Shadows.shadowOf(fallbackNotification!!.contentIntent).savedIntent
-        assertEquals(MainActivity::class.java.name, fallbackIntent.component?.className)
-        assertTrue((fallbackIntent.flags and Intent.FLAG_ACTIVITY_NEW_TASK) != 0)
-        assertTrue((fallbackIntent.flags and Intent.FLAG_ACTIVITY_CLEAR_TOP) != 0)
 
-        // Case 2: An activity resolves tg://openmessage?user_id=... -> deep-link directly to Telegram.
-        val tgComponent = ComponentName("org.telegram.messenger", "org.telegram.ui.LaunchActivity")
-        val shadowPackageManager = Shadows.shadowOf(app.packageManager)
-        shadowPackageManager.addActivityIfNotPresent(tgComponent)
-        shadowPackageManager.addIntentFilterForActivity(
-            tgComponent,
-            IntentFilter(Intent.ACTION_VIEW).apply {
-                addCategory(Intent.CATEGORY_DEFAULT)
-                addDataScheme("tg")
-                addDataAuthority("openmessage", null)
-            },
+        val notification = Shadows.shadowOf(notificationManager).getNotification(notificationId)
+        assertNotNull(notification)
+        val contentIntent = Shadows.shadowOf(notification!!.contentIntent).savedIntent
+        assertEquals(MainActivity::class.java.name, contentIntent.component?.className)
+        assertTrue((contentIntent.flags and Intent.FLAG_ACTIVITY_NEW_TASK) != 0)
+        assertTrue((contentIntent.flags and Intent.FLAG_ACTIVITY_CLEAR_TOP) != 0)
+        assertEquals(
+            888L,
+            contentIntent.getLongExtra(AndroidAllowedMessageNotifier.EXTRA_OPEN_TG_CHAT_ID, -1L),
         )
-
-        notifier.notifyAllowedMessage(message)
-        val deepLinkNotification = Shadows.shadowOf(notificationManager).getNotification(notificationId)
-        assertNotNull(deepLinkNotification)
-        val deepLinkIntent = Shadows.shadowOf(deepLinkNotification!!.contentIntent).savedIntent
-        assertEquals(Intent.ACTION_VIEW, deepLinkIntent.action)
-        assertEquals(Uri.parse("tg://openmessage?user_id=987654"), deepLinkIntent.data)
-        assertTrue((deepLinkIntent.flags and Intent.FLAG_ACTIVITY_NEW_TASK) != 0)
+        assertEquals(
+            "Bob",
+            contentIntent.getStringExtra(AndroidAllowedMessageNotifier.EXTRA_OPEN_TG_TITLE),
+        )
+        assertEquals(
+            987654L,
+            contentIntent.getLongExtra(AndroidAllowedMessageNotifier.EXTRA_OPEN_TG_PEER_ID, -1L),
+        )
     }
 
     @Test
