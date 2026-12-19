@@ -3,12 +3,19 @@ package com.tgspamshield.ui.log
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.compose.ui.test.assertIsNotSelected
+import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.assertTextEquals
+import androidx.compose.ui.test.hasScrollAction
+import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.test.onChild
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollToNode
 import com.tgspamshield.data.repository.InMemoryAllowlistRepository
 import com.tgspamshield.data.repository.InMemoryBlockedEventRepository
 import com.tgspamshield.data.repository.InMemorySettingsRepository
@@ -325,5 +332,212 @@ class BlockedLogScreenTest {
         composeRule.onNodeWithTag("unblock_button_$eventId")
             .assertIsNotEnabled()
             .assertTextEquals("Allowed")
+    }
+
+    @Test
+    fun filterChipsFilterMixedTelegramAndSmsEventsAndDisplayChannelSourceBadges() {
+        val tgDmId: Long
+        val tgGroupId: Long
+        val smsId: Long
+        runBlocking {
+            tgDmId = blockedEventRepository.insert(
+                BlockedEvent(
+                    id = 1L,
+                    eventType = EventType.STRANGER_DM,
+                    chatId = 9101L,
+                    senderUserId = 8101L,
+                    senderDisplayName = "Crypto Shiller",
+                    senderUsername = "crypto_shill",
+                    chatTitle = null,
+                    messageSnippet = "Claim your free airdrop!",
+                    actionTaken = ActionTaken.BLOCKED_AND_DELETED,
+                    reason = "stranger_dm",
+                    unblocked = false,
+                    createdAtEpochMs = 1_735_000_300_000L,
+                ),
+            )
+            tgGroupId = blockedEventRepository.insert(
+                BlockedEvent(
+                    id = 2L,
+                    eventType = EventType.STRANGER_GROUP,
+                    chatId = -1009102L,
+                    senderUserId = 8102L,
+                    senderDisplayName = "Unknown Inviter",
+                    senderUsername = null,
+                    chatTitle = "VIP Signals 100x",
+                    messageSnippet = "",
+                    actionTaken = ActionTaken.LEFT_GROUP,
+                    reason = "stranger_group_invite",
+                    unblocked = false,
+                    createdAtEpochMs = 1_735_000_200_000L,
+                ),
+            )
+            smsId = blockedEventRepository.insert(
+                BlockedEvent(
+                    id = 3L,
+                    eventType = EventType.SMS_SPAM,
+                    chatId = 0L,
+                    senderUserId = 0L,
+                    senderDisplayName = "+15550100",
+                    senderUsername = null,
+                    chatTitle = null,
+                    messageSnippet = "Cash offer for 123 Oak St",
+                    actionTaken = ActionTaken.SMS_DELETED_AND_MUTED,
+                    reason = "Rule: cash offer",
+                    unblocked = false,
+                    createdAtEpochMs = 1_735_000_100_000L,
+                ),
+            )
+        }
+
+        val viewModel = BlockedLogViewModel(
+            blockedEventRepository = blockedEventRepository,
+            eventProcessor = eventProcessor,
+        )
+
+        composeRule.setContent {
+            TgSpamShieldTheme {
+                BlockedLogRoute(viewModel = viewModel)
+            }
+        }
+
+        composeRule.onNodeWithTag("chip_blocked_filter_all")
+            .assertIsDisplayed()
+            .assertIsSelected()
+        composeRule.onNodeWithTag("chip_blocked_filter_telegram")
+            .assertIsDisplayed()
+            .assertIsNotSelected()
+        composeRule.onNodeWithTag("chip_blocked_filter_sms")
+            .assertIsDisplayed()
+            .assertIsNotSelected()
+
+        // All filter shows both Telegram and SMS events with channel + action badges
+        composeRule.onNodeWithText("Crypto Shiller").assertIsDisplayed()
+        composeRule.onNodeWithTag("source_badge_$tgDmId")
+            .assertIsDisplayed()
+            .onChild()
+            .assertTextEquals("Telegram")
+        composeRule.onNodeWithText("Blocked & Deleted").assertIsDisplayed()
+
+        composeRule.onNodeWithText("Unknown Inviter").assertIsDisplayed()
+        composeRule.onNodeWithTag("source_badge_$tgGroupId")
+            .assertIsDisplayed()
+            .onChild()
+            .assertTextEquals("Telegram")
+        composeRule.onNodeWithText("Left Group").assertIsDisplayed()
+
+        composeRule.onNode(hasScrollAction()).performScrollToNode(hasText("+15550100"))
+        composeRule.onNodeWithText("+15550100").assertIsDisplayed()
+        composeRule.onNodeWithTag("source_badge_$smsId")
+            .assertIsDisplayed()
+            .onChild()
+            .assertTextEquals("SMS")
+        composeRule.onNodeWithText("SMS Deleted & Muted").assertIsDisplayed()
+
+        // Telegram filter hides SMS events
+        composeRule.onNodeWithTag("chip_blocked_filter_telegram").performClick()
+        composeRule.onNodeWithTag("chip_blocked_filter_telegram").assertIsSelected()
+        composeRule.onNode(hasScrollAction()).performScrollToNode(hasText("Crypto Shiller"))
+        composeRule.onNodeWithText("Crypto Shiller").assertIsDisplayed()
+        composeRule.onNode(hasScrollAction()).performScrollToNode(hasText("Unknown Inviter"))
+        composeRule.onNodeWithText("Unknown Inviter").assertIsDisplayed()
+        assertEquals(0, composeRule.onAllNodesWithText("+15550100").fetchSemanticsNodes().size)
+        assertEquals(0, composeRule.onAllNodesWithTag("source_badge_$smsId").fetchSemanticsNodes().size)
+
+        // SMS filter hides Telegram events
+        composeRule.onNodeWithTag("chip_blocked_filter_sms").performClick()
+        composeRule.onNodeWithTag("chip_blocked_filter_sms").assertIsSelected()
+        composeRule.onNodeWithText("+15550100").assertIsDisplayed()
+        composeRule.onNodeWithTag("source_badge_$smsId")
+            .assertIsDisplayed()
+            .onChild()
+            .assertTextEquals("SMS")
+        assertEquals(0, composeRule.onAllNodesWithText("Crypto Shiller").fetchSemanticsNodes().size)
+        assertEquals(0, composeRule.onAllNodesWithText("Unknown Inviter").fetchSemanticsNodes().size)
+
+        // All filter restores everything
+        composeRule.onNodeWithTag("chip_blocked_filter_all").performClick()
+        composeRule.onNodeWithTag("chip_blocked_filter_all").assertIsSelected()
+        composeRule.onNode(hasScrollAction()).performScrollToNode(hasText("Crypto Shiller"))
+        composeRule.onNodeWithText("Crypto Shiller").assertIsDisplayed()
+        composeRule.onNode(hasScrollAction()).performScrollToNode(hasText("Unknown Inviter"))
+        composeRule.onNodeWithText("Unknown Inviter").assertIsDisplayed()
+        composeRule.onNode(hasScrollAction()).performScrollToNode(hasText("+15550100"))
+        composeRule.onNodeWithText("+15550100").assertIsDisplayed()
+    }
+
+    @Test
+    fun filterChipsShowChannelSpecificEmptyStatesWhenSelectedChannelHasNoEvents() {
+        runBlocking {
+            blockedEventRepository.insert(
+                BlockedEvent(
+                    id = 10L,
+                    eventType = EventType.STRANGER_DM,
+                    chatId = 9201L,
+                    senderUserId = 8201L,
+                    senderDisplayName = "Telegram Spammer",
+                    senderUsername = null,
+                    chatTitle = null,
+                    messageSnippet = "Buy crypto",
+                    actionTaken = ActionTaken.BLOCKED_AND_DELETED,
+                    reason = "stranger_dm",
+                    unblocked = false,
+                    createdAtEpochMs = 1_735_000_200_000L,
+                ),
+            )
+        }
+
+        val viewModel = BlockedLogViewModel(
+            blockedEventRepository = blockedEventRepository,
+            eventProcessor = eventProcessor,
+        )
+
+        composeRule.setContent {
+            TgSpamShieldTheme {
+                BlockedLogRoute(viewModel = viewModel)
+            }
+        }
+
+        // Only Telegram event present -> selecting SMS filter shows SMS empty state while Clear Log remains enabled
+        composeRule.onNodeWithTag("chip_blocked_filter_sms").performClick()
+        composeRule.onNodeWithText("No blocked SMS messages").assertIsDisplayed()
+        composeRule.onNodeWithText("Caught spam SMS messages will appear here.").assertIsDisplayed()
+        composeRule.onNodeWithTag("clear_log_button").assertIsEnabled()
+
+        // Replace with only an SMS event -> selecting Telegram filter shows Telegram empty state
+        val smsId = runBlocking {
+            blockedEventRepository.clearAll()
+            blockedEventRepository.insert(
+                BlockedEvent(
+                    id = 11L,
+                    eventType = EventType.SMS_SPAM,
+                    chatId = 0L,
+                    senderUserId = 0L,
+                    senderDisplayName = "+15550199",
+                    senderUsername = null,
+                    chatTitle = null,
+                    messageSnippet = "Instant loan approval",
+                    actionTaken = ActionTaken.SMS_DELETED,
+                    reason = "Rule: loan",
+                    unblocked = false,
+                    createdAtEpochMs = 1_735_000_300_000L,
+                ),
+            )
+        }
+
+        composeRule.onNodeWithTag("chip_blocked_filter_sms").assertIsSelected()
+        composeRule.onNodeWithText("+15550199").assertIsDisplayed()
+        composeRule.onNodeWithTag("source_badge_$smsId")
+            .assertIsDisplayed()
+            .onChild()
+            .assertTextEquals("SMS")
+        composeRule.onNodeWithText("SMS Deleted").assertIsDisplayed()
+
+        composeRule.onNodeWithTag("chip_blocked_filter_telegram").performClick()
+        composeRule.onNodeWithText("No blocked Telegram messages").assertIsDisplayed()
+        composeRule.onNodeWithText(
+            "Caught Telegram spam DMs and stranger group invites will appear here.",
+        ).assertIsDisplayed()
+        composeRule.onNodeWithTag("clear_log_button").assertIsEnabled()
     }
 }
