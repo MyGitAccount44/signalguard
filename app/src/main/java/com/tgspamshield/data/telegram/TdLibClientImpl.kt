@@ -5,6 +5,7 @@ import android.os.Build
 import com.tgspamshield.BuildConfig
 import com.tgspamshield.domain.messaging.TelegramChatMessage
 import com.tgspamshield.domain.messaging.TelegramChatSummary
+import com.tgspamshield.domain.messaging.TelegramReplyPreview
 import com.tgspamshield.domain.model.GroupAddEvent
 import com.tgspamshield.domain.model.IncomingEvent
 import com.tgspamshield.domain.model.PrivateMessageEvent
@@ -272,20 +273,44 @@ class TdLibClientImpl(
         )
         val fallbackChatTitle = getOrFetchChat(chatId)?.title.orEmpty()
         val messages = history.messages ?: return emptyList()
-        return messages.filterNotNull()
+        val mapped = messages.filterNotNull()
             .map { message -> mapTdMessage(message, fallbackChatTitle) }
+        val byId = mapped.associateBy { it.id }
+        return mapped
+            .map { message ->
+                val replyId = message.replyToMessageId
+                val target = if (replyId != null) byId[replyId] else null
+                if (target != null) {
+                    message.copy(
+                        replyPreview = TelegramReplyPreview(
+                            messageId = target.id,
+                            senderName = target.senderName,
+                            snippet = target.text,
+                        ),
+                    )
+                } else {
+                    message
+                }
+            }
             .sortedWith(
                 compareBy<TelegramChatMessage> { it.timestampEpochMs }
                     .thenBy { it.id },
             )
     }
 
-    override suspend fun sendTextMessage(chatId: Long, text: String): TelegramChatMessage {
+    override suspend fun sendTextMessage(
+        chatId: Long,
+        text: String,
+        replyToMessageId: Long?,
+    ): TelegramChatMessage {
+        val replyTo = replyToMessageId?.takeIf { it > 0L }?.let {
+            TdApi.InputMessageReplyToMessage(it, null, 0)
+        }
         val sent = sendQuery<TdApi.Message>(
             TdApi.SendMessage(
                 /* chatId = */ chatId,
                 /* topicId = */ null,
-                /* replyTo = */ null,
+                /* replyTo = */ replyTo,
                 /* options = */ null,
                 /* replyMarkup = */ null,
                 /* inputMessageContent = */ TdApi.InputMessageText(
@@ -296,6 +321,70 @@ class TdLibClientImpl(
             ),
         )
         return mapTdMessage(sent, chatCache[chatId]?.title.orEmpty())
+    }
+
+    override suspend fun sendPhotoMessage(
+        chatId: Long,
+        localFilePath: String,
+        caption: String,
+        replyToMessageId: Long?,
+    ): TelegramChatMessage {
+        val replyTo = replyToMessageId?.takeIf { it > 0L }?.let {
+            TdApi.InputMessageReplyToMessage(it, null, 0)
+        }
+        val captionFormatted = caption.takeIf { it.isNotBlank() }?.let {
+            TdApi.FormattedText(it, null)
+        }
+        val sent = sendQuery<TdApi.Message>(
+            TdApi.SendMessage(
+                /* chatId = */ chatId,
+                /* topicId = */ null,
+                /* replyTo = */ replyTo,
+                /* options = */ null,
+                /* replyMarkup = */ null,
+                /* inputMessageContent = */ TdApi.InputMessagePhoto(
+                    /* photo = */ TdApi.InputFileLocal(localFilePath),
+                    /* thumbnail = */ null,
+                    /* addedStickerFileIds = */ null,
+                    /* width = */ 0,
+                    /* height = */ 0,
+                    /* caption = */ captionFormatted,
+                    /* showCaptionAboveMedia = */ false,
+                    /* selfDestructType = */ null,
+                    /* hasSpoiler = */ false,
+                ),
+            ),
+        )
+        return mapTdMessage(sent, chatCache[chatId]?.title.orEmpty())
+    }
+
+    override suspend fun downloadFile(fileId: Int): String? {
+        if (fileId <= 0) return null
+        val result = try {
+            sendQuery<TdApi.File>(TdApi.DownloadFile(fileId, 16, 0L, 0L, true))
+        } catch (e: TdLibException) {
+            if (e.code == 400 || e.code == 404) {
+                return null
+            } else {
+                throw e
+            }
+        }
+        return result.local?.path?.takeIf { it.isNotBlank() }
+    }
+
+    override suspend fun toggleReaction(
+        chatId: Long,
+        messageId: Long,
+        emoji: String,
+        currentlyChosen: Boolean,
+    ) {
+        val reactionType = TdApi.ReactionTypeEmoji(emoji)
+        if (currentlyChosen) {
+            sendUnitQuery(TdApi.RemoveMessageReaction(chatId, messageId, reactionType))
+        } else {
+            sendUnitQuery(TdApi.AddMessageReaction(chatId, messageId, reactionType, false, false))
+        }
+        _chatUpdates.tryEmit(chatId)
     }
 
     override suspend fun markChatRead(chatId: Long, messageIds: List<Long>) {
@@ -421,6 +510,9 @@ class TdLibClientImpl(
                 update.message?.let { _chatUpdates.tryEmit(it.chatId) }
                 handleUpdateNewMessage(update)
             }
+            is TdApi.UpdateMessageInteractionInfo -> {
+                _chatUpdates.tryEmit(update.chatId)
+            }
         }
     }
 
@@ -502,7 +594,7 @@ class TdLibClientImpl(
             /* databaseDirectory = */ dbDir,
             /* filesDirectory = */ filesDir,
             /* databaseEncryptionKey = */ ByteArray(0),
-            /* useFileDatabase = */ false,
+            /* useFileDatabase = */ true,
             /* useChatInfoDatabase = */ true,
             /* useMessageDatabase = */ true,
             /* useSecretChats = */ false,
@@ -737,6 +829,9 @@ class TdLibClientImpl(
             timestampEpochMs = message.date.toLong() * 1000L,
             isOutgoing = message.isOutgoing,
             isMediaPlaceholder = message.content !is TdApi.MessageText,
+            media = message.content.extractMediaInfo(),
+            replyToMessageId = (message.replyTo as? TdApi.MessageReplyToMessage)?.messageId?.takeIf { it > 0L },
+            reactions = message.extractReactions(),
         )
     }
 
