@@ -56,8 +56,10 @@ import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.produceState
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -397,12 +399,12 @@ fun TelegramChatContent(
 
                 val pendingPhotoPath = uiState.pendingPhotoPath
                 if (pendingPhotoPath != null) {
-                    val thumbBitmap by produceState<ImageBitmap?>(
-                        initialValue = LocalBitmapCache.getCached(pendingPhotoPath, 256),
-                        key1 = pendingPhotoPath,
-                    ) {
-                        if (value == null) {
-                            value = LocalBitmapCache.loadDownsampledBitmap(
+                    var thumbBitmap by remember(pendingPhotoPath) {
+                        mutableStateOf(LocalBitmapCache.getCached(pendingPhotoPath, 256))
+                    }
+                    LaunchedEffect(pendingPhotoPath) {
+                        if (thumbBitmap == null) {
+                            thumbBitmap = LocalBitmapCache.loadDownsampledBitmap(
                                 path = pendingPhotoPath,
                                 maxDimensionPx = 256,
                             )
@@ -621,12 +623,12 @@ private fun TelegramMessageBubble(
                                 )
                             }
                         } else {
-                            val bitmap by produceState<ImageBitmap?>(
-                                initialValue = LocalBitmapCache.getCached(effectivePath),
-                                key1 = effectivePath,
-                            ) {
-                                if (value == null) {
-                                    value = LocalBitmapCache.loadDownsampledBitmap(effectivePath)
+                            var bitmap by remember(effectivePath) {
+                                mutableStateOf(LocalBitmapCache.getCached(effectivePath))
+                            }
+                            LaunchedEffect(effectivePath) {
+                                if (bitmap == null) {
+                                    bitmap = LocalBitmapCache.loadDownsampledBitmap(effectivePath)
                                 }
                             }
                             val decodedBitmap = bitmap
@@ -817,12 +819,12 @@ private fun PhotoLightboxDialog(
     photoPath: String,
     onDismiss: () -> Unit,
 ) {
-    val bitmap by produceState<ImageBitmap?>(
-        initialValue = LocalBitmapCache.getCached(photoPath, 2048),
-        key1 = photoPath,
-    ) {
-        if (value == null) {
-            value = LocalBitmapCache.loadDownsampledBitmap(
+    var bitmap by remember(photoPath) {
+        mutableStateOf(LocalBitmapCache.getCached(photoPath, 2048))
+    }
+    LaunchedEffect(photoPath) {
+        if (bitmap == null) {
+            bitmap = LocalBitmapCache.loadDownsampledBitmap(
                 path = photoPath,
                 maxDimensionPx = 2048,
             )
