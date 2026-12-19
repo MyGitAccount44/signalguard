@@ -39,7 +39,11 @@ class NoOpTelegramClient : TelegramClient {
 
     override suspend fun getChats(limit: Int): List<TelegramChatSummary> = emptyList()
     override suspend fun getChatMessages(chatId: Long, limit: Int): List<TelegramChatMessage> = emptyList()
-    override suspend fun sendTextMessage(chatId: Long, text: String): TelegramChatMessage =
+    override suspend fun sendTextMessage(
+        chatId: Long,
+        text: String,
+        replyToMessageId: Long?,
+    ): TelegramChatMessage =
         TelegramChatMessage(
             id = 0L,
             chatId = chatId,
@@ -48,7 +52,35 @@ class NoOpTelegramClient : TelegramClient {
             text = text,
             timestampEpochMs = 0L,
             isOutgoing = true,
+            replyToMessageId = replyToMessageId,
         )
+
+    override suspend fun sendPhotoMessage(
+        chatId: Long,
+        localFilePath: String,
+        caption: String,
+        replyToMessageId: Long?,
+    ): TelegramChatMessage =
+        TelegramChatMessage(
+            id = 0L,
+            chatId = chatId,
+            senderName = "",
+            senderUserId = null,
+            text = caption.ifBlank { "[Media]" },
+            timestampEpochMs = 0L,
+            isOutgoing = true,
+            isMediaPlaceholder = true,
+            replyToMessageId = replyToMessageId,
+        )
+
+    override suspend fun downloadFile(fileId: Int): String? = null
+
+    override suspend fun toggleReaction(
+        chatId: Long,
+        messageId: Long,
+        emoji: String,
+        currentlyChosen: Boolean,
+    ) {}
 
     override suspend fun markChatRead(chatId: Long, messageIds: List<Long>) {}
 

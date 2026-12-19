@@ -7,6 +7,9 @@ import com.tgspamshield.data.repository.InMemoryBlockedEventRepository
 import com.tgspamshield.data.repository.InMemorySettingsRepository
 import com.tgspamshield.domain.filter.FilterPipeline
 import com.tgspamshield.domain.messaging.TelegramChatKind
+import com.tgspamshield.domain.messaging.TelegramMediaKind
+import com.tgspamshield.domain.messaging.TelegramReactionCount
+import com.tgspamshield.domain.messaging.TelegramReplyPreview
 import com.tgspamshield.domain.model.ActionTaken
 import com.tgspamshield.domain.model.EnforcementMode
 import com.tgspamshield.domain.model.GroupAddEvent
@@ -190,7 +193,7 @@ class TdLibClientImplTest {
         val params = sent.single()
         assertTrue(params.databaseDirectory.endsWith("/tdlib"))
         assertTrue(params.filesDirectory.endsWith("/tdlib_files"))
-        assertFalse(params.useFileDatabase)
+        assertTrue(params.useFileDatabase)
         assertTrue(params.useChatInfoDatabase)
         assertTrue(params.useMessageDatabase)
         assertFalse(params.useSecretChats)
@@ -1722,6 +1725,480 @@ class TdLibClientImplTest {
         assertEquals(0, summary.unreadCount)
         assertTrue(summary.isArchived)
 
+        collectJob.cancel()
+    }
+
+    // -------------------------------------------------------------------------
+    // Rich Media, Replies, & Reactions (Milestone 15)
+    // -------------------------------------------------------------------------
+
+    private fun tdFile(
+        id: Int,
+        localPath: String = "",
+        isDownloadingActive: Boolean = false,
+        isDownloadingCompleted: Boolean = false,
+    ): TdApi.File = TdApi.File().apply {
+        this.id = id
+        this.local = TdApi.LocalFile().apply {
+            this.path = localPath
+            this.isDownloadingActive = isDownloadingActive
+            this.isDownloadingCompleted = isDownloadingCompleted
+        }
+    }
+
+    private fun tdPhotoSize(
+        type: String,
+        file: TdApi.File,
+        width: Int,
+        height: Int,
+    ): TdApi.PhotoSize = TdApi.PhotoSize().apply {
+        this.type = type
+        this.photo = file
+        this.width = width
+        this.height = height
+    }
+
+    @Test
+    fun getChatMessagesExtractsMediaInfoForPhotoVoiceNoteAndDocument() = runTest {
+        val fakeRaw = FakeTdRawClient()
+        val alice = tdUser(id = 301L, firstName = "Alice")
+        val client = createClient(fakeRaw = fakeRaw)
+        bringClientToReady(client = client, fakeRaw = fakeRaw, contacts = listOf(alice))
+
+        val chatId = 401L
+        fakeRaw.pushUpdate(TdApi.UpdateNewChat(tdChat(id = chatId, type = TdApi.ChatTypePrivate(chatId), title = "Alice")))
+
+        val photoContent = TdApi.MessagePhoto().apply {
+            photo = TdApi.Photo().apply {
+                sizes = arrayOf(
+                    tdPhotoSize(
+                        type = "s",
+                        file = tdFile(id = 10, localPath = "/cache/small.jpg", isDownloadingCompleted = true),
+                        width = 160,
+                        height = 120,
+                    ),
+                    tdPhotoSize(
+                        type = "x",
+                        file = tdFile(id = 11, localPath = "/cache/medium.jpg", isDownloadingCompleted = true),
+                        width = 800,
+                        height = 600,
+                    ),
+                    // Exceeds 1280 * 1280 pixel cap -> should be skipped in favor of 800x600
+                    tdPhotoSize(
+                        type = "w",
+                        file = tdFile(id = 12, localPath = "/cache/huge.jpg", isDownloadingCompleted = true),
+                        width = 2560,
+                        height = 1920,
+                    ),
+                )
+            }
+            caption = TdApi.FormattedText("Sunset", emptyArray())
+        }
+
+        val voiceContent = TdApi.MessageVoiceNote().apply {
+            voiceNote = TdApi.VoiceNote().apply {
+                duration = 14
+                mimeType = "audio/ogg"
+                voice = tdFile(
+                    id = 20,
+                    localPath = "/cache/voice_part.ogg",
+                    isDownloadingActive = true,
+                    isDownloadingCompleted = false,
+                )
+            }
+        }
+
+        val documentContent = TdApi.MessageDocument().apply {
+            document = TdApi.Document().apply {
+                fileName = "invoice.pdf"
+                mimeType = "application/pdf"
+                document = tdFile(
+                    id = 30,
+                    localPath = "/cache/incomplete.pdf",
+                    isDownloadingActive = false,
+                    isDownloadingCompleted = false,
+                )
+            }
+        }
+
+        fakeRaw.registerHandler<TdApi.GetChatHistory> {
+            TdApi.Messages(
+                3,
+                arrayOf(
+                    tdMessage(id = 1L, chatId = chatId, senderUserId = 301L, date = 1_700_000_100, content = photoContent),
+                    tdMessage(id = 2L, chatId = chatId, senderUserId = 301L, date = 1_700_000_200, content = voiceContent),
+                    tdMessage(id = 3L, chatId = chatId, senderUserId = 301L, date = 1_700_000_300, content = documentContent),
+                ),
+            )
+        }
+
+        val messages = client.getChatMessages(chatId = chatId, limit = 20)
+        assertEquals(3, messages.size)
+
+        val photoMedia = messages[0].media!!
+        assertEquals(TelegramMediaKind.PHOTO, photoMedia.kind)
+        assertEquals(11, photoMedia.fileId)
+        assertEquals("/cache/medium.jpg", photoMedia.localPath)
+        assertFalse(photoMedia.isDownloading)
+        assertEquals(800, photoMedia.width)
+        assertEquals(600, photoMedia.height)
+
+        val voiceMedia = messages[1].media!!
+        assertEquals(TelegramMediaKind.VOICE_NOTE, voiceMedia.kind)
+        assertEquals(20, voiceMedia.fileId)
+        assertEquals(14, voiceMedia.durationSec)
+        assertEquals("audio/ogg", voiceMedia.mimeType)
+        assertTrue(voiceMedia.isDownloading)
+        assertNull(voiceMedia.localPath)
+
+        val docMedia = messages[2].media!!
+        assertEquals(TelegramMediaKind.DOCUMENT, docMedia.kind)
+        assertEquals(30, docMedia.fileId)
+        assertEquals("invoice.pdf", docMedia.fileName)
+        assertEquals("application/pdf", docMedia.mimeType)
+        assertFalse(docMedia.isDownloading)
+        assertNull(docMedia.localPath)
+    }
+
+    @Test
+    fun getChatMessagesResolvesReplyPreviewFromSameBatchAndLeavesNullWhenTargetMissing() = runTest {
+        val fakeRaw = FakeTdRawClient()
+        val alice = tdUser(id = 301L, firstName = "Alice", lastName = "Smith")
+        val bob = tdUser(id = 302L, firstName = "Bob")
+        val client = createClient(fakeRaw = fakeRaw)
+        bringClientToReady(client = client, fakeRaw = fakeRaw, contacts = listOf(alice, bob))
+
+        val chatId = -100420L
+        fakeRaw.pushUpdate(TdApi.UpdateNewChat(tdChat(id = chatId, type = TdApi.ChatTypeSupergroup(420L, false), title = "Team")))
+
+        val originalMsg = tdMessage(
+            id = 100L,
+            chatId = chatId,
+            senderUserId = 301L,
+            date = 1_700_000_100,
+            content = TdApi.MessageText(TdApi.FormattedText("Meet at 5pm", emptyArray()), null, null),
+        )
+        val replyInBatch = tdMessage(
+            id = 101L,
+            chatId = chatId,
+            senderUserId = 302L,
+            date = 1_700_000_200,
+            content = TdApi.MessageText(TdApi.FormattedText("Sounds good!", emptyArray()), null, null),
+        ).apply {
+            replyTo = TdApi.MessageReplyToMessage().apply {
+                this.chatId = chatId
+                this.messageId = 100L
+            }
+        }
+        val replyOutsideBatch = tdMessage(
+            id = 102L,
+            chatId = chatId,
+            senderUserId = 301L,
+            date = 1_700_000_300,
+            content = TdApi.MessageText(TdApi.FormattedText("Following up", emptyArray()), null, null),
+        ).apply {
+            replyTo = TdApi.MessageReplyToMessage().apply {
+                this.chatId = chatId
+                this.messageId = 55L
+            }
+        }
+
+        fakeRaw.registerHandler<TdApi.GetChatHistory> {
+            TdApi.Messages(3, arrayOf(replyOutsideBatch, replyInBatch, originalMsg))
+        }
+
+        val messages = client.getChatMessages(chatId = chatId, limit = 20)
+        assertEquals(listOf(100L, 101L, 102L), messages.map { it.id })
+
+        assertNull(messages[0].replyToMessageId)
+        assertNull(messages[0].replyPreview)
+
+        assertEquals(100L, messages[1].replyToMessageId)
+        assertEquals(
+            TelegramReplyPreview(
+                messageId = 100L,
+                senderName = "Alice Smith",
+                snippet = "Meet at 5pm",
+            ),
+            messages[1].replyPreview,
+        )
+
+        assertEquals(55L, messages[2].replyToMessageId)
+        assertNull(messages[2].replyPreview)
+    }
+
+    @Test
+    fun getChatMessagesExtractsEmojiReactionsAndIgnoresNonEmojiOrZeroCount() = runTest {
+        val fakeRaw = FakeTdRawClient()
+        val alice = tdUser(id = 301L, firstName = "Alice")
+        val client = createClient(fakeRaw = fakeRaw)
+        bringClientToReady(client = client, fakeRaw = fakeRaw, contacts = listOf(alice))
+
+        val chatId = 403L
+        fakeRaw.pushUpdate(TdApi.UpdateNewChat(tdChat(id = chatId, type = TdApi.ChatTypePrivate(chatId))))
+
+        val msgWithReactions = tdMessage(
+            id = 200L,
+            chatId = chatId,
+            senderUserId = 301L,
+            date = 1_700_000_100,
+        ).apply {
+            interactionInfo = TdApi.MessageInteractionInfo().apply {
+                reactions = TdApi.MessageReactions().apply {
+                    reactions = arrayOf(
+                        TdApi.MessageReaction().apply {
+                            type = TdApi.ReactionTypeEmoji("👍")
+                            totalCount = 4
+                            isChosen = true
+                        },
+                        TdApi.MessageReaction().apply {
+                            type = TdApi.ReactionTypeEmoji("🔥")
+                            totalCount = 2
+                            isChosen = false
+                        },
+                        TdApi.MessageReaction().apply {
+                            type = TdApi.ReactionTypeCustomEmoji(999_888L)
+                            totalCount = 5
+                            isChosen = false
+                        },
+                        TdApi.MessageReaction().apply {
+                            type = TdApi.ReactionTypeEmoji("😂")
+                            totalCount = 0
+                            isChosen = false
+                        },
+                        TdApi.MessageReaction().apply {
+                            type = TdApi.ReactionTypeEmoji("")
+                            totalCount = 1
+                            isChosen = false
+                        },
+                    )
+                }
+            }
+        }
+
+        fakeRaw.registerHandler<TdApi.GetChatHistory> {
+            TdApi.Messages(1, arrayOf(msgWithReactions))
+        }
+
+        val messages = client.getChatMessages(chatId = chatId, limit = 10)
+        assertEquals(1, messages.size)
+        assertEquals(
+            listOf(
+                TelegramReactionCount(emoji = "👍", count = 4, isChosen = true),
+                TelegramReactionCount(emoji = "🔥", count = 2, isChosen = false),
+            ),
+            messages.single().reactions,
+        )
+    }
+
+    @Test
+    fun downloadFileReturnsLocalPathOnSuccessAndNullOn404OrInvalidFileId() = runTest {
+        val fakeRaw = FakeTdRawClient()
+        val client = createClient(fakeRaw = fakeRaw)
+        bringClientToReady(client = client, fakeRaw = fakeRaw)
+
+        assertNull(client.downloadFile(0))
+        assertNull(client.downloadFile(-5))
+        assertTrue(fakeRaw.queriesOfType<TdApi.DownloadFile>().isEmpty())
+
+        fakeRaw.registerHandler<TdApi.DownloadFile> { query ->
+            when (query.fileId) {
+                77 -> tdFile(id = 77, localPath = "/data/tdlib/photo_77.jpg", isDownloadingCompleted = true)
+                404 -> TdApi.Error(404, "FILE_NOT_FOUND")
+                else -> TdApi.Error(500, "IO_ERROR")
+            }
+        }
+
+        val downloadedPath = client.downloadFile(77)
+        assertEquals("/data/tdlib/photo_77.jpg", downloadedPath)
+        val downloadQuery = fakeRaw.queriesOfType<TdApi.DownloadFile>().single()
+        assertEquals(77, downloadQuery.fileId)
+        assertEquals(16, downloadQuery.priority)
+        assertEquals(0L, downloadQuery.offset)
+        assertEquals(0L, downloadQuery.limit)
+        assertTrue(downloadQuery.synchronous)
+
+        assertNull(client.downloadFile(404))
+
+        val error = runCatching { client.downloadFile(500) }.exceptionOrNull()
+        assertTrue(error is TdLibException)
+        assertEquals(500, (error as TdLibException).code)
+    }
+
+    @Test
+    fun sendTextMessageSendsInputMessageReplyToMessageWhenProvidedAndNullWhenOmitted() = runTest {
+        val fakeRaw = FakeTdRawClient()
+        val client = createClient(fakeRaw = fakeRaw)
+        bringClientToReady(client = client, fakeRaw = fakeRaw)
+
+        fakeRaw.registerHandler<TdApi.SendMessage> { query ->
+            val inputText = query.inputMessageContent as TdApi.InputMessageText
+            val replyId = (query.replyTo as? TdApi.InputMessageReplyToMessage)?.messageId ?: 0L
+            tdMessage(
+                id = 900L,
+                chatId = query.chatId,
+                senderUserId = 1001L,
+                date = 1_700_000_800,
+                isOutgoing = true,
+                content = TdApi.MessageText(inputText.text, null, null),
+            ).apply {
+                if (replyId > 0L) {
+                    replyTo = TdApi.MessageReplyToMessage().apply {
+                        this.chatId = query.chatId
+                        this.messageId = replyId
+                    }
+                }
+            }
+        }
+
+        val replyResult = client.sendTextMessage(chatId = 200L, text = "Replying now", replyToMessageId = 42L)
+        val replyQuery = fakeRaw.queriesOfType<TdApi.SendMessage>().last()
+        assertTrue(replyQuery.replyTo is TdApi.InputMessageReplyToMessage)
+        val replyTo = replyQuery.replyTo as TdApi.InputMessageReplyToMessage
+        assertEquals(42L, replyTo.messageId)
+        assertNull(replyTo.quote)
+        assertEquals(0, replyTo.checklistTaskId)
+        assertEquals(42L, replyResult.replyToMessageId)
+
+        val plainResult = client.sendTextMessage(chatId = 200L, text = "No reply")
+        val plainQuery = fakeRaw.queriesOfType<TdApi.SendMessage>().last()
+        assertNull(plainQuery.replyTo)
+        assertNull(plainResult.replyToMessageId)
+    }
+
+    @Test
+    fun sendPhotoMessageSendsInputMessagePhotoWithOptionalCaptionAndReplyTo() = runTest {
+        val fakeRaw = FakeTdRawClient()
+        val client = createClient(fakeRaw = fakeRaw)
+        bringClientToReady(client = client, fakeRaw = fakeRaw)
+
+        fakeRaw.registerHandler<TdApi.SendMessage> { query ->
+            val inputPhoto = query.inputMessageContent as TdApi.InputMessagePhoto
+            tdMessage(
+                id = 910L,
+                chatId = query.chatId,
+                senderUserId = 1001L,
+                date = 1_700_000_850,
+                isOutgoing = true,
+                content = TdApi.MessagePhoto().apply {
+                    caption = inputPhoto.caption
+                    photo = TdApi.Photo().apply {
+                        sizes = arrayOf(
+                            tdPhotoSize(
+                                type = "x",
+                                file = tdFile(
+                                    id = 55,
+                                    localPath = (inputPhoto.photo as TdApi.InputFileLocal).path,
+                                    isDownloadingCompleted = true,
+                                ),
+                                width = 640,
+                                height = 480,
+                            ),
+                        )
+                    }
+                },
+            ).apply {
+                val replyId = (query.replyTo as? TdApi.InputMessageReplyToMessage)?.messageId ?: 0L
+                if (replyId > 0L) {
+                    replyTo = TdApi.MessageReplyToMessage().apply {
+                        this.chatId = query.chatId
+                        this.messageId = replyId
+                    }
+                }
+            }
+        }
+
+        val withCaptionAndReply = client.sendPhotoMessage(
+            chatId = 200L,
+            localFilePath = "/tmp/pic.jpg",
+            caption = "Look at this",
+            replyToMessageId = 77L,
+        )
+
+        val firstQuery = fakeRaw.queriesOfType<TdApi.SendMessage>().last()
+        assertEquals(200L, firstQuery.chatId)
+        assertTrue(firstQuery.replyTo is TdApi.InputMessageReplyToMessage)
+        assertEquals(77L, (firstQuery.replyTo as TdApi.InputMessageReplyToMessage).messageId)
+        assertTrue(firstQuery.inputMessageContent is TdApi.InputMessagePhoto)
+        val firstPhoto = firstQuery.inputMessageContent as TdApi.InputMessagePhoto
+        assertTrue(firstPhoto.photo is TdApi.InputFileLocal)
+        assertEquals("/tmp/pic.jpg", (firstPhoto.photo as TdApi.InputFileLocal).path)
+        assertEquals("Look at this", firstPhoto.caption.text)
+        assertNull(firstPhoto.caption.entities)
+
+        assertEquals("Look at this", withCaptionAndReply.text)
+        assertEquals(77L, withCaptionAndReply.replyToMessageId)
+        assertEquals(TelegramMediaKind.PHOTO, withCaptionAndReply.media?.kind)
+        assertEquals("/tmp/pic.jpg", withCaptionAndReply.media?.localPath)
+
+        val withoutCaptionOrReply = client.sendPhotoMessage(
+            chatId = 200L,
+            localFilePath = "/tmp/pic2.jpg",
+        )
+        val secondQuery = fakeRaw.queriesOfType<TdApi.SendMessage>().last()
+        assertNull(secondQuery.replyTo)
+        val secondPhoto = secondQuery.inputMessageContent as TdApi.InputMessagePhoto
+        assertEquals("/tmp/pic2.jpg", (secondPhoto.photo as TdApi.InputFileLocal).path)
+        assertNull(secondPhoto.caption)
+        assertEquals("[Media]", withoutCaptionOrReply.text)
+        assertNull(withoutCaptionOrReply.replyToMessageId)
+    }
+
+    @Test
+    fun toggleReactionSendsAddOrRemoveAndEmitsChatIdOnChatUpdates() = runTest {
+        val fakeRaw = FakeTdRawClient()
+        val client = createClient(fakeRaw = fakeRaw)
+        bringClientToReady(client = client, fakeRaw = fakeRaw)
+
+        fakeRaw.registerHandler<TdApi.AddMessageReaction> { TdApi.Ok() }
+        fakeRaw.registerHandler<TdApi.RemoveMessageReaction> { TdApi.Ok() }
+
+        val emittedChatIds = mutableListOf<Long>()
+        val collectJob = backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) {
+            client.chatUpdates.toList(emittedChatIds)
+        }
+
+        client.toggleReaction(chatId = 555L, messageId = 10L, emoji = "❤️", currentlyChosen = false)
+        val addQuery = fakeRaw.queriesOfType<TdApi.AddMessageReaction>().single()
+        assertEquals(555L, addQuery.chatId)
+        assertEquals(10L, addQuery.messageId)
+        assertEquals("❤️", (addQuery.reactionType as TdApi.ReactionTypeEmoji).emoji)
+        assertFalse(addQuery.isBig)
+        assertFalse(addQuery.updateRecentReactions)
+
+        client.toggleReaction(chatId = 555L, messageId = 10L, emoji = "❤️", currentlyChosen = true)
+        val removeQuery = fakeRaw.queriesOfType<TdApi.RemoveMessageReaction>().single()
+        assertEquals(555L, removeQuery.chatId)
+        assertEquals(10L, removeQuery.messageId)
+        assertEquals("❤️", (removeQuery.reactionType as TdApi.ReactionTypeEmoji).emoji)
+
+        advanceUntilIdle()
+        assertEquals(listOf(555L, 555L), emittedChatIds)
+
+        collectJob.cancel()
+    }
+
+    @Test
+    fun updateMessageInteractionInfoEmitsChatIdOnChatUpdates() = runTest {
+        val fakeRaw = FakeTdRawClient()
+        val client = createClient(fakeRaw = fakeRaw)
+        bringClientToReady(client = client, fakeRaw = fakeRaw)
+
+        val emittedChatIds = mutableListOf<Long>()
+        val collectJob = backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) {
+            client.chatUpdates.toList(emittedChatIds)
+        }
+
+        fakeRaw.pushUpdate(
+            TdApi.UpdateMessageInteractionInfo(
+                /* chatId = */ 777L,
+                /* messageId = */ 88L,
+                /* interactionInfo = */ TdApi.MessageInteractionInfo(),
+            ),
+        )
+        advanceUntilIdle()
+
+        assertEquals(listOf(777L), emittedChatIds)
         collectJob.cancel()
     }
 }

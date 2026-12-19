@@ -5,6 +5,10 @@ import com.tgspamshield.data.telegram.ConnectionState
 import com.tgspamshield.data.telegram.TelegramClient
 import com.tgspamshield.domain.messaging.TelegramChatMessage
 import com.tgspamshield.domain.messaging.TelegramChatSummary
+import com.tgspamshield.domain.messaging.TelegramMediaInfo
+import com.tgspamshield.domain.messaging.TelegramMediaKind
+import com.tgspamshield.domain.messaging.TelegramReactionCount
+import com.tgspamshield.domain.messaging.TelegramReplyPreview
 import com.tgspamshield.domain.model.IncomingEvent
 import com.tgspamshield.domain.model.UserProfile
 import kotlinx.coroutines.flow.Flow
@@ -43,9 +47,28 @@ class FakeTelegramClient(
     val callRecords: MutableList<CallRecord> = mutableListOf()
     val operations: MutableList<String> = mutableListOf()
 
+    data class SentPhotoRecord(
+        val chatId: Long,
+        val localFilePath: String,
+        val caption: String,
+        val replyToMessageId: Long?,
+    )
+
+    data class ToggledReactionRecord(
+        val chatId: Long,
+        val messageId: Long,
+        val emoji: String,
+        val currentlyChosen: Boolean,
+    )
+
     val chats: MutableList<TelegramChatSummary> = mutableListOf()
     val messagesByChat: MutableMap<Long, MutableList<TelegramChatMessage>> = mutableMapOf()
     val sentMessages: MutableList<Pair<Long, String>> = mutableListOf()
+    val sentReplies: MutableList<Triple<Long, String, Long?>> = mutableListOf()
+    val sentPhotos: MutableList<SentPhotoRecord> = mutableListOf()
+    val downloadedFileIds: MutableList<Int> = mutableListOf()
+    val downloadableFiles: MutableMap<Int, String> = mutableMapOf()
+    val toggledReactions: MutableList<ToggledReactionRecord> = mutableListOf()
     val markedReadCalls: MutableList<Pair<Long, List<Long>>> = mutableListOf()
 
     val blockedUserIds: MutableList<Long> = mutableListOf()
@@ -172,9 +195,14 @@ class FakeTelegramClient(
             .takeLast(limit)
     }
 
-    override suspend fun sendTextMessage(chatId: Long, text: String): TelegramChatMessage {
+    override suspend fun sendTextMessage(
+        chatId: Long,
+        text: String,
+        replyToMessageId: Long?,
+    ): TelegramChatMessage {
         record("sendTextMessage", chatId)
         sentMessages.add(chatId to text)
+        sentReplies.add(Triple(chatId, text, replyToMessageId))
         val chatMessages = messagesByChat.getOrPut(chatId) { mutableListOf() }
         val nextId = (chatMessages.maxOfOrNull { it.id } ?: 0L) + 1L
         val nextTimestamp = maxOf(
@@ -185,6 +213,15 @@ class FakeTelegramClient(
             .filter { it.isNotBlank() }
             .joinToString(" ")
             .ifBlank { currentUser.username?.let { "@$it" } ?: "User ${currentUser.id}" }
+        val replyPreview = replyToMessageId?.let { targetId ->
+            chatMessages.find { it.id == targetId }?.let { target ->
+                TelegramReplyPreview(
+                    messageId = target.id,
+                    senderName = target.senderName,
+                    snippet = target.text,
+                )
+            }
+        }
         val message = TelegramChatMessage(
             id = nextId,
             chatId = chatId,
@@ -193,10 +230,132 @@ class FakeTelegramClient(
             text = text,
             timestampEpochMs = nextTimestamp,
             isOutgoing = true,
+            replyToMessageId = replyToMessageId,
+            replyPreview = replyPreview,
         )
         chatMessages.add(message)
         chatUpdatesFlow.tryEmit(chatId)
         return message
+    }
+
+    override suspend fun sendPhotoMessage(
+        chatId: Long,
+        localFilePath: String,
+        caption: String,
+        replyToMessageId: Long?,
+    ): TelegramChatMessage {
+        record("sendPhotoMessage", chatId)
+        sentPhotos.add(
+            SentPhotoRecord(
+                chatId = chatId,
+                localFilePath = localFilePath,
+                caption = caption,
+                replyToMessageId = replyToMessageId,
+            ),
+        )
+        val chatMessages = messagesByChat.getOrPut(chatId) { mutableListOf() }
+        val nextId = (chatMessages.maxOfOrNull { it.id } ?: 0L) + 1L
+        val nextTimestamp = maxOf(
+            System.currentTimeMillis(),
+            (chatMessages.maxOfOrNull { it.timestampEpochMs } ?: 0L) + 1L,
+        )
+        val senderName = listOf(currentUser.firstName, currentUser.lastName)
+            .filter { it.isNotBlank() }
+            .joinToString(" ")
+            .ifBlank { currentUser.username?.let { "@$it" } ?: "User ${currentUser.id}" }
+        val replyPreview = replyToMessageId?.let { targetId ->
+            chatMessages.find { it.id == targetId }?.let { target ->
+                TelegramReplyPreview(
+                    messageId = target.id,
+                    senderName = target.senderName,
+                    snippet = target.text,
+                )
+            }
+        }
+        val message = TelegramChatMessage(
+            id = nextId,
+            chatId = chatId,
+            senderName = senderName,
+            senderUserId = currentUser.id,
+            text = caption.ifBlank { "[Media]" },
+            timestampEpochMs = nextTimestamp,
+            isOutgoing = true,
+            isMediaPlaceholder = true,
+            media = TelegramMediaInfo(
+                kind = TelegramMediaKind.PHOTO,
+                fileId = nextId.toInt(),
+                localPath = localFilePath,
+            ),
+            replyToMessageId = replyToMessageId,
+            replyPreview = replyPreview,
+        )
+        chatMessages.add(message)
+        chatUpdatesFlow.tryEmit(chatId)
+        return message
+    }
+
+    override suspend fun downloadFile(fileId: Int): String? {
+        record("downloadFile")
+        downloadedFileIds.add(fileId)
+        return downloadableFiles[fileId]
+    }
+
+    override suspend fun toggleReaction(
+        chatId: Long,
+        messageId: Long,
+        emoji: String,
+        currentlyChosen: Boolean,
+    ) {
+        record("toggleReaction", chatId)
+        toggledReactions.add(
+            ToggledReactionRecord(
+                chatId = chatId,
+                messageId = messageId,
+                emoji = emoji,
+                currentlyChosen = currentlyChosen,
+            ),
+        )
+        val chatMessages = messagesByChat[chatId]
+        if (chatMessages != null) {
+            val msgIndex = chatMessages.indexOfFirst { it.id == messageId }
+            if (msgIndex >= 0) {
+                val msg = chatMessages[msgIndex]
+                val updatedReactions = msg.reactions.toMutableList()
+                val reactionIndex = updatedReactions.indexOfFirst { it.emoji == emoji }
+                if (currentlyChosen) {
+                    if (reactionIndex >= 0) {
+                        val existing = updatedReactions[reactionIndex]
+                        val newCount = existing.count - 1
+                        if (newCount <= 0) {
+                            updatedReactions.removeAt(reactionIndex)
+                        } else {
+                            updatedReactions[reactionIndex] = existing.copy(
+                                count = newCount,
+                                isChosen = false,
+                            )
+                        }
+                    }
+                } else {
+                    if (reactionIndex >= 0) {
+                        val existing = updatedReactions[reactionIndex]
+                        updatedReactions[reactionIndex] = existing.copy(
+                            count = existing.count + 1,
+                            isChosen = true,
+                        )
+                    } else {
+                        updatedReactions.add(
+                            TelegramReactionCount(
+                                emoji = emoji,
+                                count = 1,
+                                isChosen = true,
+                            ),
+                        )
+                    }
+                }
+                chatMessages[msgIndex] = msg.copy(reactions = updatedReactions)
+            }
+        }
+        chatUpdatesFlow.tryEmit(chatId)
     }
 
     override suspend fun markChatRead(chatId: Long, messageIds: List<Long>) {

@@ -2,6 +2,9 @@ package com.tgspamshield.data.telegram
 
 import com.tgspamshield.domain.messaging.TelegramChatKind
 import com.tgspamshield.domain.messaging.TelegramChatSummary
+import com.tgspamshield.domain.messaging.TelegramMediaInfo
+import com.tgspamshield.domain.messaging.TelegramMediaKind
+import com.tgspamshield.domain.messaging.TelegramReactionCount
 import com.tgspamshield.domain.model.UserProfile
 import com.tgspamshield.domain.model.UserType
 import org.drinkless.tdlib.TdApi
@@ -85,4 +88,155 @@ fun TdApi.Chat.toTelegramChatSummary(): TelegramChatSummary {
         unreadCount = unreadCount,
         isArchived = positions?.any { it?.list is TdApi.ChatListArchive } == true,
     )
+}
+
+private fun TdApi.File.toLocalPathOrNull(): String? =
+    local?.path?.takeIf { it.isNotBlank() && local.isDownloadingCompleted }
+
+private fun TdApi.File.isDownloadingNow(): Boolean =
+    local?.isDownloadingActive == true
+
+fun TdApi.MessageContent?.extractMediaInfo(): TelegramMediaInfo? = when (this) {
+    is TdApi.MessagePhoto -> {
+        val validSizes = photo?.sizes
+            ?.filterNotNull()
+            ?.filter { it.photo != null && it.photo.id > 0 }
+            .orEmpty()
+        val maxReasonablePixels = 1280L * 1280L
+        val chosen = validSizes
+            .filter { it.width.toLong() * it.height.toLong() <= maxReasonablePixels }
+            .maxByOrNull { it.width.toLong() * it.height.toLong() }
+            ?: validSizes.maxByOrNull { it.width.toLong() * it.height.toLong() }
+        val file = chosen?.photo
+        if (chosen == null || file == null || file.id <= 0) {
+            null
+        } else {
+            TelegramMediaInfo(
+                kind = TelegramMediaKind.PHOTO,
+                fileId = file.id,
+                localPath = file.toLocalPathOrNull(),
+                isDownloading = file.isDownloadingNow(),
+                width = chosen.width.takeIf { it > 0 },
+                height = chosen.height.takeIf { it > 0 },
+            )
+        }
+    }
+    is TdApi.MessageVideo -> {
+        val videoData = video
+        val file = videoData?.video?.takeIf { it.id > 0 }
+        if (videoData == null || file == null) {
+            null
+        } else {
+            TelegramMediaInfo(
+                kind = TelegramMediaKind.VIDEO,
+                fileId = file.id,
+                localPath = file.toLocalPathOrNull(),
+                isDownloading = file.isDownloadingNow(),
+                mimeType = videoData.mimeType?.takeIf { it.isNotBlank() },
+                fileName = videoData.fileName?.takeIf { it.isNotBlank() },
+                durationSec = videoData.duration.takeIf { it > 0 },
+                width = videoData.width.takeIf { it > 0 },
+                height = videoData.height.takeIf { it > 0 },
+            )
+        }
+    }
+    is TdApi.MessageVoiceNote -> {
+        val voiceData = voiceNote
+        val file = voiceData?.voice?.takeIf { it.id > 0 }
+        if (voiceData == null || file == null) {
+            null
+        } else {
+            TelegramMediaInfo(
+                kind = TelegramMediaKind.VOICE_NOTE,
+                fileId = file.id,
+                localPath = file.toLocalPathOrNull(),
+                isDownloading = file.isDownloadingNow(),
+                mimeType = voiceData.mimeType?.takeIf { it.isNotBlank() },
+                durationSec = voiceData.duration.takeIf { it > 0 },
+            )
+        }
+    }
+    is TdApi.MessageAudio -> {
+        val audioData = audio
+        val file = audioData?.audio?.takeIf { it.id > 0 }
+        if (audioData == null || file == null) {
+            null
+        } else {
+            TelegramMediaInfo(
+                kind = TelegramMediaKind.AUDIO,
+                fileId = file.id,
+                localPath = file.toLocalPathOrNull(),
+                isDownloading = file.isDownloadingNow(),
+                mimeType = audioData.mimeType?.takeIf { it.isNotBlank() },
+                fileName = audioData.fileName?.takeIf { it.isNotBlank() },
+                durationSec = audioData.duration.takeIf { it > 0 },
+            )
+        }
+    }
+    is TdApi.MessageDocument -> {
+        val documentData = document
+        val file = documentData?.document?.takeIf { it.id > 0 }
+        if (documentData == null || file == null) {
+            null
+        } else {
+            TelegramMediaInfo(
+                kind = TelegramMediaKind.DOCUMENT,
+                fileId = file.id,
+                localPath = file.toLocalPathOrNull(),
+                isDownloading = file.isDownloadingNow(),
+                mimeType = documentData.mimeType?.takeIf { it.isNotBlank() },
+                fileName = documentData.fileName?.takeIf { it.isNotBlank() },
+            )
+        }
+    }
+    is TdApi.MessageAnimation -> {
+        val animData = animation
+        val file = animData?.animation?.takeIf { it.id > 0 }
+        if (animData == null || file == null) {
+            null
+        } else {
+            TelegramMediaInfo(
+                kind = TelegramMediaKind.ANIMATION,
+                fileId = file.id,
+                localPath = file.toLocalPathOrNull(),
+                isDownloading = file.isDownloadingNow(),
+                mimeType = animData.mimeType?.takeIf { it.isNotBlank() },
+                fileName = animData.fileName?.takeIf { it.isNotBlank() },
+                durationSec = animData.duration.takeIf { it > 0 },
+                width = animData.width.takeIf { it > 0 },
+                height = animData.height.takeIf { it > 0 },
+            )
+        }
+    }
+    is TdApi.MessageSticker -> {
+        val stickerData = sticker
+        val file = stickerData?.sticker?.takeIf { it.id > 0 }
+        if (stickerData == null || file == null) {
+            null
+        } else {
+            TelegramMediaInfo(
+                kind = TelegramMediaKind.STICKER,
+                fileId = file.id,
+                localPath = file.toLocalPathOrNull(),
+                isDownloading = file.isDownloadingNow(),
+                width = stickerData.width.takeIf { it > 0 },
+                height = stickerData.height.takeIf { it > 0 },
+            )
+        }
+    }
+    else -> null
+}
+
+fun TdApi.Message.extractReactions(): List<TelegramReactionCount> {
+    val rawReactions = interactionInfo?.reactions?.reactions ?: return emptyList()
+    return rawReactions.filterNotNull().mapNotNull { reaction ->
+        if (reaction.totalCount <= 0) return@mapNotNull null
+        val emojiType = reaction.type as? TdApi.ReactionTypeEmoji ?: return@mapNotNull null
+        val emoji = emojiType.emoji?.takeIf { it.isNotBlank() } ?: return@mapNotNull null
+        TelegramReactionCount(
+            emoji = emoji,
+            count = reaction.totalCount,
+            isChosen = reaction.isChosen,
+        )
+    }
 }

@@ -29,7 +29,15 @@ interface TelegramClient {
 
     suspend fun getChats(limit: Int = 50): List<TelegramChatSummary>
     suspend fun getChatMessages(chatId: Long, limit: Int = 50): List<TelegramChatMessage>
-    suspend fun sendTextMessage(chatId: Long, text: String): TelegramChatMessage
+    suspend fun sendTextMessage(chatId: Long, text: String, replyToMessageId: Long? = null): TelegramChatMessage
+    suspend fun sendPhotoMessage(
+        chatId: Long,
+        localFilePath: String,
+        caption: String = "",
+        replyToMessageId: Long? = null,
+    ): TelegramChatMessage
+    suspend fun downloadFile(fileId: Int): String?
+    suspend fun toggleReaction(chatId: Long, messageId: Long, emoji: String, currentlyChosen: Boolean)
     suspend fun markChatRead(chatId: Long, messageIds: List<Long>)
 
     suspend fun blockSender(userId: Long)
