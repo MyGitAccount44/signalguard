@@ -137,6 +137,7 @@ fun SettingsRoute(
         },
         onSmsProtectionEnabledChange = viewModel::setSmsProtectionEnabled,
         onSmsSkipSavedContactsChange = viewModel::setSmsSkipSavedContacts,
+        onUnifiedInboxEnabledChange = viewModel::setUnifiedInboxEnabled,
         onOpenSmsFilterRules = onOpenSmsFilterRules,
         onOpenBlockedSmsSenders = onOpenBlockedSmsSenders,
     )
@@ -161,6 +162,7 @@ fun SettingsContent(
     onRequestDefaultSmsApp: () -> Unit = {},
     onSmsProtectionEnabledChange: (Boolean) -> Unit = {},
     onSmsSkipSavedContactsChange: (Boolean) -> Unit = {},
+    onUnifiedInboxEnabledChange: (Boolean) -> Unit = {},
     onOpenSmsFilterRules: () -> Unit = {},
     onOpenBlockedSmsSenders: () -> Unit = {},
 ) {
@@ -288,6 +290,16 @@ fun SettingsContent(
             }
         }
 
+        SettingsSectionCard(title = "Inbox Layout") {
+            SettingsToggleRow(
+                title = "Combine Telegram & SMS in one inbox",
+                subtitle = "Off: Separate Telegram and SMS tabs (recommended). On: Single combined Messages tab.",
+                checked = uiState.settings.unifiedInboxEnabled,
+                onCheckedChange = onUnifiedInboxEnabledChange,
+                switchTestTag = "switch_unified_inbox",
+            )
+        }
+
         SettingsSectionCard(title = "Smart Notifications") {
             SettingsToggleRow(
                 title = "Notify for Allowed DMs",
@@ -348,7 +360,7 @@ fun SettingsContent(
                     Spacer(modifier = Modifier.height(2.dp))
                     Text(
                         text = if (isDefaultSmsApp) {
-                            "TG Spam Shield handles incoming texts."
+                            "SignalGuard handles incoming texts."
                         } else {
                             "Required to filter incoming SMS messages."
                         },
