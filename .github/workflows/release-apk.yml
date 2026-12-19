@@ -91,7 +91,7 @@ jobs:
             if [ -n "${RAW_KEYSTORE_PASSWORD:-}" ]; then
               EFF_STORE_PASS="$RAW_KEYSTORE_PASSWORD"
               EFF_KEY_PASS="${RAW_KEY_PASSWORD:-$RAW_KEYSTORE_PASSWORD}"
-              keytool -genkeypair -v -keystore "$KEYSTORE_PATH" -keyalg RSA -keysize 2048 -validity 10000 -alias "$EFF_ALIAS" -storepass "$EFF_STORE_PASS" -keypass "$EFF_KEY_PASS" -dname "CN=TG Spam Shield, O=TGSpamShield, C=US" >/dev/null 2>&1
+              keytool -genkeypair -v -keystore "$KEYSTORE_PATH" -keyalg RSA -keysize 2048 -validity 10000 -alias "$EFF_ALIAS" -storepass "$EFF_STORE_PASS" -keypass "$EFF_KEY_PASS" -dname "CN=SignalGuard, O=SignalGuard, C=US" >/dev/null 2>&1
               mkdir -p "$RUNNER_TEMP/keystore-bootstrap"
               base64 -w 0 "$KEYSTORE_PATH" > "$RUNNER_TEMP/keystore-bootstrap/RELEASE_KEYSTORE_BASE64.txt"
               cp "$KEYSTORE_PATH" "$RUNNER_TEMP/keystore-bootstrap/release-keystore.jks"
@@ -113,7 +113,7 @@ jobs:
               echo "::add-mask::$ONE_TIME_PASS"
               EFF_STORE_PASS="$ONE_TIME_PASS"
               EFF_KEY_PASS="$ONE_TIME_PASS"
-              keytool -genkeypair -v -keystore "$KEYSTORE_PATH" -keyalg RSA -keysize 2048 -validity 10000 -alias "$EFF_ALIAS" -storepass "$EFF_STORE_PASS" -keypass "$EFF_KEY_PASS" -dname "CN=TG Spam Shield, O=TGSpamShield, C=US" >/dev/null 2>&1
+              keytool -genkeypair -v -keystore "$KEYSTORE_PATH" -keyalg RSA -keysize 2048 -validity 10000 -alias "$EFF_ALIAS" -storepass "$EFF_STORE_PASS" -keypass "$EFF_KEY_PASS" -dname "CN=SignalGuard, O=SignalGuard, C=US" >/dev/null 2>&1
               UPLOAD_KEYSTORE_BOOTSTRAP="false"
               {
                 echo "### ⚠️ Ephemeral One-Time Keystore Generated"
@@ -163,7 +163,7 @@ jobs:
           fi
           "$APKSIGNER" verify --verbose "$APK_PATH"
           mkdir -p "$RUNNER_TEMP"
-          TARGET_APK="$RUNNER_TEMP/tg-spam-shield-release.apk"
+          TARGET_APK="$RUNNER_TEMP/signalguard-release.apk"
           cp "$APK_PATH" "$TARGET_APK"
           SHA256="$(sha256sum "$TARGET_APK" | awk '{print $1}')"
           {
@@ -171,7 +171,7 @@ jobs:
             echo ""
             echo "| Property | Value |"
             echo "| --- | --- |"
-            echo "| **File Name** | \`tg-spam-shield-release.apk\` |"
+            echo "| **File Name** | \`signalguard-release.apk\` |"
             echo "| **SHA-256 Checksum** | \`$SHA256\` |"
             echo ""
             echo "You can download the signed APK from the workflow artifacts below."
@@ -180,8 +180,8 @@ jobs:
       - name: Upload signed release APK artifact
         uses: actions/upload-artifact@v4
         with:
-          name: tg-spam-shield-release-apk
-          path: ${{ runner.temp }}/tg-spam-shield-release.apk
+          name: signalguard-release-apk
+          path: ${{ runner.temp }}/signalguard-release.apk
           retention-days: 30
           if-no-files-found: error
 
@@ -212,11 +212,11 @@ jobs:
             echo "::error::Invalid release tag format: $TAG"
             exit 1
           fi
-          TARGET_APK="$RUNNER_TEMP/tg-spam-shield-release.apk"
+          TARGET_APK="$RUNNER_TEMP/signalguard-release.apk"
           if gh release view "$TAG" >/dev/null 2>&1; then
             gh release upload "$TAG" "$TARGET_APK" --clobber
           else
-            gh release create "$TAG" "$TARGET_APK" --target "$GITHUB_SHA" --title "TG Spam Shield $TAG" --generate-notes
+            gh release create "$TAG" "$TARGET_APK" --target "$GITHUB_SHA" --title "SignalGuard $TAG" --generate-notes
           fi
 
       - name: Clean up temporary signing files
