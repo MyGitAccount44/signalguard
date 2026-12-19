@@ -190,7 +190,7 @@ class TdLibClientImplTest {
         val params = sent.single()
         assertTrue(params.databaseDirectory.endsWith("/tdlib"))
         assertTrue(params.filesDirectory.endsWith("/tdlib_files"))
-        assertFalse(params.useFileDatabase)
+        assertTrue(params.useFileDatabase)
         assertTrue(params.useChatInfoDatabase)
         assertTrue(params.useMessageDatabase)
         assertFalse(params.useSecretChats)
