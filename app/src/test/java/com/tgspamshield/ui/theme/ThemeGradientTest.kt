@@ -28,13 +28,21 @@ class ThemeGradientTest {
     )
 
     @Test
-    fun allThemesDefineMultiStopOutgoingGradientsInLightAndDarkModes() {
+    fun allThemesDefineMultiStopOutgoingAndIncomingGradientsInLightAndDarkModes() {
         for (theme in AppColorTheme.entries) {
             for (dark in listOf(false, true)) {
                 val colors = bubbleColorsFor(theme, darkTheme = dark)
                 assertTrue(
-                    "${theme.name} (dark=$dark) should define >= 2 gradient stops",
+                    "${theme.name} (dark=$dark) should define >= 2 outgoing gradient stops",
                     colors.outgoingGradientColors.size >= 2,
+                )
+                assertTrue(
+                    "${theme.name} (dark=$dark) should define >= 2 incoming gradient stops",
+                    colors.incomingGradientColors.size >= 2,
+                )
+                assertTrue(
+                    "${theme.name} (dark=$dark) incoming and outgoing gradients should differ",
+                    colors.incomingGradientColors != colors.outgoingGradientColors,
                 )
                 assertEquals(theme.isGradientByDefault, colors.isGradientByDefault)
             }
@@ -58,45 +66,70 @@ class ThemeGradientTest {
     }
 
     @Test
-    fun effectiveOutgoingGradientReturnsNullForSolidThemeWhenToggleDisabled() {
+    fun effectiveOutgoingAndIncomingGradientsReturnNullForSolidThemeWhenToggleDisabled() {
         val solidThemes = AppColorTheme.entries.filterNot { it.isGradientByDefault }
         for (theme in solidThemes) {
             assertFalse(theme.isGradientByDefault)
-            val result = effectiveOutgoingGradient(
-                appearanceFor(theme = theme, gradientBubblesEnabled = false),
-            )
-            assertNull("Expected null gradient for solid theme ${theme.name} when toggle is off", result)
+            for (dark in listOf(false, true)) {
+                val appearance = appearanceFor(
+                    theme = theme,
+                    darkTheme = dark,
+                    gradientBubblesEnabled = false,
+                )
+                assertNull(
+                    "Expected null outgoing gradient for solid theme ${theme.name} (dark=$dark) when toggle is off",
+                    effectiveOutgoingGradient(appearance),
+                )
+                assertNull(
+                    "Expected null incoming gradient for solid theme ${theme.name} (dark=$dark) when toggle is off",
+                    effectiveIncomingGradient(appearance),
+                )
+            }
         }
     }
 
     @Test
-    fun effectiveOutgoingGradientReturnsPaletteForSolidThemeWhenToggleEnabled() {
-        val appearance = appearanceFor(
-            theme = AppColorTheme.CLASSIC_TELEGRAM,
-            darkTheme = true,
-            gradientBubblesEnabled = true,
-        )
-        val result = effectiveOutgoingGradient(appearance)
-        assertNotNull(result)
-        assertEquals(appearance.bubbleColors.outgoingGradientColors, result)
+    fun effectiveOutgoingAndIncomingGradientsReturnPalettesForSolidThemesWhenToggleEnabled() {
+        val solidThemes = AppColorTheme.entries.filterNot { it.isGradientByDefault }
+        for (theme in solidThemes) {
+            for (dark in listOf(false, true)) {
+                val appearance = appearanceFor(
+                    theme = theme,
+                    darkTheme = dark,
+                    gradientBubblesEnabled = true,
+                )
+                val outgoing = effectiveOutgoingGradient(appearance)
+                val incoming = effectiveIncomingGradient(appearance)
+                assertNotNull(outgoing)
+                assertNotNull(incoming)
+                assertEquals(appearance.bubbleColors.outgoingGradientColors, outgoing)
+                assertEquals(appearance.bubbleColors.incomingGradientColors, incoming)
+                assertTrue(incoming != outgoing)
+            }
+        }
     }
 
     @Test
-    fun effectiveOutgoingGradientAlwaysReturnsPaletteForGradientPresetsEvenWhenToggleDisabled() {
+    fun effectiveOutgoingAndIncomingGradientsAlwaysReturnPalettesForGradientPresetsEvenWhenToggleDisabled() {
         val gradientThemes = listOf(
             AppColorTheme.NEON_VAPOR,
             AppColorTheme.CYBER_PULSE,
             AppColorTheme.SUNSET_GLOW,
         )
         for (theme in gradientThemes) {
-            val appearance = appearanceFor(
-                theme = theme,
-                darkTheme = true,
-                gradientBubblesEnabled = false,
-            )
-            val result = effectiveOutgoingGradient(appearance)
-            assertNotNull("Gradient theme ${theme.name} must always return gradient", result)
-            assertEquals(appearance.bubbleColors.outgoingGradientColors, result)
+            for (dark in listOf(false, true)) {
+                val appearance = appearanceFor(
+                    theme = theme,
+                    darkTheme = dark,
+                    gradientBubblesEnabled = false,
+                )
+                val outgoing = effectiveOutgoingGradient(appearance)
+                val incoming = effectiveIncomingGradient(appearance)
+                assertNotNull("Gradient theme ${theme.name} must always return outgoing gradient", outgoing)
+                assertNotNull("Gradient theme ${theme.name} must always return incoming gradient", incoming)
+                assertEquals(appearance.bubbleColors.outgoingGradientColors, outgoing)
+                assertEquals(appearance.bubbleColors.incomingGradientColors, incoming)
+            }
         }
     }
 }

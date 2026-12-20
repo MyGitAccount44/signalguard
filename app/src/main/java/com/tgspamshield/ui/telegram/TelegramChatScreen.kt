@@ -116,6 +116,7 @@ import com.tgspamshield.ui.common.ChatBubbleBox
 import com.tgspamshield.ui.common.formatChatDateDivider
 import com.tgspamshield.ui.common.modernBubbleShape
 import com.tgspamshield.ui.theme.LocalChatAppearance
+import com.tgspamshield.ui.theme.effectiveIncomingGradient
 import com.tgspamshield.ui.theme.effectiveOutgoingGradient
 import kotlinx.coroutines.launch
 import java.time.Instant
@@ -876,8 +877,8 @@ private fun TelegramMessageBubble(
     } else {
         appearance.bubbleColors.outgoingContainer
     }
-    val outgoingGradient = if (isIncoming) {
-        null
+    val bubbleGradient = if (isIncoming) {
+        effectiveIncomingGradient(appearance)
     } else {
         effectiveOutgoingGradient(appearance)
     }
@@ -908,7 +909,7 @@ private fun TelegramMessageBubble(
 
         ChatBubbleBox(
             solidColor = containerColor,
-            gradientColors = outgoingGradient,
+            gradientColors = bubbleGradient,
             shape = bubbleShape,
             modifier = Modifier.widthIn(max = 300.dp),
             afterBackgroundModifier = Modifier.combinedClickable(

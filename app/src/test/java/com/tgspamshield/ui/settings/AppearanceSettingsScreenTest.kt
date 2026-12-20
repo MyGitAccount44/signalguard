@@ -170,7 +170,19 @@ class AppearanceSettingsScreenTest {
     }
 
     @Test
-    fun gradientThemePresetsRenderInCarouselAndSelectUpdatesSettingsRepository() {
+    fun gradientThemePresetsAppearRightAfterMidnightCyberInCarouselAndSelectUpdatesRepository() {
+        assertEquals(
+            listOf(
+                AppColorTheme.MIDNIGHT_CYBER,
+                AppColorTheme.NEON_VAPOR,
+                AppColorTheme.CYBER_PULSE,
+                AppColorTheme.SUNSET_GLOW,
+            ),
+            CarouselThemeOrder.take(4),
+        )
+        assertEquals(AppColorTheme.entries.toSet(), CarouselThemeOrder.toSet())
+        assertEquals(AppColorTheme.entries.size, CarouselThemeOrder.size)
+
         val viewModel = AppearanceSettingsViewModel(settingsRepository)
 
         composeRule.setContent {
@@ -196,6 +208,12 @@ class AppearanceSettingsScreenTest {
             AppColorTheme.SUNSET_GLOW,
         )
 
+        // Signature gradient themes sit near the front so they are rendered immediately after MIDNIGHT_CYBER
+        composeRule.onNodeWithTag("color_theme_carousel").performScrollTo()
+        composeRule.onNodeWithTag("theme_card_${AppColorTheme.MIDNIGHT_CYBER.name}").assertIsDisplayed()
+        composeRule.onNodeWithTag("theme_card_${AppColorTheme.NEON_VAPOR.name}").assertIsDisplayed()
+        composeRule.onNodeWithTag("theme_card_${AppColorTheme.CYBER_PULSE.name}").assertIsDisplayed()
+
         for (theme in gradientThemes) {
             composeRule.onNodeWithTag("color_theme_carousel")
                 .performScrollTo()
@@ -210,6 +228,10 @@ class AppearanceSettingsScreenTest {
                 useUnmergedTree = true,
             ).assertIsDisplayed()
             composeRule.onNodeWithTag(
+                "theme_card_incoming_pill_${theme.name}",
+                useUnmergedTree = true,
+            ).assertIsDisplayed()
+            composeRule.onNodeWithTag(
                 "theme_card_outgoing_pill_${theme.name}",
                 useUnmergedTree = true,
             ).assertIsDisplayed()
@@ -218,6 +240,9 @@ class AppearanceSettingsScreenTest {
                 .assertIsDisplayed()
         }
 
+        composeRule.onNodeWithTag("live_preview_incoming_bubble")
+            .performScrollTo()
+            .assertIsDisplayed()
         composeRule.onNodeWithTag("live_preview_outgoing_bubble")
             .performScrollTo()
             .assertIsDisplayed()
@@ -246,7 +271,7 @@ class AppearanceSettingsScreenTest {
 
         assertFalse(settingsRepository.settings.value.gradientBubblesEnabled)
         composeRule.onNodeWithText("Gradient Bubbles").performScrollTo().assertIsDisplayed()
-        composeRule.onNodeWithText("Apply multi-stop gradient to outgoing bubbles")
+        composeRule.onNodeWithText("Apply multi-stop gradient to all chat bubbles")
             .performScrollTo()
             .assertIsDisplayed()
 
@@ -257,6 +282,9 @@ class AppearanceSettingsScreenTest {
 
         assertTrue(settingsRepository.settings.value.gradientBubblesEnabled)
         composeRule.onNodeWithTag("switch_gradient_bubbles").assertIsOn()
+        composeRule.onNodeWithTag("live_preview_incoming_bubble")
+            .performScrollTo()
+            .assertIsDisplayed()
         composeRule.onNodeWithTag("live_preview_outgoing_bubble")
             .performScrollTo()
             .assertIsDisplayed()
