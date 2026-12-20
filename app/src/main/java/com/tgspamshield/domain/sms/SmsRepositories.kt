@@ -1,6 +1,8 @@
 package com.tgspamshield.domain.sms
 
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
 
 interface SmsRuleRepository {
     fun observeRules(): Flow<List<SmsFilterRule>>
@@ -15,12 +17,16 @@ interface SmsRuleRepository {
 }
 
 interface SmsStore {
+    val cachedThreads: StateFlow<List<SmsThreadSummary>>
+        get() = MutableStateFlow(emptyList())
+
     suspend fun insertIncoming(sms: IncomingSms, markSeen: Boolean): Long?
     suspend fun insertOutgoing(address: String, body: String, timestampEpochMs: Long): Long?
     suspend fun getThreads(): List<SmsThreadSummary>
     suspend fun getMessagesForThread(threadId: Long): List<SmsMessageRecord>
     suspend fun markThreadRead(threadId: Long)
     suspend fun deleteThread(threadId: Long)
+    suspend fun deleteMessage(messageId: Long)
     suspend fun isSavedContact(address: String): Boolean
     suspend fun resolveDisplayName(address: String): String?
     suspend fun addSystemBlockedNumber(address: String): Boolean

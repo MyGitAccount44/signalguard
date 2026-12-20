@@ -328,6 +328,7 @@ class SmsDeliverReceiverTest {
         override suspend fun getMessagesForThread(threadId: Long): List<SmsMessageRecord> = emptyList()
         override suspend fun markThreadRead(threadId: Long) = Unit
         override suspend fun deleteThread(threadId: Long) = Unit
+        override suspend fun deleteMessage(messageId: Long) = Unit
         override suspend fun isSavedContact(address: String): Boolean = false
         override suspend fun resolveDisplayName(address: String): String? = null
         override suspend fun addSystemBlockedNumber(address: String): Boolean = true

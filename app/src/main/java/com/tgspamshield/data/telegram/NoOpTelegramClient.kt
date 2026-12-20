@@ -1,5 +1,6 @@
 package com.tgspamshield.data.telegram
 
+import com.tgspamshield.domain.messaging.TelegramChatKind
 import com.tgspamshield.domain.messaging.TelegramChatMessage
 import com.tgspamshield.domain.messaging.TelegramChatSummary
 import com.tgspamshield.domain.model.IncomingEvent
@@ -18,6 +19,7 @@ class NoOpTelegramClient : TelegramClient {
 
     override val incomingEvents: Flow<IncomingEvent> = emptyFlow()
     override val chatUpdates: Flow<Long> = emptyFlow()
+    override val cachedChats: StateFlow<List<TelegramChatSummary>> = MutableStateFlow(emptyList())
 
     override suspend fun initialize() {}
     override suspend fun submitPhoneNumber(phoneNumber: String) {}
@@ -83,6 +85,46 @@ class NoOpTelegramClient : TelegramClient {
     ) {}
 
     override suspend fun markChatRead(chatId: Long, messageIds: List<Long>) {}
+
+    override suspend fun deleteMessages(chatId: Long, messageIds: List<Long>, revoke: Boolean) {}
+
+    override suspend fun editTextMessage(
+        chatId: Long,
+        messageId: Long,
+        newText: String,
+    ): TelegramChatMessage =
+        TelegramChatMessage(
+            id = messageId,
+            chatId = chatId,
+            senderName = "",
+            senderUserId = null,
+            text = newText,
+            timestampEpochMs = 0L,
+            isOutgoing = true,
+            canBeEdited = true,
+            canBeDeletedForAll = true,
+        )
+
+    override suspend fun forwardMessages(fromChatId: Long, toChatId: Long, messageIds: List<Long>) {}
+
+    override suspend fun setChatMuted(chatId: Long, muted: Boolean) {}
+
+    override suspend fun setChatArchived(chatId: Long, archived: Boolean) {}
+
+    override suspend fun createPrivateChat(userId: Long): TelegramChatSummary =
+        TelegramChatSummary(
+            chatId = userId,
+            title = "",
+            kind = TelegramChatKind.PRIVATE,
+            peerUserId = userId,
+        )
+
+    override suspend fun createBasicGroupChat(userIds: List<Long>, title: String): TelegramChatSummary =
+        TelegramChatSummary(
+            chatId = 0L,
+            title = title,
+            kind = TelegramChatKind.BASIC_GROUP,
+        )
 
     override suspend fun blockSender(userId: Long) {}
     override suspend fun unblockSender(userId: Long) {}

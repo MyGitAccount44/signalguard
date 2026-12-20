@@ -18,6 +18,16 @@ enum class InboxSourceFilter {
     SMS
 }
 
+data class TelegramLinkPreview(
+    val url: String,
+    val siteName: String = "",
+    val title: String = "",
+    val description: String = "",
+    val thumbnailFileId: Int? = null,
+    val thumbnailLocalPath: String? = null,
+    val isVideo: Boolean = false,
+)
+
 data class TelegramChatSummary(
     val chatId: Long,
     val title: String,
@@ -26,7 +36,10 @@ data class TelegramChatSummary(
     val lastMessageText: String = "",
     val lastMessageEpochMs: Long = 0L,
     val unreadCount: Int = 0,
-    val isArchived: Boolean = false
+    val isArchived: Boolean = false,
+    val isMuted: Boolean = false,
+    val avatarFileId: Int? = null,
+    val avatarLocalPath: String? = null,
 )
 
 data class TelegramChatMessage(
@@ -42,6 +55,11 @@ data class TelegramChatMessage(
     val replyToMessageId: Long? = null,
     val replyPreview: TelegramReplyPreview? = null,
     val reactions: List<TelegramReactionCount> = emptyList(),
+    val senderAvatarFileId: Int? = null,
+    val senderAvatarLocalPath: String? = null,
+    val linkPreview: TelegramLinkPreview? = null,
+    val canBeEdited: Boolean = false,
+    val canBeDeletedForAll: Boolean = false,
 )
 
 enum class TelegramMediaKind {
@@ -90,5 +108,9 @@ data class UnifiedConversation(
     val unreadCount: Int = 0,
     val telegramChatKind: TelegramChatKind? = null,
     val peerUserId: Long? = null,
-    val smsAddress: String? = null
+    val smsAddress: String? = null,
+    val isMuted: Boolean = false,
+    val avatarFileId: Int? = null,
+    val avatarLocalPath: String? = null,
 )
+

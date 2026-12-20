@@ -33,15 +33,27 @@ class SmsProcessor(
 
         when (decision) {
             is SmsFilterDecision.Allow -> {
-                val threadId = smsStore.insertIncoming(sms, markSeen = false) ?: 0L
-                val displayName = smsStore.resolveDisplayName(sms.address)
-                incomingSmsNotifier.notifyIncomingSms(
-                    threadId = threadId,
-                    address = sms.address,
-                    displayName = displayName,
-                    body = sms.body,
-                    timestampEpochMs = sms.timestampEpochMs,
-                )
+                val existingThreadId = if (settings.mutedSmsThreadIds.isNotEmpty() && normalizedAddress.isNotEmpty()) {
+                    val threads = smsStore.cachedThreads.value.ifEmpty { smsStore.getThreads() }
+                    threads.firstOrNull { thread ->
+                        SmsAddressNormalizer.normalize(thread.address) == normalizedAddress
+                    }?.threadId
+                } else {
+                    null
+                }
+                val preMuted = existingThreadId != null && existingThreadId in settings.mutedSmsThreadIds
+                val threadId = smsStore.insertIncoming(sms, markSeen = preMuted) ?: 0L
+                val isMuted = preMuted || (threadId > 0L && threadId in settings.mutedSmsThreadIds)
+                if (!isMuted) {
+                    val displayName = smsStore.resolveDisplayName(sms.address)
+                    incomingSmsNotifier.notifyIncomingSms(
+                        threadId = threadId,
+                        address = sms.address,
+                        displayName = displayName,
+                        body = sms.body,
+                        timestampEpochMs = sms.timestampEpochMs,
+                    )
+                }
             }
 
             is SmsFilterDecision.Match -> {
