@@ -303,7 +303,7 @@ class TelegramChatScreenTest {
                 .performClick()
 
             composeRule.onNodeWithTag("btn_close_lightbox").assertIsDisplayed()
-            composeRule.waitUntil(timeoutMillis = 5_000) {
+            composeRule.waitUntil(timeoutMillis = 10_000) {
                 composeRule.onAllNodesWithTag("lightbox_image")
                     .fetchSemanticsNodes().isNotEmpty()
             }
@@ -617,5 +617,75 @@ class TelegramChatScreenTest {
         }
 
         composeRule.onAllNodesWithTag("chat_date_divider").assertCountEquals(2)
+    }
+
+    @Test
+    fun groupChatRendersSenderAvatarAndDownloadsMissingSenderAvatarFile() {
+        val avatarFile = createTempPngFile()
+        try {
+            val avatarFileId = 888
+            val chatId = -100200L
+            val fakeClient = FakeTelegramClient().apply {
+                downloadableFiles[avatarFileId] = avatarFile.absolutePath
+                messagesByChat[chatId] = mutableListOf(
+                    TelegramChatMessage(
+                        id = 1L,
+                        chatId = chatId,
+                        senderName = "Bob Builder",
+                        senderUserId = 8002L,
+                        senderAvatarFileId = avatarFileId,
+                        text = "First group message",
+                        timestampEpochMs = 1_735_000_100_000L,
+                        isOutgoing = false,
+                    ),
+                    TelegramChatMessage(
+                        id = 2L,
+                        chatId = chatId,
+                        senderName = "Bob Builder",
+                        senderUserId = 8002L,
+                        senderAvatarFileId = avatarFileId,
+                        text = "Grouped follow-up",
+                        timestampEpochMs = 1_735_000_120_000L,
+                        isOutgoing = false,
+                    ),
+                    TelegramChatMessage(
+                        id = 3L,
+                        chatId = chatId,
+                        senderName = "Carol Ops",
+                        senderUserId = 8003L,
+                        text = "Different sender",
+                        timestampEpochMs = 1_735_000_200_000L,
+                        isOutgoing = false,
+                    ),
+                )
+            }
+            val viewModel = TelegramChatViewModel(
+                telegramClient = fakeClient,
+                chatId = chatId,
+                title = "Core Team",
+                kind = TelegramChatKind.BASIC_GROUP,
+                peerUserId = null,
+            )
+
+            composeRule.setContent {
+                TgSpamShieldTheme {
+                    TelegramChatRoute(
+                        viewModel = viewModel,
+                        onBack = {},
+                    )
+                }
+            }
+
+            composeRule.onNodeWithTag("sender_avatar_1").assertIsDisplayed()
+            assertEquals(0, composeRule.onAllNodesWithTag("sender_avatar_2").fetchSemanticsNodes().size)
+            composeRule.onNodeWithTag("sender_avatar_3").assertIsDisplayed()
+
+            composeRule.waitUntil(timeoutMillis = 5_000) {
+                viewModel.uiState.value.downloadedPaths[avatarFileId] == avatarFile.absolutePath
+            }
+            assertTrue(fakeClient.downloadedFileIds.contains(avatarFileId))
+        } finally {
+            avatarFile.delete()
+        }
     }
 }

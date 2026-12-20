@@ -6,18 +6,23 @@ import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.longClick
+import androidx.compose.ui.test.onAllNodesWithContentDescription
 import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTextInput
+import androidx.compose.ui.test.performTouchInput
 import androidx.test.core.app.ApplicationProvider
 import com.tgspamshield.ShieldApplication
+import com.tgspamshield.data.repository.InMemorySettingsRepository
 import com.tgspamshield.domain.sms.SmsMessageRecord
 import com.tgspamshield.domain.sms.SmsThreadSummary
 import com.tgspamshield.fakes.FakeSmsStore
 import com.tgspamshield.ui.theme.TgSpamShieldTheme
+import kotlinx.coroutines.CompletableDeferred
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Rule
@@ -443,5 +448,97 @@ class SmsScreensTest {
         }
 
         composeRule.onAllNodesWithTag("chat_date_divider").assertCountEquals(2)
+    }
+
+    @Test
+    @Config(qualifiers = "w411dp-h891dp")
+    fun smsInboxDisplaysCachedThreadsImmediatelyWhileRefreshIsPending() {
+        val gate = CompletableDeferred<Unit>()
+        val fakeStore = FakeSmsStore(
+            initialThreads = listOf(
+                SmsThreadSummary(
+                    threadId = 10L,
+                    address = "+15550101",
+                    displayName = "Cached Neighbor",
+                    snippet = "Instant cached SMS",
+                    dateEpochMs = 1_735_000_200_000L,
+                    unreadCount = 1,
+                ),
+            ),
+        ).apply {
+            getThreadsGate = gate
+        }
+        val viewModel = SmsInboxViewModel(smsStore = fakeStore)
+
+        composeRule.setContent {
+            TgSpamShieldTheme {
+                SmsInboxRoute(
+                    viewModel = viewModel,
+                    onOpenThread = { _, _ -> },
+                )
+            }
+        }
+
+        composeRule.onNodeWithTag("sms_thread_row_10").assertIsDisplayed()
+        composeRule.onNodeWithText("Cached Neighbor").assertIsDisplayed()
+        composeRule.onNodeWithText("Instant cached SMS").assertIsDisplayed()
+
+        gate.complete(Unit)
+        composeRule.waitForIdle()
+    }
+
+    @Test
+    @Config(qualifiers = "w411dp-h891dp")
+    fun smsInboxLongPressMultiSelectMutesAndDeletesViaConfirmationDialog() {
+        val fakeStore = FakeSmsStore(
+            initialThreads = listOf(
+                SmsThreadSummary(
+                    threadId = 10L,
+                    address = "+15550101",
+                    displayName = "Alex Neighbor",
+                    snippet = "See you at 5pm",
+                    dateEpochMs = 1_735_000_200_000L,
+                    unreadCount = 0,
+                ),
+            ),
+        )
+        val settingsRepository = InMemorySettingsRepository()
+        val viewModel = SmsInboxViewModel(
+            smsStore = fakeStore,
+            settingsRepository = settingsRepository,
+        )
+
+        composeRule.setContent {
+            TgSpamShieldTheme {
+                SmsInboxRoute(
+                    viewModel = viewModel,
+                    onOpenThread = { _, _ -> },
+                )
+            }
+        }
+
+        // Long-press row -> multi-select bar appears with Mute & Delete
+        composeRule.onNodeWithTag("sms_thread_row_10").performTouchInput { longClick() }
+        composeRule.onNodeWithTag("inbox_multiselect_bar").assertIsDisplayed()
+        composeRule.onNodeWithText("1 Selected").assertIsDisplayed()
+        composeRule.onNodeWithTag("btn_multiselect_mute").assertIsDisplayed()
+        composeRule.onNodeWithTag("btn_multiselect_delete").assertIsDisplayed()
+
+        // Mute thread
+        composeRule.onNodeWithTag("btn_multiselect_mute").performClick()
+        composeRule.waitForIdle()
+        assertTrue(10L in settingsRepository.settings.value.mutedSmsThreadIds)
+        composeRule.onAllNodesWithContentDescription("Muted").assertCountEquals(1)
+        assertEquals(0, composeRule.onAllNodesWithTag("inbox_multiselect_bar").fetchSemanticsNodes().size)
+
+        // Long-press again -> Delete via confirm dialog
+        composeRule.onNodeWithTag("sms_thread_row_10").performTouchInput { longClick() }
+        composeRule.onNodeWithTag("btn_multiselect_delete").performClick()
+        composeRule.onNodeWithText("Delete 1 conversation?").assertIsDisplayed()
+        composeRule.onNodeWithTag("btn_confirm_multiselect_delete").performClick()
+        composeRule.waitForIdle()
+
+        assertEquals(listOf(10L), fakeStore.deletedThreadIds)
+        assertEquals(0, composeRule.onAllNodesWithTag("sms_thread_row_10").fetchSemanticsNodes().size)
     }
 }

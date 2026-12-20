@@ -12,6 +12,7 @@ import com.tgspamshield.domain.messaging.TelegramReactionCount
 import com.tgspamshield.domain.messaging.TelegramReplyPreview
 import com.tgspamshield.domain.model.IncomingEvent
 import com.tgspamshield.domain.model.UserProfile
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -123,6 +124,7 @@ class FakeTelegramClient(
     var failNextLeaveChat: Throwable? = null
 
     var onMutation: (suspend (String) -> Unit)? = null
+    var getChatsGate: CompletableDeferred<Unit>? = null
 
     private fun record(method: String, targetId: Long? = null) {
         callRecords.add(CallRecord(method = method, targetId = targetId))
@@ -203,6 +205,7 @@ class FakeTelegramClient(
     }
 
     override suspend fun getChats(limit: Int): List<TelegramChatSummary> {
+        getChatsGate?.await()
         record("getChats")
         val sorted = chats.sortedWith(
             compareByDescending<TelegramChatSummary> { it.lastMessageEpochMs }
@@ -579,6 +582,9 @@ class FakeTelegramClient(
         }
         record("deleteChatLocal", chatId)
         deletedChatIds.add(chatId)
+        if (chats.removeAll { it.chatId == chatId }) {
+            syncCachedChats()
+        }
     }
 
     override suspend fun muteAndArchiveChat(chatId: Long) {

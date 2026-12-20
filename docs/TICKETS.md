@@ -36,6 +36,7 @@
 | M17: Dashboard & Blocked Log Telegram/SMS Clarity + Sectional Settings | `milestone-17-ux-clarity` | PR Open | Pending Lead | Pending |
 | M18: Modernized Messaging UI & Midnight Cyber Theme Polish (v0.5.0) | `milestone-18-modern-ui` | PR Open | Pending Lead | Pending |
 | M19: Phase 4A Core — Caching, Full History Pagination, Avatars, Link Previews & Mutations | `milestone-19-p4-core` | PR Open | Pending Lead | Pending |
+| M20: Phase 4B UI — Channel Icons, Real Avatars, Instant Cached Inbox, Multi-Select & Compose FABs | `milestone-20-p4-inbox` | PR Open | Pending Lead | Pending |
 
 ## Ticket Board
 | ID | GH Issue / PR | Milestone | Tier | Role | Summary | Status |
@@ -90,6 +91,10 @@
 | `T-1902` | `#204` / `PR #207` | M19 | `flash` | `dev_worker` | Add SMS `cachedThreads` StateFlow, TTL contact/display-name caches, and `deleteMessage` | Merged (`PR #207`) |
 | `T-1903` | `#205` / `PR #209` | M19 | `flash` | `dev_worker` | Add TDLib pagination, `cachedChats`, avatars, link previews, chat/message mutations & muted SMS silence | Merged (`PR #209`) |
 | `T-1904` | `#206` / `Pending` | M19 | `flash` | `qa_worker` | Fix `BUG-1901` (`SettingsStore` keys), expand M19 unit tests, update `TICKETS.md`, domain/PII audit & Gradle QA | Pending |
+| `T-2001` | `#213` / `PR #217` | M20 | `flash` | `dev_worker` | Channel vector icons (`ic_channel_telegram`, `ic_channel_sms`), `ChannelIconBadge`, photo `ConversationAvatar` & `NewTelegramChatDialog` | Merged (`PR #217`) |
+| `T-2002` | `#214` / `PR #218` | M20 | `flash` | `dev_worker` | Telegram instant cached inbox, avatars, multi-select, compose FAB & group sender avatars | Merged (`PR #218`) |
+| `T-2003` | `#215` / `PR #219` | M20 | `flash` | `dev_worker` | SMS & Unified instant cached inboxes, multi-select, compose FAB & `ShieldApp` nav icons | Merged (`PR #219`) |
+| `T-2004` | `#216` / `Pending` | M20 | `flash` | `qa_worker` | Expand M20 Robolectric Compose UI tests, update `ChannelIconBadge` assertions, update `TICKETS.md`, domain/PII audit & Gradle QA | Pending |
 
 ## Bug Tracker (`BUG-*` synced with GitHub Issues)
 | Bug ID | GH Issue | Milestone | Found By | Summary | Status |
