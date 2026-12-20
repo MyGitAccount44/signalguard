@@ -566,6 +566,11 @@ class SettingsScreenTest {
         assertTrue(reactionCardTop < telegramTop)
 
         assertEquals("❤️", settingsRepository.settings.value.defaultReactionEmoji)
+        listOf("❤️", "👍", "🔥", "🎉", "😁", "😱", "👎", "🙏").forEach { emoji ->
+            composeRule.onNodeWithTag("chip_default_reaction_$emoji")
+                .performScrollTo()
+                .assertIsDisplayed()
+        }
         composeRule.onNodeWithTag("chip_default_reaction_🔥")
             .performScrollTo()
             .assertIsDisplayed()

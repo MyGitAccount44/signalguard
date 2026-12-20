@@ -4,12 +4,19 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
 import com.tgspamshield.data.telegram.TelegramClient
+import com.tgspamshield.data.telegram.normalizeTelegramReactionEmoji
 import com.tgspamshield.domain.messaging.TelegramChatKind
 import com.tgspamshield.domain.messaging.TelegramChatMessage
 import com.tgspamshield.domain.messaging.TelegramChatSummary
+import com.tgspamshield.domain.model.TelegramInlineResult
+import com.tgspamshield.domain.model.TelegramMentionQuery
+import com.tgspamshield.domain.model.TelegramMentionSuggestion
+import com.tgspamshield.domain.model.applyMentionSuggestion
+import com.tgspamshield.domain.model.parseTelegramAtQuery
 import com.tgspamshield.domain.repository.SettingsRepository
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -35,12 +42,20 @@ data class TelegramChatUiState(
     val lightboxPhotoPath: String? = null,
     val actionMenuMessage: TelegramChatMessage? = null,
     val defaultReactionEmoji: String = "❤️",
+    val availableReactions: List<String> = TelegramClient.DEFAULT_TELEGRAM_REACTIONS,
+    val statusMessage: String? = null,
     val selectedMessageIds: Set<Long> = emptySet(),
     val editingMessage: TelegramChatMessage? = null,
     val showForwardPickerForIds: List<Long> = emptyList(),
     val forwardTargets: List<TelegramChatSummary> = emptyList(),
     val pendingDeleteMessageIds: List<Long> = emptyList(),
     val canDeletePendingForAll: Boolean = false,
+    val mentionSuggestions: List<TelegramMentionSuggestion> = emptyList(),
+    val showQuickBotChips: Boolean = false,
+    val quickBotSuggestions: List<String> = emptyList(),
+    val activeInlineBotUsername: String? = null,
+    val inlineResults: List<TelegramInlineResult> = emptyList(),
+    val isLoadingInlineResults: Boolean = false,
 )
 
 class TelegramChatViewModel(
@@ -65,6 +80,9 @@ class TelegramChatViewModel(
     val uiState: StateFlow<TelegramChatUiState> = _uiState.asStateFlow()
 
     private var refreshJob: Job? = null
+    private var reactionsLoadJob: Job? = null
+    private var mentionSearchJob: Job? = null
+    private var inlineQueryJob: Job? = null
     private val markedReadMessageIds = mutableSetOf<Long>()
     private val failedDownloadFileIds = mutableSetOf<Int>()
 
@@ -140,8 +158,211 @@ class TelegramChatViewModel(
         }
     }
 
+    fun onComposerTextChanged(text: String) {
+        onDraftChange(text)
+    }
+
     fun onDraftChange(value: String) {
-        _uiState.update { it.copy(draft = value) }
+        val current = _uiState.value
+        if (current.kind == TelegramChatKind.CHANNEL || current.editingMessage != null) {
+            mentionSearchJob?.cancel()
+            inlineQueryJob?.cancel()
+            _uiState.update {
+                it.copy(
+                    draft = value,
+                    mentionSuggestions = emptyList(),
+                    showQuickBotChips = false,
+                    quickBotSuggestions = emptyList(),
+                    activeInlineBotUsername = null,
+                    inlineResults = emptyList(),
+                    isLoadingInlineResults = false,
+                )
+            }
+            return
+        }
+
+        when (val parsed = parseTelegramAtQuery(value)) {
+            is TelegramMentionQuery.MentionPrefix -> {
+                inlineQueryJob?.cancel()
+                mentionSearchJob?.cancel()
+                val matchingBots = QUICK_INLINE_BOTS.filter { bot ->
+                    parsed.prefix.isEmpty() || bot.startsWith(parsed.prefix, ignoreCase = true)
+                }
+                _uiState.update {
+                    it.copy(
+                        draft = value,
+                        showQuickBotChips = matchingBots.isNotEmpty(),
+                        quickBotSuggestions = matchingBots,
+                        activeInlineBotUsername = null,
+                        inlineResults = emptyList(),
+                        isLoadingInlineResults = false,
+                    )
+                }
+                mentionSearchJob = viewModelScope.launch {
+                    delay(200L)
+                    try {
+                        val suggestions = telegramClient.searchChatMembersForMention(chatId, parsed.prefix)
+                        _uiState.update { state ->
+                            if (parseTelegramAtQuery(state.draft) == parsed) {
+                                state.copy(mentionSuggestions = suggestions)
+                            } else {
+                                state
+                            }
+                        }
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (_: Exception) {
+                        _uiState.update { state ->
+                            if (parseTelegramAtQuery(state.draft) == parsed) {
+                                state.copy(mentionSuggestions = emptyList())
+                            } else {
+                                state
+                            }
+                        }
+                    }
+                }
+            }
+            is TelegramMentionQuery.InlineBotQuery -> {
+                mentionSearchJob?.cancel()
+                inlineQueryJob?.cancel()
+                _uiState.update {
+                    it.copy(
+                        draft = value,
+                        mentionSuggestions = emptyList(),
+                        showQuickBotChips = false,
+                        quickBotSuggestions = emptyList(),
+                        activeInlineBotUsername = parsed.botUsername,
+                        isLoadingInlineResults = true,
+                    )
+                }
+                inlineQueryJob = viewModelScope.launch {
+                    delay(350L)
+                    try {
+                        val results = telegramClient.queryInlineBot(
+                            chatId = chatId,
+                            botUsername = parsed.botUsername,
+                            query = parsed.query,
+                        )
+                        _uiState.update { state ->
+                            if (parseTelegramAtQuery(state.draft) == parsed) {
+                                state.copy(
+                                    inlineResults = results,
+                                    isLoadingInlineResults = false,
+                                )
+                            } else {
+                                state
+                            }
+                        }
+                        results.forEach { result ->
+                            val thumbFileId = result.thumbnailFileId
+                            if (result.thumbnailLocalPath.isNullOrBlank() && thumbFileId != null && thumbFileId > 0) {
+                                requestMediaDownload(thumbFileId)
+                            }
+                        }
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (_: Exception) {
+                        _uiState.update { state ->
+                            if (parseTelegramAtQuery(state.draft) == parsed) {
+                                state.copy(
+                                    inlineResults = emptyList(),
+                                    isLoadingInlineResults = false,
+                                )
+                            } else {
+                                state
+                            }
+                        }
+                    }
+                }
+            }
+            TelegramMentionQuery.None -> {
+                mentionSearchJob?.cancel()
+                inlineQueryJob?.cancel()
+                _uiState.update {
+                    it.copy(
+                        draft = value,
+                        mentionSuggestions = emptyList(),
+                        showQuickBotChips = false,
+                        quickBotSuggestions = emptyList(),
+                        activeInlineBotUsername = null,
+                        inlineResults = emptyList(),
+                        isLoadingInlineResults = false,
+                    )
+                }
+            }
+        }
+    }
+
+    fun onSelectMention(username: String) {
+        mentionSearchJob?.cancel()
+        inlineQueryJob?.cancel()
+        _uiState.update { state ->
+            state.copy(
+                draft = applyMentionSuggestion(state.draft, username),
+                mentionSuggestions = emptyList(),
+                showQuickBotChips = false,
+                quickBotSuggestions = emptyList(),
+            )
+        }
+    }
+
+    fun onSelectQuickBot(botUsername: String) {
+        val cleanBot = botUsername.trim().removePrefix("@")
+        if (cleanBot.isEmpty()) return
+        onDraftChange("@$cleanBot ")
+    }
+
+    fun onSelectInlineResult(result: TelegramInlineResult) {
+        val current = _uiState.value
+        if (current.kind == TelegramChatKind.CHANNEL || current.isSending) return
+        mentionSearchJob?.cancel()
+        inlineQueryJob?.cancel()
+        val replyToId = current.replyingTo?.id ?: 0L
+        _uiState.update { it.copy(isSending = true, errorMessage = null) }
+        viewModelScope.launch {
+            try {
+                val sent = telegramClient.sendInlineQueryResult(
+                    chatId = chatId,
+                    queryId = result.queryId,
+                    resultId = result.id,
+                    replyToMessageId = replyToId,
+                )
+                if (sent) {
+                    _uiState.update {
+                        it.copy(
+                            draft = "",
+                            replyingTo = null,
+                            pendingPhotoPath = null,
+                            mentionSuggestions = emptyList(),
+                            showQuickBotChips = false,
+                            quickBotSuggestions = emptyList(),
+                            activeInlineBotUsername = null,
+                            inlineResults = emptyList(),
+                            isLoadingInlineResults = false,
+                            isSending = false,
+                            errorMessage = null,
+                        )
+                    }
+                    refresh()
+                } else {
+                    _uiState.update {
+                        it.copy(
+                            isSending = false,
+                            errorMessage = "Failed to send inline result.",
+                        )
+                    }
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                _uiState.update {
+                    it.copy(
+                        isSending = false,
+                        errorMessage = e.message ?: "Failed to send inline result.",
+                    )
+                }
+            }
+        }
     }
 
     fun requestMediaDownload(fileId: Int) {
@@ -223,6 +444,8 @@ class TelegramChatViewModel(
     }
 
     fun startEdit(message: TelegramChatMessage) {
+        mentionSearchJob?.cancel()
+        inlineQueryJob?.cancel()
         _uiState.update {
             it.copy(
                 editingMessage = message,
@@ -230,15 +453,29 @@ class TelegramChatViewModel(
                 replyingTo = null,
                 pendingPhotoPath = null,
                 actionMenuMessage = null,
+                mentionSuggestions = emptyList(),
+                showQuickBotChips = false,
+                quickBotSuggestions = emptyList(),
+                activeInlineBotUsername = null,
+                inlineResults = emptyList(),
+                isLoadingInlineResults = false,
             )
         }
     }
 
     fun cancelEdit() {
+        mentionSearchJob?.cancel()
+        inlineQueryJob?.cancel()
         _uiState.update {
             it.copy(
                 editingMessage = null,
                 draft = "",
+                mentionSuggestions = emptyList(),
+                showQuickBotChips = false,
+                quickBotSuggestions = emptyList(),
+                activeInlineBotUsername = null,
+                inlineResults = emptyList(),
+                isLoadingInlineResults = false,
             )
         }
     }
@@ -349,7 +586,12 @@ class TelegramChatViewModel(
     }
 
     fun applyDefaultReaction(message: TelegramChatMessage) {
-        toggleReaction(message, _uiState.value.defaultReactionEmoji.ifBlank { "❤️" })
+        val requested = _uiState.value.defaultReactionEmoji.ifBlank { "❤️" }
+        reactWithFallback(
+            message = message,
+            requestedEmoji = requested,
+            fetchAvailableFirst = true,
+        )
     }
 
     fun attachPhoto(localPath: String) {
@@ -374,6 +616,23 @@ class TelegramChatViewModel(
 
     fun openMessageActions(message: TelegramChatMessage) {
         _uiState.update { it.copy(actionMenuMessage = message) }
+        loadAvailableReactions(message.id)
+    }
+
+    fun loadAvailableReactions(messageId: Long) {
+        reactionsLoadJob?.cancel()
+        reactionsLoadJob = viewModelScope.launch {
+            try {
+                val reactions = telegramClient.getAvailableReactions(chatId, messageId)
+                if (reactions.isNotEmpty()) {
+                    _uiState.update { it.copy(availableReactions = reactions) }
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                // Keep existing availableReactions fallback.
+            }
+        }
     }
 
     fun closeMessageActions() {
@@ -382,16 +641,118 @@ class TelegramChatViewModel(
 
     fun toggleReaction(message: TelegramChatMessage, emoji: String) {
         _uiState.update { it.copy(actionMenuMessage = null) }
-        val currentlyChosen = message.reactions.any { it.emoji == emoji && it.isChosen }
+        reactWithFallback(
+            message = message,
+            requestedEmoji = emoji,
+            fetchAvailableFirst = false,
+        )
+    }
+
+    fun dismissStatusMessage() {
+        _uiState.update { it.copy(statusMessage = null) }
+    }
+
+    private fun reactWithFallback(
+        message: TelegramChatMessage,
+        requestedEmoji: String,
+        fetchAvailableFirst: Boolean,
+    ) {
+        val requestedNormalized = normalizeTelegramReactionEmoji(requestedEmoji)
+        if (requestedNormalized.isEmpty()) return
+
         viewModelScope.launch {
+            val matchingExisting = message.reactions.firstOrNull {
+                normalizeTelegramReactionEmoji(it.emoji) == requestedNormalized
+            }
+            val currentlyChosen = matchingExisting?.isChosen == true
+
+            if (currentlyChosen) {
+                val emojiToRemove = matchingExisting?.emoji ?: requestedNormalized
+                try {
+                    telegramClient.toggleReaction(chatId, message.id, emojiToRemove, currentlyChosen = true)
+                    refresh()
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (_: Exception) {
+                    _uiState.update {
+                        it.copy(statusMessage = "Couldn't remove reaction right now.")
+                    }
+                }
+                return@launch
+            }
+
+            val available = if (fetchAvailableFirst) {
+                try {
+                    val fetched = telegramClient.getAvailableReactions(chatId, message.id)
+                    if (fetched.isNotEmpty()) {
+                        _uiState.update { it.copy(availableReactions = fetched) }
+                        fetched
+                    } else {
+                        _uiState.value.availableReactions
+                    }
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (_: Exception) {
+                    _uiState.value.availableReactions
+                }
+            } else {
+                _uiState.value.availableReactions
+            }
+
+            val matchedAvailable = available.firstOrNull {
+                normalizeTelegramReactionEmoji(it) == requestedNormalized
+            }
+            val primaryEmoji: String?
+            val primaryIsFallback: Boolean
+            when {
+                matchedAvailable != null -> {
+                    primaryEmoji = matchedAvailable
+                    primaryIsFallback = false
+                }
+                matchingExisting != null -> {
+                    primaryEmoji = matchingExisting.emoji
+                    primaryIsFallback = false
+                }
+                else -> {
+                    primaryEmoji = available.firstOrNull()
+                    primaryIsFallback = true
+                }
+            }
+
+            if (primaryEmoji == null) {
+                _uiState.update {
+                    it.copy(statusMessage = "Reactions aren't available for this message.")
+                }
+                return@launch
+            }
+
             try {
-                telegramClient.toggleReaction(chatId, message.id, emoji, currentlyChosen)
+                telegramClient.toggleReaction(chatId, message.id, primaryEmoji, currentlyChosen = false)
                 refresh()
             } catch (e: CancellationException) {
                 throw e
-            } catch (e: Exception) {
-                _uiState.update {
-                    it.copy(errorMessage = e.message ?: "Failed to update reaction.")
+            } catch (_: Exception) {
+                val primaryNormalized = normalizeTelegramReactionEmoji(primaryEmoji)
+                val fallbackEmoji = if (!primaryIsFallback) {
+                    available.firstOrNull { normalizeTelegramReactionEmoji(it) != primaryNormalized }
+                } else {
+                    null
+                }
+                if (fallbackEmoji != null) {
+                    try {
+                        telegramClient.toggleReaction(chatId, message.id, fallbackEmoji, currentlyChosen = false)
+                        refresh()
+                    } catch (ce: CancellationException) {
+                        throw ce
+                    } catch (_: Exception) {
+                        _uiState.update {
+                            it.copy(statusMessage = "Couldn't add reaction to this message.")
+                        }
+                    }
+                } else {
+                    _uiState.update {
+                        it.copy(statusMessage = "Couldn't add reaction to this message.")
+                    }
                 }
             }
         }
@@ -459,6 +820,8 @@ class TelegramChatViewModel(
                         replyToMessageId = replyToId,
                     )
                 }
+                mentionSearchJob?.cancel()
+                inlineQueryJob?.cancel()
                 _uiState.update { state ->
                     val updatedMessages = (state.messages.filterNot { it.id == sentMessage.id } + sentMessage)
                         .sortedWith(compareBy<TelegramChatMessage> { it.timestampEpochMs }.thenBy { it.id })
@@ -467,6 +830,12 @@ class TelegramChatViewModel(
                         draft = "",
                         pendingPhotoPath = null,
                         replyingTo = null,
+                        mentionSuggestions = emptyList(),
+                        showQuickBotChips = false,
+                        quickBotSuggestions = emptyList(),
+                        activeInlineBotUsername = null,
+                        inlineResults = emptyList(),
+                        isLoadingInlineResults = false,
                         isSending = false,
                         errorMessage = null,
                     )
@@ -490,6 +859,9 @@ class TelegramChatViewModel(
     }
 
     companion object {
+        val DEFAULT_TELEGRAM_REACTIONS: List<String> = TelegramClient.DEFAULT_TELEGRAM_REACTIONS
+        val QUICK_INLINE_BOTS: List<String> = listOf("gif", "pic", "vid")
+
         fun factory(
             telegramClient: TelegramClient,
             chatId: Long,

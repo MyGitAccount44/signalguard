@@ -6,6 +6,7 @@ import com.tgspamshield.domain.messaging.TelegramLinkPreview
 import com.tgspamshield.domain.messaging.TelegramMediaInfo
 import com.tgspamshield.domain.messaging.TelegramMediaKind
 import com.tgspamshield.domain.messaging.TelegramReactionCount
+import com.tgspamshield.domain.model.TelegramInlineResult
 import com.tgspamshield.domain.model.UserProfile
 import com.tgspamshield.domain.model.UserType
 import org.drinkless.tdlib.TdApi
@@ -274,5 +275,90 @@ fun TdApi.Message.extractReactions(): List<TelegramReactionCount> {
             count = reaction.totalCount,
             isChosen = reaction.isChosen,
         )
+    }
+}
+
+private fun TdApi.Photo?.selectInlineThumbnailFile(): TdApi.File? {
+    val validSizes = this?.sizes
+        ?.filterNotNull()
+        ?.filter { it.photo != null && it.photo.id > 0 }
+        .orEmpty()
+    val maxThumbPixels = 400L * 400L
+    val chosen = validSizes
+        .filter { it.width.toLong() * it.height.toLong() <= maxThumbPixels }
+        .maxByOrNull { it.width.toLong() * it.height.toLong() }
+        ?: validSizes.minByOrNull { it.width.toLong() * it.height.toLong() }
+    return chosen?.photo
+}
+
+fun TdApi.InlineQueryResult.toTelegramInlineResult(queryId: Long): TelegramInlineResult? {
+    return when (this) {
+        is TdApi.InlineQueryResultAnimation -> {
+            val resultId = id?.takeIf { it.isNotBlank() } ?: return null
+            val thumbFile = animation?.thumbnail?.file?.takeIf { it.id > 0 }
+            TelegramInlineResult(
+                queryId = queryId,
+                id = resultId,
+                type = "animation",
+                title = title.orEmpty(),
+                description = "",
+                thumbnailLocalPath = thumbFile?.toLocalPathOrNull(),
+                thumbnailFileId = thumbFile?.id?.takeIf { it > 0 },
+            )
+        }
+        is TdApi.InlineQueryResultPhoto -> {
+            val resultId = id?.takeIf { it.isNotBlank() } ?: return null
+            val thumbFile = photo.selectInlineThumbnailFile()
+            TelegramInlineResult(
+                queryId = queryId,
+                id = resultId,
+                type = "photo",
+                title = title.orEmpty(),
+                description = description.orEmpty(),
+                thumbnailLocalPath = thumbFile?.toLocalPathOrNull(),
+                thumbnailFileId = thumbFile?.id?.takeIf { it > 0 },
+            )
+        }
+        is TdApi.InlineQueryResultVideo -> {
+            val resultId = id?.takeIf { it.isNotBlank() } ?: return null
+            val thumbFile = video?.thumbnail?.file?.takeIf { it.id > 0 }
+            TelegramInlineResult(
+                queryId = queryId,
+                id = resultId,
+                type = "video",
+                title = title.orEmpty(),
+                description = description.orEmpty(),
+                thumbnailLocalPath = thumbFile?.toLocalPathOrNull(),
+                thumbnailFileId = thumbFile?.id?.takeIf { it > 0 },
+            )
+        }
+        is TdApi.InlineQueryResultArticle -> {
+            val resultId = id?.takeIf { it.isNotBlank() } ?: return null
+            val thumbFile = thumbnail?.file?.takeIf { it.id > 0 }
+            TelegramInlineResult(
+                queryId = queryId,
+                id = resultId,
+                type = "article",
+                title = title.orEmpty(),
+                description = description.orEmpty(),
+                thumbnailLocalPath = thumbFile?.toLocalPathOrNull(),
+                thumbnailFileId = thumbFile?.id?.takeIf { it > 0 },
+            )
+        }
+        is TdApi.InlineQueryResultSticker -> {
+            val resultId = id?.takeIf { it.isNotBlank() } ?: return null
+            val thumbFile = sticker?.thumbnail?.file?.takeIf { it.id > 0 }
+                ?: sticker?.sticker?.takeIf { it.id > 0 }
+            TelegramInlineResult(
+                queryId = queryId,
+                id = resultId,
+                type = "sticker",
+                title = sticker?.emoji.orEmpty(),
+                description = "",
+                thumbnailLocalPath = thumbFile?.toLocalPathOrNull(),
+                thumbnailFileId = thumbFile?.id?.takeIf { it > 0 },
+            )
+        }
+        else -> null
     }
 }

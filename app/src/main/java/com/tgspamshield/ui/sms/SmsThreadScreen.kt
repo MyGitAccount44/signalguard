@@ -3,6 +3,7 @@ package com.tgspamshield.ui.sms
 import android.Manifest
 import android.content.Context
 import android.content.pm.PackageManager
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -16,10 +17,13 @@ import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.consumeWindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
@@ -70,6 +74,7 @@ import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.window.DialogProperties
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
@@ -190,12 +195,27 @@ fun SmsThreadContent(
     val isMultiSelectMode = uiState.selectedMessageIds.isNotEmpty()
     val selectedCount = uiState.selectedMessageIds.size
 
+    val hasActiveOverlayOrMode = uiState.showForwardDialogForText != null ||
+        showDeleteConfirmDialog ||
+        uiState.actionMenuMessage != null ||
+        isMultiSelectMode
+
+    BackHandler(enabled = hasActiveOverlayOrMode) {
+        when {
+            uiState.showForwardDialogForText != null -> onDismissForwardDialog()
+            showDeleteConfirmDialog -> showDeleteConfirmDialog = false
+            uiState.actionMenuMessage != null -> onCloseMessageActions()
+            isMultiSelectMode -> onClearSelection()
+        }
+    }
+
     val hasDisplayName = !uiState.displayName.isNullOrBlank()
     val headerTitle = uiState.displayName?.takeIf { it.isNotBlank() }
         ?: uiState.address.ifBlank { "New Message" }
 
     Scaffold(
         modifier = modifier.fillMaxSize(),
+        contentWindowInsets = WindowInsets(0),
         topBar = {
             if (isMultiSelectMode) {
                 TopAppBar(
@@ -313,6 +333,8 @@ fun SmsThreadContent(
             modifier = Modifier
                 .fillMaxSize()
                 .padding(innerPadding)
+                .consumeWindowInsets(innerPadding)
+                .navigationBarsPadding()
                 .imePadding(),
         ) {
             Surface(
@@ -480,7 +502,10 @@ fun SmsThreadContent(
         var recipientAddress by remember(forwardText) { mutableStateOf("") }
         AlertDialog(
             onDismissRequest = onDismissForwardDialog,
-            modifier = Modifier.testTag("sms_forward_dialog"),
+            properties = DialogProperties(usePlatformDefaultWidth = false),
+            modifier = Modifier
+                .padding(horizontal = 20.dp)
+                .testTag("sms_forward_dialog"),
             title = { Text("Forward SMS") },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {

@@ -1,6 +1,9 @@
 package com.tgspamshield.ui.telegram
 
 import android.graphics.Bitmap
+import androidx.activity.OnBackPressedDispatcher
+import androidx.activity.compose.BackHandler
+import androidx.activity.compose.LocalOnBackPressedDispatcherOwner
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsEnabled
@@ -9,6 +12,7 @@ import androidx.compose.ui.test.doubleClick
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.longClick
 import androidx.compose.ui.test.onAllNodesWithTag
+import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
@@ -18,10 +22,13 @@ import androidx.compose.ui.test.performTouchInput
 import com.tgspamshield.data.repository.InMemorySettingsRepository
 import com.tgspamshield.domain.messaging.TelegramChatKind
 import com.tgspamshield.domain.messaging.TelegramChatMessage
+import com.tgspamshield.domain.messaging.TelegramChatSummary
 import com.tgspamshield.domain.messaging.TelegramLinkPreview
 import com.tgspamshield.domain.messaging.TelegramMediaInfo
 import com.tgspamshield.domain.messaging.TelegramMediaKind
 import com.tgspamshield.domain.model.ShieldSettings
+import com.tgspamshield.domain.model.TelegramInlineResult
+import com.tgspamshield.domain.model.TelegramMentionSuggestion
 import com.tgspamshield.fakes.FakeTelegramClient
 import com.tgspamshield.ui.common.TelegramLinkPreviewCard
 import com.tgspamshield.ui.theme.TgSpamShieldTheme
@@ -34,7 +41,9 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
+import org.robolectric.shadows.ShadowLooper
 import java.io.File
+import java.util.concurrent.TimeUnit
 
 @RunWith(RobolectricTestRunner::class)
 @Config(qualifiers = "w411dp-h891dp")
@@ -739,7 +748,7 @@ class TelegramChatScreenTest {
         composeRule.mainClock.advanceTimeBy(400L)
 
         composeRule.onNodeWithTag("message_action_dialog").assertIsDisplayed()
-        composeRule.onNodeWithTag("quick_react_❤️").assertIsDisplayed()
+        composeRule.onNodeWithTag("quick_react_❤").assertIsDisplayed()
         composeRule.onNodeWithTag("btn_reply_message").assertIsDisplayed()
         composeRule.onNodeWithTag("btn_copy_message").assertIsDisplayed()
         composeRule.onNodeWithTag("btn_forward_message").assertIsDisplayed()
@@ -934,5 +943,622 @@ class TelegramChatScreenTest {
         } finally {
             thumbFile.delete()
         }
+    }
+
+    @Test
+    fun openingActionMenuLoadsDynamicAvailableReactionsIntoUiStateAndDialog() {
+        val chatId = 701L
+        val msgId = 1L
+        val fakeClient = FakeTelegramClient().apply {
+            availableReactionsByMessage[chatId to msgId] = listOf("👍", "🎉", "😱")
+            messagesByChat[chatId] = mutableListOf(
+                TelegramChatMessage(
+                    id = msgId,
+                    chatId = chatId,
+                    senderName = "Alice TG",
+                    senderUserId = 9001L,
+                    text = "Check reactions",
+                    timestampEpochMs = 1_735_000_100_000L,
+                    isOutgoing = false,
+                ),
+            )
+        }
+        val viewModel = TelegramChatViewModel(
+            telegramClient = fakeClient,
+            chatId = chatId,
+            title = "Alice TG",
+            kind = TelegramChatKind.PRIVATE,
+            peerUserId = 9001L,
+        )
+
+        composeRule.setContent {
+            TgSpamShieldTheme {
+                TelegramChatRoute(
+                    viewModel = viewModel,
+                    onBack = {},
+                )
+            }
+        }
+
+        composeRule.onNodeWithText("Check reactions").performClick()
+        composeRule.mainClock.advanceTimeBy(400L)
+
+        composeRule.waitUntil(timeoutMillis = 5_000) {
+            viewModel.uiState.value.availableReactions == listOf("👍", "🎉", "😱")
+        }
+        composeRule.onNodeWithTag("quick_react_👍").assertIsDisplayed()
+        composeRule.onNodeWithTag("quick_react_🎉").assertIsDisplayed()
+        composeRule.onNodeWithTag("quick_react_😱").assertIsDisplayed()
+        assertEquals(0, composeRule.onAllNodesWithTag("quick_react_❤").fetchSemanticsNodes().size)
+    }
+
+    @Test
+    fun doubleTapWithHeartVariationSelectorMatchesServerHeartAndTogglesOff() {
+        val chatId = 701L
+        val msgId = 1L
+        val fakeClient = FakeTelegramClient().apply {
+            availableReactionsByMessage[chatId to msgId] = listOf("❤", "👍")
+            messagesByChat[chatId] = mutableListOf(
+                TelegramChatMessage(
+                    id = msgId,
+                    chatId = chatId,
+                    senderName = "Alice TG",
+                    senderUserId = 9001L,
+                    text = "Heart reaction message",
+                    timestampEpochMs = 1_735_000_100_000L,
+                    isOutgoing = false,
+                ),
+            )
+        }
+        val settingsRepository = InMemorySettingsRepository(
+            ShieldSettings(defaultReactionEmoji = "❤️"),
+        )
+        val viewModel = TelegramChatViewModel(
+            telegramClient = fakeClient,
+            chatId = chatId,
+            title = "Alice TG",
+            kind = TelegramChatKind.PRIVATE,
+            peerUserId = 9001L,
+            settingsRepository = settingsRepository,
+        )
+
+        composeRule.setContent {
+            TgSpamShieldTheme {
+                TelegramChatRoute(
+                    viewModel = viewModel,
+                    onBack = {},
+                )
+            }
+        }
+
+        composeRule.onNodeWithText("Heart reaction message").performTouchInput { doubleClick() }
+
+        composeRule.waitUntil(timeoutMillis = 5_000) {
+            fakeClient.toggledReactions.any {
+                it.chatId == chatId && it.messageId == msgId && it.emoji == "❤" && !it.currentlyChosen
+            }
+        }
+        composeRule.waitUntil(timeoutMillis = 5_000) {
+            composeRule.onAllNodesWithTag("reaction_chip_${msgId}_❤")
+                .fetchSemanticsNodes().isNotEmpty()
+        }
+
+        composeRule.onNodeWithText("Heart reaction message").performTouchInput { doubleClick() }
+        composeRule.waitUntil(timeoutMillis = 5_000) {
+            fakeClient.toggledReactions.any {
+                it.chatId == chatId && it.messageId == msgId && it.emoji == "❤" && it.currentlyChosen
+            }
+        }
+    }
+
+    @Test
+    fun doubleTapFallsBackToFirstAvailableReactionWhenDefaultUnavailable() {
+        val chatId = 701L
+        val msgId = 1L
+        val fakeClient = FakeTelegramClient().apply {
+            availableReactionsByMessage[chatId to msgId] = listOf("👍", "🎉")
+            messagesByChat[chatId] = mutableListOf(
+                TelegramChatMessage(
+                    id = msgId,
+                    chatId = chatId,
+                    senderName = "Alice TG",
+                    senderUserId = 9001L,
+                    text = "Restricted reactions",
+                    timestampEpochMs = 1_735_000_100_000L,
+                    isOutgoing = false,
+                ),
+            )
+        }
+        val settingsRepository = InMemorySettingsRepository(
+            ShieldSettings(defaultReactionEmoji = "🔥"),
+        )
+        val viewModel = TelegramChatViewModel(
+            telegramClient = fakeClient,
+            chatId = chatId,
+            title = "Alice TG",
+            kind = TelegramChatKind.PRIVATE,
+            peerUserId = 9001L,
+            settingsRepository = settingsRepository,
+        )
+
+        composeRule.setContent {
+            TgSpamShieldTheme {
+                TelegramChatRoute(
+                    viewModel = viewModel,
+                    onBack = {},
+                )
+            }
+        }
+
+        composeRule.onNodeWithText("Restricted reactions").performTouchInput { doubleClick() }
+
+        composeRule.waitUntil(timeoutMillis = 5_000) {
+            fakeClient.toggledReactions.any {
+                it.chatId == chatId && it.messageId == msgId && it.emoji == "👍" && !it.currentlyChosen
+            }
+        }
+        composeRule.waitUntil(timeoutMillis = 5_000) {
+            composeRule.onAllNodesWithTag("reaction_chip_${msgId}_👍")
+                .fetchSemanticsNodes().isNotEmpty()
+        }
+    }
+
+    @Test
+    fun doubleTapRetriesNextAvailableOnErrorAndShowsFriendlyStatusWhenNoFallbackSucceeds() {
+        val chatId = 701L
+        val msgId = 1L
+        val msg = TelegramChatMessage(
+            id = msgId,
+            chatId = chatId,
+            senderName = "Alice TG",
+            senderUserId = 9001L,
+            text = "Error fallback test",
+            timestampEpochMs = 1_735_000_100_000L,
+            isOutgoing = false,
+        )
+        val fakeClient = FakeTelegramClient().apply {
+            availableReactionsByMessage[chatId to msgId] = listOf("❤", "👍")
+            failNextToggleReaction = IllegalStateException("400 REACTION_INVALID")
+            messagesByChat[chatId] = mutableListOf(msg)
+        }
+        val settingsRepository = InMemorySettingsRepository(
+            ShieldSettings(defaultReactionEmoji = "❤️"),
+        )
+        val viewModel = TelegramChatViewModel(
+            telegramClient = fakeClient,
+            chatId = chatId,
+            title = "Alice TG",
+            kind = TelegramChatKind.PRIVATE,
+            peerUserId = 9001L,
+            settingsRepository = settingsRepository,
+        )
+
+        composeRule.setContent {
+            TgSpamShieldTheme {
+                TelegramChatRoute(
+                    viewModel = viewModel,
+                    onBack = {},
+                )
+            }
+        }
+
+        composeRule.runOnIdle {
+            viewModel.applyDefaultReaction(msg)
+        }
+
+        // First attempt ("❤") failed, retried with fallback ("👍") and succeeded
+        composeRule.waitUntil(timeoutMillis = 5_000) {
+            fakeClient.toggledReactions.any { it.emoji == "👍" && !it.currentlyChosen }
+        }
+        assertEquals(null, viewModel.uiState.value.errorMessage)
+
+        // When only one reaction is available and it fails, sets friendly statusMessage and shows snackbar without errorMessage crash
+        val msg2 = msg.copy(id = 2L, text = "No fallback message")
+        fakeClient.messagesByChat[chatId]?.add(msg2)
+        fakeClient.availableReactionsByMessage[chatId to 2L] = listOf("👍")
+        fakeClient.failNextToggleReaction = IllegalStateException("400 REACTION_INVALID")
+        composeRule.runOnIdle {
+            viewModel.applyDefaultReaction(msg2)
+        }
+
+        composeRule.waitUntil(timeoutMillis = 5_000) {
+            composeRule.onAllNodesWithText("Couldn't add reaction to this message.")
+                .fetchSemanticsNodes().isNotEmpty()
+        }
+        assertEquals(null, viewModel.uiState.value.errorMessage)
+    }
+
+    @Test
+    fun backHandlerDismissesActionMenuMultiSelectEditReplyAndForwardDialogBeforeNavigatingBack() {
+        val chatId = 701L
+        val fakeClient = FakeTelegramClient().apply {
+            chats.add(
+                TelegramChatSummary(
+                    chatId = 702L,
+                    title = "Bob TG",
+                    kind = TelegramChatKind.PRIVATE,
+                    peerUserId = 9002L,
+                ),
+            )
+            messagesByChat[chatId] = mutableListOf(
+                TelegramChatMessage(
+                    id = 1L,
+                    chatId = chatId,
+                    senderName = "Test User",
+                    senderUserId = 1001L,
+                    text = "Hello Telegram",
+                    timestampEpochMs = 1_735_000_100_000L,
+                    isOutgoing = true,
+                    canBeEdited = true,
+                    canBeDeletedForAll = true,
+                ),
+            )
+        }
+        val viewModel = TelegramChatViewModel(
+            telegramClient = fakeClient,
+            chatId = chatId,
+            title = "Alice TG",
+            kind = TelegramChatKind.PRIVATE,
+            peerUserId = 9001L,
+        )
+
+        var backDispatcher: OnBackPressedDispatcher? = null
+        var backCalls = 0
+        composeRule.setContent {
+            backDispatcher = LocalOnBackPressedDispatcherOwner.current?.onBackPressedDispatcher
+            TgSpamShieldTheme {
+                BackHandler(enabled = true) {
+                    backCalls += 1
+                }
+                TelegramChatRoute(
+                    viewModel = viewModel,
+                    onBack = { backCalls += 1 },
+                )
+            }
+        }
+
+        // 1. Action menu dismissed on Back
+        composeRule.onNodeWithText("Hello Telegram").performClick()
+        composeRule.mainClock.advanceTimeBy(400L)
+        composeRule.onNodeWithTag("message_action_dialog").assertIsDisplayed()
+
+        composeRule.runOnIdle { backDispatcher!!.onBackPressed() }
+        composeRule.waitForIdle()
+        assertEquals(0, composeRule.onAllNodesWithTag("message_action_dialog").fetchSemanticsNodes().size)
+        assertEquals(0, backCalls)
+
+        // 2. Multi-select + Forward dialog: Back closes dialog first, then clears selection
+        composeRule.onNodeWithText("Hello Telegram").performTouchInput { longClick() }
+        composeRule.onNodeWithTag("tg_chat_multiselect_bar").assertIsDisplayed()
+        composeRule.onNodeWithTag("btn_tg_multiselect_forward").performClick()
+        composeRule.onNodeWithTag("forward_chat_picker_dialog").assertIsDisplayed()
+
+        composeRule.runOnIdle { backDispatcher!!.onBackPressed() }
+        composeRule.waitForIdle()
+        assertEquals(0, composeRule.onAllNodesWithTag("forward_chat_picker_dialog").fetchSemanticsNodes().size)
+        composeRule.onNodeWithTag("tg_chat_multiselect_bar").assertIsDisplayed()
+        assertEquals(0, backCalls)
+
+        composeRule.runOnIdle { backDispatcher!!.onBackPressed() }
+        composeRule.waitForIdle()
+        assertEquals(0, composeRule.onAllNodesWithTag("tg_chat_multiselect_bar").fetchSemanticsNodes().size)
+        assertEquals(0, backCalls)
+
+        // 3. Edit mode dismissed on Back
+        composeRule.onNodeWithText("Hello Telegram").performClick()
+        composeRule.mainClock.advanceTimeBy(400L)
+        composeRule.onNodeWithTag("btn_edit_message").performClick()
+        composeRule.onNodeWithTag("edit_composer_banner").assertIsDisplayed()
+
+        composeRule.runOnIdle { backDispatcher!!.onBackPressed() }
+        composeRule.waitForIdle()
+        assertEquals(0, composeRule.onAllNodesWithTag("edit_composer_banner").fetchSemanticsNodes().size)
+        assertEquals(0, backCalls)
+
+        // 4. Reply mode dismissed on Back
+        composeRule.onNodeWithText("Hello Telegram").performClick()
+        composeRule.mainClock.advanceTimeBy(400L)
+        composeRule.onNodeWithTag("btn_reply_message").performClick()
+        composeRule.onNodeWithTag("reply_composer_banner").assertIsDisplayed()
+
+        composeRule.runOnIdle { backDispatcher!!.onBackPressed() }
+        composeRule.waitForIdle()
+        assertEquals(0, composeRule.onAllNodesWithTag("reply_composer_banner").fetchSemanticsNodes().size)
+        assertEquals(0, backCalls)
+
+        // 5. No active overlay or mode: normal back navigation fires
+        composeRule.runOnIdle { backDispatcher!!.onBackPressed() }
+        composeRule.waitForIdle()
+        assertEquals(1, backCalls)
+    }
+
+    @Test
+    fun backHandlerDismissesPhotoLightboxAndDeleteDialogBeforeMultiSelect() {
+        val tempFile = createTempPngFile()
+        try {
+            val chatId = 701L
+            val fakeClient = FakeTelegramClient().apply {
+                messagesByChat[chatId] = mutableListOf(
+                    TelegramChatMessage(
+                        id = 1L,
+                        chatId = chatId,
+                        senderName = "Test User",
+                        senderUserId = 1001L,
+                        text = "Delete or preview me",
+                        timestampEpochMs = 1_735_000_100_000L,
+                        isOutgoing = true,
+                        canBeDeletedForAll = true,
+                    ),
+                )
+            }
+            val viewModel = TelegramChatViewModel(
+                telegramClient = fakeClient,
+                chatId = chatId,
+                title = "Alice TG",
+                kind = TelegramChatKind.PRIVATE,
+                peerUserId = 9001L,
+            )
+
+            var backDispatcher: OnBackPressedDispatcher? = null
+            var backCalls = 0
+            composeRule.setContent {
+                backDispatcher = LocalOnBackPressedDispatcherOwner.current?.onBackPressedDispatcher
+                TgSpamShieldTheme {
+                    BackHandler(enabled = true) {
+                        backCalls += 1
+                    }
+                    TelegramChatRoute(
+                        viewModel = viewModel,
+                        onBack = { backCalls += 1 },
+                    )
+                }
+            }
+
+            // Lightbox dismissed on Back without navigating back
+            composeRule.runOnUiThread {
+                viewModel.openLightbox(tempFile.absolutePath)
+            }
+            composeRule.onNodeWithTag("btn_close_lightbox").assertIsDisplayed()
+
+            composeRule.runOnIdle { backDispatcher!!.onBackPressed() }
+            composeRule.waitForIdle()
+            assertEquals(0, composeRule.onAllNodesWithTag("btn_close_lightbox").fetchSemanticsNodes().size)
+            assertEquals(0, backCalls)
+
+            // Delete dialog from multi-select dismissed first, then multi-select cleared
+            composeRule.onNodeWithText("Delete or preview me").performTouchInput { longClick() }
+            composeRule.onNodeWithTag("btn_tg_multiselect_delete").performClick()
+            composeRule.onNodeWithTag("tg_delete_message_dialog").assertIsDisplayed()
+
+            composeRule.runOnIdle { backDispatcher!!.onBackPressed() }
+            composeRule.waitForIdle()
+            assertEquals(0, composeRule.onAllNodesWithTag("tg_delete_message_dialog").fetchSemanticsNodes().size)
+            composeRule.onNodeWithTag("tg_chat_multiselect_bar").assertIsDisplayed()
+            assertEquals(0, backCalls)
+
+            composeRule.runOnIdle { backDispatcher!!.onBackPressed() }
+            composeRule.waitForIdle()
+            assertEquals(0, composeRule.onAllNodesWithTag("tg_chat_multiselect_bar").fetchSemanticsNodes().size)
+            assertEquals(0, backCalls)
+        } finally {
+            tempFile.delete()
+        }
+    }
+
+    @Test
+    fun typingAtShowsQuickBotChipsAndMentionRowsAndTappingMentionInsertsUsername() {
+        val chatId = -100200L
+        val fakeClient = FakeTelegramClient().apply {
+            mentionSuggestionsByChat[chatId] = listOf(
+                TelegramMentionSuggestion(
+                    userId = 9001L,
+                    username = "alice_tg",
+                    displayName = "Alice TG",
+                ),
+                TelegramMentionSuggestion(
+                    userId = 9002L,
+                    username = "bob_dev",
+                    displayName = "Bob Developer",
+                ),
+            )
+            messagesByChat[chatId] = mutableListOf(
+                TelegramChatMessage(
+                    id = 1L,
+                    chatId = chatId,
+                    senderName = "Alice TG",
+                    senderUserId = 9001L,
+                    text = "Hey team!",
+                    timestampEpochMs = 1_735_000_100_000L,
+                    isOutgoing = false,
+                ),
+            )
+        }
+        val viewModel = TelegramChatViewModel(
+            telegramClient = fakeClient,
+            chatId = chatId,
+            title = "Core Team",
+            kind = TelegramChatKind.SUPERGROUP,
+            peerUserId = null,
+        )
+
+        composeRule.setContent {
+            TgSpamShieldTheme {
+                TelegramChatRoute(
+                    viewModel = viewModel,
+                    onBack = {},
+                )
+            }
+        }
+
+        composeRule.onNodeWithTag("input_tg_message").performTextInput("Hello @")
+
+        composeRule.onNodeWithTag("mention_suggestion_panel").assertIsDisplayed()
+        composeRule.onNodeWithTag("quick_bot_chip_gif").assertIsDisplayed()
+        composeRule.onNodeWithTag("quick_bot_chip_pic").assertIsDisplayed()
+        composeRule.onNodeWithTag("quick_bot_chip_vid").assertIsDisplayed()
+
+        composeRule.runOnIdle {
+            ShadowLooper.idleMainLooper(250, TimeUnit.MILLISECONDS)
+        }
+        composeRule.waitUntil(timeoutMillis = 5_000) {
+            composeRule.onAllNodesWithTag("mention_row_alice_tg")
+                .fetchSemanticsNodes().isNotEmpty()
+        }
+        composeRule.onNodeWithTag("mention_row_alice_tg").assertIsDisplayed()
+        composeRule.onNodeWithTag("mention_row_bob_dev").assertIsDisplayed()
+
+        composeRule.onNodeWithTag("mention_row_alice_tg").performClick()
+
+        assertEquals("Hello @alice_tg ", viewModel.uiState.value.draft)
+        assertEquals(0, composeRule.onAllNodesWithTag("mention_suggestion_panel").fetchSemanticsNodes().size)
+    }
+
+    @Test
+    fun typingInlineBotQueryDisplaysResultsAndTappingResultSendsAndClearsComposer() {
+        val thumbFile = createTempPngFile()
+        try {
+            val chatId = 701L
+            val thumbFileId = 777
+            val fakeClient = FakeTelegramClient().apply {
+                downloadableFiles[thumbFileId] = thumbFile.absolutePath
+                inlineResultsByBot["gif"] = listOf(
+                    TelegramInlineResult(
+                        queryId = 4201L,
+                        id = "cat_gif_1",
+                        type = "animation",
+                        title = "Happy Cat",
+                        description = "",
+                        thumbnailFileId = thumbFileId,
+                    ),
+                    TelegramInlineResult(
+                        queryId = 4201L,
+                        id = "cat_gif_2",
+                        type = "animation",
+                        title = "Sleepy Cat",
+                        description = "",
+                    ),
+                )
+                messagesByChat[chatId] = mutableListOf(
+                    TelegramChatMessage(
+                        id = 1L,
+                        chatId = chatId,
+                        senderName = "Alice TG",
+                        senderUserId = 9001L,
+                        text = "Send a cat gif",
+                        timestampEpochMs = 1_735_000_100_000L,
+                        isOutgoing = false,
+                    ),
+                )
+            }
+            val viewModel = TelegramChatViewModel(
+                telegramClient = fakeClient,
+                chatId = chatId,
+                title = "Alice TG",
+                kind = TelegramChatKind.PRIVATE,
+                peerUserId = 9001L,
+            )
+
+            composeRule.setContent {
+                TgSpamShieldTheme {
+                    TelegramChatRoute(
+                        viewModel = viewModel,
+                        onBack = {},
+                    )
+                }
+            }
+
+            composeRule.onNodeWithTag("input_tg_message").performTextInput("@gif cat")
+
+            composeRule.onNodeWithTag("inline_bot_results_panel").assertIsDisplayed()
+            composeRule.onNodeWithText("@gif").assertIsDisplayed()
+
+            composeRule.runOnIdle {
+                ShadowLooper.idleMainLooper(400, TimeUnit.MILLISECONDS)
+            }
+            composeRule.waitUntil(timeoutMillis = 5_000) {
+                composeRule.onAllNodesWithTag("inline_result_cat_gif_1")
+                    .fetchSemanticsNodes().isNotEmpty()
+            }
+            assertTrue(fakeClient.inlineBotQueries.contains(Triple(chatId, "gif", "cat")))
+            composeRule.onNodeWithTag("inline_result_cat_gif_1").assertIsDisplayed()
+            composeRule.onNodeWithTag("inline_result_cat_gif_2").assertIsDisplayed()
+
+            composeRule.waitUntil(timeoutMillis = 5_000) {
+                viewModel.uiState.value.downloadedPaths[thumbFileId] == thumbFile.absolutePath
+            }
+
+            composeRule.onNodeWithTag("inline_result_cat_gif_1").performClick()
+
+            composeRule.waitUntil(timeoutMillis = 5_000) {
+                fakeClient.sentInlineResults.isNotEmpty()
+            }
+            assertEquals(
+                listOf(
+                    FakeTelegramClient.SentInlineResultRecord(
+                        chatId = chatId,
+                        queryId = 4201L,
+                        resultId = "cat_gif_1",
+                        replyToMessageId = 0L,
+                    ),
+                ),
+                fakeClient.sentInlineResults,
+            )
+            assertEquals("", viewModel.uiState.value.draft)
+            assertEquals(null, viewModel.uiState.value.activeInlineBotUsername)
+            assertEquals(0, composeRule.onAllNodesWithTag("inline_bot_results_panel").fetchSemanticsNodes().size)
+        } finally {
+            thumbFile.delete()
+        }
+    }
+
+    @Test
+    fun tappingQuickBotChipSetsInlineQueryAndDisplaysArticleResults() {
+        val chatId = 701L
+        val fakeClient = FakeTelegramClient().apply {
+            inlineResultsByBot["pic"] = listOf(
+                TelegramInlineResult(
+                    queryId = 900L,
+                    id = "article_1",
+                    type = "article",
+                    title = "Sunset Photo",
+                    description = "Golden hour over the bay",
+                ),
+            )
+        }
+        val viewModel = TelegramChatViewModel(
+            telegramClient = fakeClient,
+            chatId = chatId,
+            title = "Alice TG",
+            kind = TelegramChatKind.PRIVATE,
+            peerUserId = 9001L,
+        )
+
+        composeRule.setContent {
+            TgSpamShieldTheme {
+                TelegramChatRoute(
+                    viewModel = viewModel,
+                    onBack = {},
+                )
+            }
+        }
+
+        composeRule.onNodeWithTag("input_tg_message").performTextInput("@p")
+        composeRule.onNodeWithTag("quick_bot_chip_pic").assertIsDisplayed()
+        assertEquals(0, composeRule.onAllNodesWithTag("quick_bot_chip_gif").fetchSemanticsNodes().size)
+
+        composeRule.onNodeWithTag("quick_bot_chip_pic").performClick()
+
+        assertEquals("@pic ", viewModel.uiState.value.draft)
+        assertEquals("pic", viewModel.uiState.value.activeInlineBotUsername)
+
+        composeRule.runOnIdle {
+            ShadowLooper.idleMainLooper(400, TimeUnit.MILLISECONDS)
+        }
+        composeRule.waitUntil(timeoutMillis = 5_000) {
+            composeRule.onAllNodesWithTag("inline_result_article_1")
+                .fetchSemanticsNodes().isNotEmpty()
+        }
+        composeRule.onNodeWithText("Sunset Photo").assertIsDisplayed()
+        composeRule.onNodeWithText("Golden hour over the bay").assertIsDisplayed()
     }
 }
