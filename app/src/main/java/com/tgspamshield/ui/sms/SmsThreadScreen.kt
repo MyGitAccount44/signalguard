@@ -74,6 +74,7 @@ import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.DialogProperties
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.Lifecycle
@@ -83,10 +84,12 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.tgspamshield.domain.sms.SmsMessageRecord
 import com.tgspamshield.sms.DefaultSmsRoleHelper
 import com.tgspamshield.ui.common.ChatDateDivider
+import com.tgspamshield.ui.common.ChatWallpaperBackground
 import com.tgspamshield.ui.common.FloatingComposerBar
 import com.tgspamshield.ui.common.LinkifiedMessageText
 import com.tgspamshield.ui.common.formatChatDateDivider
 import com.tgspamshield.ui.common.modernBubbleShape
+import com.tgspamshield.ui.theme.LocalChatAppearance
 import java.time.Instant
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
@@ -185,6 +188,7 @@ fun SmsThreadContent(
     var showDeleteConfirmDialog by remember { mutableStateOf(false) }
     val listState = rememberLazyListState()
     val clipboardManager = LocalClipboardManager.current
+    val appearance = LocalChatAppearance.current
 
     LaunchedEffect(uiState.messages.size) {
         if (uiState.messages.isNotEmpty()) {
@@ -383,7 +387,8 @@ fun SmsThreadContent(
                 }
             }
 
-            Box(
+            ChatWallpaperBackground(
+                pattern = appearance.chatBackgroundPattern,
                 modifier = Modifier
                     .weight(1f)
                     .fillMaxWidth(),
@@ -593,18 +598,26 @@ private fun SmsMessageBubble(
     onDoubleClick: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
+    val appearance = LocalChatAppearance.current
     val alignment = if (message.isIncoming) Alignment.Start else Alignment.End
-    val bubbleShape = modernBubbleShape(isOutgoing = !message.isIncoming)
+    val bubbleShape = modernBubbleShape(
+        isOutgoing = !message.isIncoming,
+        cornerRadiusDp = appearance.messageCornerRadiusDp,
+    )
     val containerColor = if (message.isIncoming) {
-        MaterialTheme.colorScheme.surfaceContainerHigh
+        appearance.bubbleColors.incomingContainer
     } else {
-        MaterialTheme.colorScheme.primaryContainer
+        appearance.bubbleColors.outgoingContainer
     }
     val contentColor = if (message.isIncoming) {
-        MaterialTheme.colorScheme.onSurface
+        appearance.bubbleColors.incomingContent
     } else {
-        MaterialTheme.colorScheme.onPrimaryContainer
+        appearance.bubbleColors.outgoingContent
     }
+    val messageBodyStyle = MaterialTheme.typography.bodyMedium.copy(
+        fontSize = appearance.messageTextSizeSp.sp,
+        lineHeight = (appearance.messageTextSizeSp * 1.35f).sp,
+    )
 
     Row(
         modifier = modifier
@@ -688,7 +701,7 @@ private fun SmsMessageBubble(
                         LinkifiedMessageText(
                             text = message.body,
                             color = contentColor,
-                            style = MaterialTheme.typography.bodyMedium,
+                            style = messageBodyStyle,
                         )
                         if (message.dateEpochMs > 0L) {
                             Spacer(modifier = Modifier.height(4.dp))
