@@ -21,6 +21,7 @@ class NoOpTelegramClient : TelegramClient {
 
     override val incomingEvents: Flow<IncomingEvent> = emptyFlow()
     override val chatUpdates: Flow<Long> = emptyFlow()
+    override val chatReadOutboxUpdates: Flow<Pair<Long, Long>> = emptyFlow()
     override val cachedChats: StateFlow<List<TelegramChatSummary>> = MutableStateFlow(emptyList())
 
     override suspend fun initialize() {}
@@ -42,6 +43,7 @@ class NoOpTelegramClient : TelegramClient {
     override suspend fun getInvitePrivacyContactsOnly(): Boolean = false
 
     override suspend fun getChats(limit: Int): List<TelegramChatSummary> = emptyList()
+    override suspend fun getChatLastReadOutboxMessageId(chatId: Long): Long = 0L
     override suspend fun getChatMessages(chatId: Long, limit: Int): List<TelegramChatMessage> = emptyList()
     override suspend fun sendTextMessage(
         chatId: Long,

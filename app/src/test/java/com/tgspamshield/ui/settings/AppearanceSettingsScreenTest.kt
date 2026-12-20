@@ -64,6 +64,7 @@ class AppearanceSettingsScreenTest {
         composeRule.onNodeWithText("Good morning! 👋").assertIsDisplayed()
         composeRule.onNodeWithText("Do you know what time it is?").assertIsDisplayed()
         composeRule.onNodeWithText("It's morning in Tokyo 😎").assertIsDisplayed()
+        composeRule.onNodeWithTag("preview_receipt_read", useUnmergedTree = true).assertIsDisplayed()
         composeRule.onNodeWithTag("text_message_text_size").performScrollTo().assertIsDisplayed()
         composeRule.onNodeWithText("15 sp").assertIsDisplayed()
         composeRule.onNodeWithTag("text_message_corner_radius").performScrollTo().assertIsDisplayed()

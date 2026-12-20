@@ -12,6 +12,7 @@ import android.provider.ContactsContract
 import android.provider.Telephony
 import android.telephony.SmsManager
 import androidx.core.content.ContextCompat
+import com.tgspamshield.domain.messaging.MessageDeliveryStatus
 import com.tgspamshield.domain.sms.IncomingSms
 import com.tgspamshield.domain.sms.SmsMessageRecord
 import com.tgspamshield.domain.sms.SmsStore
@@ -202,6 +203,7 @@ class AndroidSmsStore(
                     Telephony.Sms.DATE,
                     Telephony.Sms.TYPE,
                     Telephony.Sms.READ,
+                    Telephony.Sms.STATUS,
                 )
                 val messages = mutableListOf<SmsMessageRecord>()
                 appContext.contentResolver.query(
@@ -218,6 +220,7 @@ class AndroidSmsStore(
                     val dateIdx = cursor.getColumnIndex(Telephony.Sms.DATE)
                     val typeIdx = cursor.getColumnIndex(Telephony.Sms.TYPE)
                     val readIdx = cursor.getColumnIndex(Telephony.Sms.READ)
+                    val statusIdx = cursor.getColumnIndex(Telephony.Sms.STATUS)
 
                     while (cursor.moveToNext()) {
                         val id = if (idIdx >= 0 && !cursor.isNull(idIdx)) {
@@ -255,6 +258,11 @@ class AndroidSmsStore(
                         } else {
                             1
                         }
+                        val status = if (statusIdx >= 0 && !cursor.isNull(statusIdx)) {
+                            cursor.getInt(statusIdx)
+                        } else {
+                            Telephony.Sms.STATUS_NONE
+                        }
                         messages.add(
                             SmsMessageRecord(
                                 id = id,
@@ -264,6 +272,7 @@ class AndroidSmsStore(
                                 dateEpochMs = date,
                                 isIncoming = type == Telephony.Sms.MESSAGE_TYPE_INBOX,
                                 isRead = read != 0,
+                                deliveryStatus = mapSmsDeliveryStatus(type = type, status = status),
                             ),
                         )
                     }
@@ -460,4 +469,11 @@ class AndroidSmsStore(
     private companion object {
         private const val CONTACT_CACHE_TTL_MS = 5 * 60 * 1000L
     }
+}
+
+internal fun mapSmsDeliveryStatus(type: Int, status: Int): MessageDeliveryStatus = when {
+    status == Telephony.Sms.STATUS_COMPLETE -> MessageDeliveryStatus.READ
+    type == Telephony.Sms.MESSAGE_TYPE_OUTBOX || type == Telephony.Sms.MESSAGE_TYPE_QUEUED ->
+        MessageDeliveryStatus.SENDING
+    else -> MessageDeliveryStatus.SENT
 }

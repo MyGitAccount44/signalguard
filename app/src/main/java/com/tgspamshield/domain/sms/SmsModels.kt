@@ -1,5 +1,7 @@
 package com.tgspamshield.domain.sms
 
+import com.tgspamshield.domain.messaging.MessageDeliveryStatus
+
 enum class SmsMatchType { CONTAINS, REGEX }
 
 enum class SmsAction { DELETE, MUTE, DELETE_AND_MUTE }
@@ -34,6 +36,7 @@ data class SmsMessageRecord(
     val dateEpochMs: Long,
     val isIncoming: Boolean,
     val isRead: Boolean,
+    val deliveryStatus: MessageDeliveryStatus = MessageDeliveryStatus.SENT,
 )
 
 data class SmsThreadSummary(
