@@ -42,6 +42,7 @@
 | M23: Phase 5B Final — Telegram-Style Themes & Chat Appearance, `v0.7.0`, `versionCode = 9` | `milestone-23-themes-appearance` | PR Open | Pending Lead (`313/313` tests, `0` lint errors) | Pending |
 | M24: Phase 6 — GIF Playback, Compact Reaction Picker, Full Telegram Notifications & Messages-First Launch (`v0.8.0`, `versionCode = 10`) | `milestone-24-p6-gifs-ux` | PR Open | Pending Lead (`334/334` tests, `0` lint errors) | Pending |
 | M25: Phase 7 — Gradient Bubble Themes, Read Receipts & Chat TopAppBar Avatars (`v0.9.0`, `versionCode = 11`) | `milestone-25-p7-gradients-receipts` | PR Open | Pending Lead (`359/359` tests, `0` lint errors) | Pending |
+| M26: Hotfix `v0.9.1` — Vibrant Gradients on Incoming & Outgoing Bubbles + Carousel Order (`versionCode = 12`) | `milestone-26-gradient-all-bubbles` | PR Open | Pending Lead (`363/363` tests, `0` lint errors) | Pending |
 
 ## Ticket Board
 | ID | GH Issue / PR | Milestone | Tier | Role | Summary | Status |
@@ -121,6 +122,8 @@
 | `T-2502` | `#264` / `PR #267` | M25 | `flash` | `dev_worker` | Sent (`✓`) & Read (`✓✓`) Delivery Checkmarks for Telegram (`lastReadOutboxMessageId` + `UpdateChatReadOutbox`) and SMS + Appearance Preview | DONE (Merged `PR #267`) |
 | `T-2503` | `#265` / `PR #269` | M25 | `flash` | `dev_worker` | Chat `TopAppBar` Avatars (`chat_topbar_avatar` 38.dp + subtitle, `sms_topbar_avatar` 36.dp), `cachedChats` Seeding + `downloadFile` Fallback & `v0.9.0` (`versionCode = 11`) Bump | DONE (Merged `PR #269`) |
 | `T-2504` | `#266` / `Pending` | M25 | `flash` | `qa_worker` | Mandatory QA & Audit: `BUG-2501` fix (`ChatBubbleBox`), `TICKETS.md`, invariant audit & Gradle QA (`359/359` tests, `0` lint errors, `assembleDebug`/`lintDebug` PASS, all invariants PASS) | DONE |
+| `T-2601` | `#273` / `PR #275` | M26 | `flash` | `dev_worker` | Vibrant Gradients on BOTH Incoming & Outgoing Bubbles + Carousel Order + `v0.9.1` (`versionCode = 12`) Bump | DONE (Merged `PR #275`) |
+| `T-2602` | `#274` / `Pending` | M26 | `flash` | `qa_worker` | Mandatory QA, Lint, Build & Invariant Audit (`363/363` tests, `0` lint errors, `assembleDebug`/`lintDebug` PASS, all invariants PASS) | DONE |
 
 ## Bug Tracker (`BUG-*` synced with GitHub Issues)
 | Bug ID | GH Issue | Milestone | Found By | Summary | Status |
