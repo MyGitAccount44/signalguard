@@ -30,6 +30,8 @@ import com.tgspamshield.domain.messaging.TelegramChatSummary
 import com.tgspamshield.domain.messaging.TelegramLinkPreview
 import com.tgspamshield.domain.messaging.TelegramMediaInfo
 import com.tgspamshield.domain.messaging.TelegramMediaKind
+import com.tgspamshield.domain.messaging.TelegramMessageReactor
+import com.tgspamshield.domain.messaging.TelegramReactionCount
 import com.tgspamshield.domain.model.AppColorTheme
 import com.tgspamshield.domain.model.ShieldSettings
 import com.tgspamshield.domain.model.TelegramInlineResult
@@ -500,10 +502,10 @@ class TelegramChatScreenTest {
             ),
         )
         composeRule.waitUntil(timeoutMillis = 5_000) {
-            composeRule.onAllNodesWithTag("reaction_chip_${msgId}_👍")
+            composeRule.onAllNodesWithTag("reaction_pill_${msgId}_👍")
                 .fetchSemanticsNodes().isNotEmpty()
         }
-        composeRule.onNodeWithTag("reaction_chip_${msgId}_👍").assertIsDisplayed().performClick()
+        composeRule.onNodeWithTag("reaction_pill_${msgId}_👍").assertIsDisplayed().performClick()
 
         assertTrue(
             fakeClient.toggledReactions.contains(
@@ -516,7 +518,7 @@ class TelegramChatScreenTest {
             ),
         )
         composeRule.waitUntil(timeoutMillis = 5_000) {
-            composeRule.onAllNodesWithTag("reaction_chip_${msgId}_👍")
+            composeRule.onAllNodesWithTag("reaction_pill_${msgId}_👍")
                 .fetchSemanticsNodes().isEmpty()
         }
     }
@@ -839,10 +841,10 @@ class TelegramChatScreenTest {
             }
         }
         composeRule.waitUntil(timeoutMillis = 5_000) {
-            composeRule.onAllNodesWithTag("reaction_chip_${msgId}_🔥")
+            composeRule.onAllNodesWithTag("reaction_pill_${msgId}_🔥")
                 .fetchSemanticsNodes().isNotEmpty()
         }
-        composeRule.onNodeWithTag("reaction_chip_${msgId}_🔥").assertIsDisplayed()
+        composeRule.onNodeWithTag("reaction_pill_${msgId}_🔥").assertIsDisplayed()
     }
 
     @Test
@@ -1047,7 +1049,7 @@ class TelegramChatScreenTest {
             }
         }
         composeRule.waitUntil(timeoutMillis = 5_000) {
-            composeRule.onAllNodesWithTag("reaction_chip_${msgId}_❤")
+            composeRule.onAllNodesWithTag("reaction_pill_${msgId}_❤")
                 .fetchSemanticsNodes().isNotEmpty()
         }
 
@@ -1106,7 +1108,7 @@ class TelegramChatScreenTest {
             }
         }
         composeRule.waitUntil(timeoutMillis = 5_000) {
-            composeRule.onAllNodesWithTag("reaction_chip_${msgId}_👍")
+            composeRule.onAllNodesWithTag("reaction_pill_${msgId}_👍")
                 .fetchSemanticsNodes().isNotEmpty()
         }
     }
@@ -2270,5 +2272,268 @@ class TelegramChatScreenTest {
         composeRule.onNodeWithText("Incoming gradient hello").assertIsDisplayed()
         composeRule.onNodeWithTag("tg_message_2").assertIsDisplayed()
         composeRule.onNodeWithText("Outgoing gradient reply").assertIsDisplayed()
+    }
+
+    @Test
+    fun viewModelReactionInspectorInspectsFiltersDismissesAndHandlesErrors() {
+        val chatId = -100300L
+        val msgId = 77L
+        val aliceReactor = TelegramMessageReactor(
+            userId = 201L,
+            displayName = "Alice TG",
+            username = "alice_tg",
+            emoji = "👍",
+            reactedAtEpochSec = 100L,
+        )
+        val bobReactor = TelegramMessageReactor(
+            userId = 202L,
+            displayName = "Bob TG",
+            username = null,
+            emoji = "🔥",
+            reactedAtEpochSec = 200L,
+        )
+        val fakeClient = FakeTelegramClient().apply {
+            addedReactionsByMessage[chatId to msgId] = listOf(aliceReactor, bobReactor)
+        }
+        val viewModel = TelegramChatViewModel(
+            telegramClient = fakeClient,
+            chatId = chatId,
+            title = "Team Chat",
+            kind = TelegramChatKind.SUPERGROUP,
+            peerUserId = null,
+        )
+
+        composeRule.setContent {
+            TgSpamShieldTheme {
+                TelegramChatRoute(
+                    viewModel = viewModel,
+                    onBack = {},
+                )
+            }
+        }
+
+        composeRule.runOnUiThread {
+            viewModel.inspectMessageReactions(msgId, "👍")
+        }
+        composeRule.waitUntil(timeoutMillis = 5_000) {
+            !viewModel.uiState.value.isLoadingReactors &&
+                viewModel.uiState.value.reactors == listOf(aliceReactor)
+        }
+        assertEquals(msgId, viewModel.uiState.value.inspectingReactionMessageId)
+        assertEquals("👍", viewModel.uiState.value.inspectingReactionFilterEmoji)
+
+        composeRule.runOnUiThread {
+            viewModel.filterInspectedReactions(null)
+        }
+        composeRule.waitUntil(timeoutMillis = 5_000) {
+            !viewModel.uiState.value.isLoadingReactors &&
+                viewModel.uiState.value.reactors == listOf(bobReactor, aliceReactor)
+        }
+        assertNull(viewModel.uiState.value.inspectingReactionFilterEmoji)
+
+        fakeClient.failNextGetMessageAddedReactions = IllegalStateException("Network error")
+        composeRule.runOnUiThread {
+            viewModel.filterInspectedReactions("🔥")
+        }
+        composeRule.waitUntil(timeoutMillis = 5_000) {
+            !viewModel.uiState.value.isLoadingReactors &&
+                viewModel.uiState.value.inspectingReactionFilterEmoji == "🔥"
+        }
+        assertTrue(viewModel.uiState.value.reactors.isEmpty())
+
+        composeRule.runOnUiThread {
+            viewModel.dismissReactionInspector()
+        }
+        composeRule.waitUntil(timeoutMillis = 5_000) {
+            viewModel.uiState.value.inspectingReactionMessageId == null
+        }
+        assertNull(viewModel.uiState.value.inspectingReactionFilterEmoji)
+        assertTrue(viewModel.uiState.value.reactors.isEmpty())
+        assertEquals(false, viewModel.uiState.value.isLoadingReactors)
+    }
+
+    @Test
+    fun longPressReactionPillOpensReactorInspectorAndFiltersByEmoji() {
+        val chatId = -100400L
+        val msgId = 10L
+        val fakeClient = FakeTelegramClient().apply {
+            messagesByChat[chatId] = mutableListOf(
+                TelegramChatMessage(
+                    id = msgId,
+                    chatId = chatId,
+                    senderName = "Alice TG",
+                    senderUserId = 201L,
+                    text = "Launch day!",
+                    timestampEpochMs = 1_735_000_100_000L,
+                    isOutgoing = false,
+                    reactions = listOf(
+                        TelegramReactionCount(emoji = "👍", count = 2, isChosen = true),
+                        TelegramReactionCount(emoji = "🔥", count = 1, isChosen = false),
+                    ),
+                ),
+            )
+            addedReactionsByMessage[chatId to msgId] = listOf(
+                TelegramMessageReactor(
+                    userId = 201L,
+                    displayName = "Alice TG",
+                    username = "alice_tg",
+                    emoji = "👍",
+                    reactedAtEpochSec = 300L,
+                ),
+                TelegramMessageReactor(
+                    userId = 202L,
+                    displayName = "Bob NoUser",
+                    username = null,
+                    emoji = "👍",
+                    reactedAtEpochSec = 200L,
+                ),
+                TelegramMessageReactor(
+                    userId = 203L,
+                    displayName = "Carol TG",
+                    username = "carol_tg",
+                    emoji = "🔥",
+                    reactedAtEpochSec = 400L,
+                ),
+            )
+        }
+        val viewModel = TelegramChatViewModel(
+            telegramClient = fakeClient,
+            chatId = chatId,
+            title = "Launch Group",
+            kind = TelegramChatKind.SUPERGROUP,
+            peerUserId = null,
+        )
+
+        composeRule.setContent {
+            TgSpamShieldTheme {
+                TelegramChatRoute(
+                    viewModel = viewModel,
+                    onBack = {},
+                )
+            }
+        }
+
+        composeRule.onNodeWithTag("reaction_pill_${msgId}_👍")
+            .assertIsDisplayed()
+            .performTouchInput { longClick() }
+
+        composeRule.waitUntil(timeoutMillis = 5_000) {
+            composeRule.onAllNodesWithTag("reactor_row_201_👍")
+                .fetchSemanticsNodes().isNotEmpty()
+        }
+        composeRule.onNodeWithTag("reaction_inspector_dialog").assertIsDisplayed()
+        composeRule.onNodeWithText("Reactions").assertIsDisplayed()
+        composeRule.onNodeWithTag("reactor_row_201_👍").assertIsDisplayed()
+        composeRule.onNodeWithTag("reactor_row_202_👍").assertIsDisplayed()
+        composeRule.onNodeWithText("@alice_tg").assertIsDisplayed()
+        composeRule.onAllNodesWithTag("reactor_row_203_🔥").assertCountEquals(0)
+
+        composeRule.onNodeWithTag("reaction_filter_all").performClick()
+        composeRule.waitUntil(timeoutMillis = 5_000) {
+            composeRule.onAllNodesWithTag("reactor_row_203_🔥")
+                .fetchSemanticsNodes().isNotEmpty()
+        }
+        composeRule.onNodeWithTag("reactor_row_201_👍").assertIsDisplayed()
+        composeRule.onNodeWithTag("reactor_row_203_🔥").assertIsDisplayed()
+
+        composeRule.onNodeWithTag("reaction_filter_🔥").performClick()
+        composeRule.waitUntil(timeoutMillis = 5_000) {
+            composeRule.onAllNodesWithTag("reactor_row_201_👍")
+                .fetchSemanticsNodes().isEmpty()
+        }
+        composeRule.onNodeWithTag("reactor_row_203_🔥").assertIsDisplayed()
+        composeRule.onNodeWithText("@carol_tg").assertIsDisplayed()
+    }
+
+    @Test
+    fun messageActionMenuReactionsItemOpensInspectorAndBackHandlerDismisses() {
+        val chatId = -100500L
+        val msgWithReactions = 1L
+        val msgWithoutReactions = 2L
+        val fakeClient = FakeTelegramClient().apply {
+            messagesByChat[chatId] = mutableListOf(
+                TelegramChatMessage(
+                    id = msgWithReactions,
+                    chatId = chatId,
+                    senderName = "Alice TG",
+                    senderUserId = 201L,
+                    text = "Has reactions",
+                    timestampEpochMs = 1_735_000_100_000L,
+                    isOutgoing = false,
+                    reactions = listOf(TelegramReactionCount(emoji = "❤", count = 1)),
+                ),
+                TelegramChatMessage(
+                    id = msgWithoutReactions,
+                    chatId = chatId,
+                    senderName = "Alice TG",
+                    senderUserId = 201L,
+                    text = "No reactions yet",
+                    timestampEpochMs = 1_735_000_200_000L,
+                    isOutgoing = false,
+                    reactions = emptyList(),
+                ),
+            )
+            addedReactionsByMessage[chatId to msgWithReactions] = listOf(
+                TelegramMessageReactor(
+                    userId = 201L,
+                    displayName = "Alice TG",
+                    username = "alice_tg",
+                    emoji = "❤",
+                    reactedAtEpochSec = 500L,
+                ),
+            )
+        }
+        val viewModel = TelegramChatViewModel(
+            telegramClient = fakeClient,
+            chatId = chatId,
+            title = "Group Chat",
+            kind = TelegramChatKind.BASIC_GROUP,
+            peerUserId = null,
+        )
+
+        var backDispatcher: OnBackPressedDispatcher? = null
+        var backCalls = 0
+        composeRule.setContent {
+            backDispatcher = LocalOnBackPressedDispatcherOwner.current?.onBackPressedDispatcher
+            TgSpamShieldTheme {
+                BackHandler(enabled = true) {
+                    backCalls += 1
+                }
+                TelegramChatRoute(
+                    viewModel = viewModel,
+                    onBack = { backCalls += 1 },
+                )
+            }
+        }
+
+        // Message without reactions should not show "Reactions" action item
+        composeRule.onNodeWithText("No reactions yet").performClick()
+        composeRule.mainClock.advanceTimeBy(400L)
+        composeRule.onNodeWithTag("message_action_dialog").assertIsDisplayed()
+        composeRule.onAllNodesWithTag("btn_inspect_reactions").assertCountEquals(0)
+
+        composeRule.runOnIdle { backDispatcher!!.onBackPressed() }
+        composeRule.waitForIdle()
+        assertEquals(0, composeRule.onAllNodesWithTag("message_action_dialog").fetchSemanticsNodes().size)
+
+        // Message with reactions shows "Reactions" action item and opens inspector on tap
+        composeRule.onNodeWithText("Has reactions").performClick()
+        composeRule.mainClock.advanceTimeBy(400L)
+        composeRule.onNodeWithTag("btn_inspect_reactions").assertIsDisplayed().performClick()
+
+        composeRule.waitUntil(timeoutMillis = 5_000) {
+            composeRule.onAllNodesWithTag("reactor_row_201_❤")
+                .fetchSemanticsNodes().isNotEmpty()
+        }
+        assertEquals(0, composeRule.onAllNodesWithTag("message_action_dialog").fetchSemanticsNodes().size)
+        composeRule.onNodeWithTag("reaction_inspector_dialog").assertIsDisplayed()
+        assertNull(viewModel.uiState.value.inspectingReactionFilterEmoji)
+
+        // BackHandler dismisses reactor sheet without leaving chat
+        composeRule.runOnIdle { backDispatcher!!.onBackPressed() }
+        composeRule.waitForIdle()
+        assertEquals(0, composeRule.onAllNodesWithTag("reaction_inspector_dialog").fetchSemanticsNodes().size)
+        assertNull(viewModel.uiState.value.inspectingReactionMessageId)
+        assertEquals(0, backCalls)
     }
 }

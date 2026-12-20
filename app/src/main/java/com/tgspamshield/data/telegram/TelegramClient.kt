@@ -2,6 +2,7 @@ package com.tgspamshield.data.telegram
 
 import com.tgspamshield.domain.messaging.TelegramChatMessage
 import com.tgspamshield.domain.messaging.TelegramChatSummary
+import com.tgspamshield.domain.messaging.TelegramMessageReactor
 import com.tgspamshield.domain.model.IncomingEvent
 import com.tgspamshield.domain.model.TelegramInlineResult
 import com.tgspamshield.domain.model.TelegramMentionSuggestion
@@ -47,6 +48,12 @@ interface TelegramClient {
     suspend fun toggleReaction(chatId: Long, messageId: Long, emoji: String, currentlyChosen: Boolean)
     suspend fun getAvailableReactions(chatId: Long, messageId: Long): List<String> =
         DEFAULT_TELEGRAM_REACTIONS
+    suspend fun getMessageAddedReactions(
+        chatId: Long,
+        messageId: Long,
+        emoji: String? = null,
+        limit: Int = 50,
+    ): List<TelegramMessageReactor> = emptyList()
     suspend fun markChatRead(chatId: Long, messageIds: List<Long>)
     suspend fun deleteMessages(chatId: Long, messageIds: List<Long>, revoke: Boolean)
     suspend fun editTextMessage(chatId: Long, messageId: Long, newText: String): TelegramChatMessage
