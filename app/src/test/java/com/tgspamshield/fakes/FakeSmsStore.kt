@@ -5,6 +5,9 @@ import com.tgspamshield.domain.sms.IncomingSmsNotifier
 import com.tgspamshield.domain.sms.SmsMessageRecord
 import com.tgspamshield.domain.sms.SmsStore
 import com.tgspamshield.domain.sms.SmsThreadSummary
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 
 class FakeSmsStore(
     initialThreads: List<SmsThreadSummary> = emptyList(),
@@ -12,6 +15,9 @@ class FakeSmsStore(
     initialSavedContacts: Set<String> = emptySet(),
     initialDisplayNames: Map<String, String> = emptyMap(),
 ) : SmsStore {
+
+    private val _cachedThreads = MutableStateFlow(initialThreads.toList())
+    override val cachedThreads: StateFlow<List<SmsThreadSummary>> = _cachedThreads.asStateFlow()
 
     val threads: MutableList<SmsThreadSummary> = initialThreads.toMutableList()
     val messagesByThread: MutableMap<Long, MutableList<SmsMessageRecord>> =
@@ -23,6 +29,7 @@ class FakeSmsStore(
     val insertedOutgoing: MutableList<Triple<String, String, Long>> = mutableListOf()
     val markedReadThreadIds: MutableList<Long> = mutableListOf()
     val deletedThreadIds: MutableList<Long> = mutableListOf()
+    val deletedMessageIds: MutableList<Long> = mutableListOf()
     val sentMessages: MutableList<Pair<String, String>> = mutableListOf()
     val systemBlockedAdded: MutableList<String> = mutableListOf()
     val systemBlockedRemoved: MutableList<String> = mutableListOf()
@@ -80,11 +87,16 @@ class FakeSmsStore(
                     unreadCount = 0,
                 ),
             )
+            _cachedThreads.value = threads.toList()
         }
         return threadId
     }
 
-    override suspend fun getThreads(): List<SmsThreadSummary> = threads.toList()
+    override suspend fun getThreads(): List<SmsThreadSummary> {
+        val snapshot = threads.toList()
+        _cachedThreads.value = snapshot
+        return snapshot
+    }
 
     override suspend fun getMessagesForThread(threadId: Long): List<SmsMessageRecord> =
         messagesByThread[threadId]?.toList().orEmpty()
@@ -94,6 +106,7 @@ class FakeSmsStore(
         val idx = threads.indexOfFirst { it.threadId == threadId }
         if (idx >= 0) {
             threads[idx] = threads[idx].copy(unreadCount = 0)
+            _cachedThreads.value = threads.toList()
         }
     }
 
@@ -101,6 +114,14 @@ class FakeSmsStore(
         deletedThreadIds += threadId
         threads.removeAll { it.threadId == threadId }
         messagesByThread.remove(threadId)
+        _cachedThreads.value = threads.toList()
+    }
+
+    override suspend fun deleteMessage(messageId: Long) {
+        deletedMessageIds += messageId
+        messagesByThread.values.forEach { list ->
+            list.removeAll { it.id == messageId }
+        }
     }
 
     override suspend fun isSavedContact(address: String): Boolean = address in savedContacts

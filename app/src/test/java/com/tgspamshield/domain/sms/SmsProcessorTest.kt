@@ -89,6 +89,7 @@ class SmsProcessorTest {
         override suspend fun getMessagesForThread(threadId: Long): List<SmsMessageRecord> = emptyList()
         override suspend fun markThreadRead(threadId: Long) {}
         override suspend fun deleteThread(threadId: Long) {}
+        override suspend fun deleteMessage(messageId: Long) {}
         override suspend fun isSavedContact(address: String): Boolean = address in savedContacts
         override suspend fun resolveDisplayName(address: String): String? = displayNames[address]
 

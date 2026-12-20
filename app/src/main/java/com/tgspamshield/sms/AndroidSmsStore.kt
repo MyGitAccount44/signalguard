@@ -17,11 +17,24 @@ import com.tgspamshield.domain.sms.SmsMessageRecord
 import com.tgspamshield.domain.sms.SmsStore
 import com.tgspamshield.domain.sms.SmsThreadSummary
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.withContext
+import java.util.concurrent.ConcurrentHashMap
 
-class AndroidSmsStore(context: Context) : SmsStore {
+class AndroidSmsStore(
+    context: Context,
+    private val nowEpochMs: () -> Long = { System.currentTimeMillis() },
+) : SmsStore {
 
     private val appContext: Context = context.applicationContext
+
+    private val _cachedThreads = MutableStateFlow<List<SmsThreadSummary>>(emptyList())
+    override val cachedThreads: StateFlow<List<SmsThreadSummary>> = _cachedThreads.asStateFlow()
+
+    private val contactNameCache = ConcurrentHashMap<String, CacheEntry<String?>>()
+    private val savedContactCache = ConcurrentHashMap<String, CacheEntry<Boolean>>()
 
     override suspend fun insertIncoming(sms: IncomingSms, markSeen: Boolean): Long? =
         withContext(Dispatchers.IO) {
@@ -82,7 +95,7 @@ class AndroidSmsStore(context: Context) : SmsStore {
     }
 
     override suspend fun getThreads(): List<SmsThreadSummary> = withContext(Dispatchers.IO) {
-        runCatching {
+        val result = runCatching {
             val projection = arrayOf(
                 Telephony.Sms._ID,
                 Telephony.Sms.THREAD_ID,
@@ -174,6 +187,8 @@ class AndroidSmsStore(context: Context) : SmsStore {
                 )
             }.sortedByDescending { it.dateEpochMs }
         }.getOrDefault(emptyList())
+        _cachedThreads.value = result
+        result
     }
 
     override suspend fun getMessagesForThread(threadId: Long): List<SmsMessageRecord> =
@@ -283,6 +298,16 @@ class AndroidSmsStore(context: Context) : SmsStore {
                     arrayOf(threadId.toString()),
                 )
             }
+            _cachedThreads.value = _cachedThreads.value.filterNot { it.threadId == threadId }
+        }
+    }
+
+    override suspend fun deleteMessage(messageId: Long) {
+        withContext(Dispatchers.IO) {
+            runCatching {
+                val uri = ContentUris.withAppendedId(Telephony.Sms.CONTENT_URI, messageId)
+                appContext.contentResolver.delete(uri, null, null)
+            }
         }
     }
 
@@ -290,7 +315,12 @@ class AndroidSmsStore(context: Context) : SmsStore {
         if (!hasReadContactsPermission() || address.isBlank()) {
             return@withContext false
         }
-        runCatching {
+        val now = nowEpochMs()
+        val cached = savedContactCache[address]
+        if (cached != null && now < cached.expiresAtMs) {
+            return@withContext cached.value
+        }
+        val result = runCatching {
             val lookupUri = Uri.withAppendedPath(
                 ContactsContract.PhoneLookup.CONTENT_FILTER_URI,
                 Uri.encode(address),
@@ -305,6 +335,8 @@ class AndroidSmsStore(context: Context) : SmsStore {
                 cursor.moveToFirst()
             } ?: false
         }.getOrDefault(false)
+        savedContactCache[address] = CacheEntry(result, now + CONTACT_CACHE_TTL_MS)
+        result
     }
 
     override suspend fun resolveDisplayName(address: String): String? = withContext(Dispatchers.IO) {
@@ -363,7 +395,12 @@ class AndroidSmsStore(context: Context) : SmsStore {
         if (!hasReadContactsPermission() || address.isBlank()) {
             return null
         }
-        return runCatching {
+        val now = nowEpochMs()
+        val cached = contactNameCache[address]
+        if (cached != null && now < cached.expiresAtMs) {
+            return cached.value
+        }
+        val result = runCatching {
             val lookupUri = Uri.withAppendedPath(
                 ContactsContract.PhoneLookup.CONTENT_FILTER_URI,
                 Uri.encode(address),
@@ -387,6 +424,8 @@ class AndroidSmsStore(context: Context) : SmsStore {
                 }
             }
         }.getOrNull()
+        contactNameCache[address] = CacheEntry(result, now + CONTACT_CACHE_TTL_MS)
+        return result
     }
 
     private fun queryThreadId(messageUri: Uri): Long? = runCatching {
@@ -406,10 +445,19 @@ class AndroidSmsStore(context: Context) : SmsStore {
         }
     }.getOrNull()
 
+    private data class CacheEntry<T>(
+        val value: T,
+        val expiresAtMs: Long,
+    )
+
     private data class ThreadAccumulator(
         var address: String,
         var snippet: String,
         var dateEpochMs: Long,
         var unreadCount: Int,
     )
+
+    private companion object {
+        private const val CONTACT_CACHE_TTL_MS = 5 * 60 * 1000L
+    }
 }
