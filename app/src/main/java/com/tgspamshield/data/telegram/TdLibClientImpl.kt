@@ -429,13 +429,38 @@ class TdLibClientImpl(
         emoji: String,
         currentlyChosen: Boolean,
     ) {
-        val reactionType = TdApi.ReactionTypeEmoji(emoji)
+        val normalizedEmoji = normalizeTelegramReactionEmoji(emoji)
+        if (normalizedEmoji.isEmpty()) return
+        val reactionType = TdApi.ReactionTypeEmoji(normalizedEmoji)
         if (currentlyChosen) {
             sendUnitQuery(TdApi.RemoveMessageReaction(chatId, messageId, reactionType))
         } else {
             sendUnitQuery(TdApi.AddMessageReaction(chatId, messageId, reactionType, false, false))
         }
         _chatUpdates.tryEmit(chatId)
+    }
+
+    override suspend fun getAvailableReactions(chatId: Long, messageId: Long): List<String> {
+        return try {
+            val result = sendQuery<TdApi.AvailableReactions>(
+                TdApi.GetMessageAvailableReactions(chatId, messageId, 10),
+            )
+            val combined = buildList {
+                result.topReactions?.forEach { if (it != null) add(it) }
+                result.popularReactions?.forEach { if (it != null) add(it) }
+            }
+            val emojis = combined
+                .asSequence()
+                .filter { !it.needsPremium }
+                .mapNotNull { (it.type as? TdApi.ReactionTypeEmoji)?.emoji?.takeIf { e -> e.isNotBlank() } }
+                .distinct()
+                .toList()
+            emojis.ifEmpty { TelegramClient.DEFAULT_TELEGRAM_REACTIONS }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Throwable) {
+            TelegramClient.DEFAULT_TELEGRAM_REACTIONS
+        }
     }
 
     override suspend fun markChatRead(chatId: Long, messageIds: List<Long>) {

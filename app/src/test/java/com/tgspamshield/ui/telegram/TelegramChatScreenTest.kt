@@ -12,6 +12,7 @@ import androidx.compose.ui.test.doubleClick
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.longClick
 import androidx.compose.ui.test.onAllNodesWithTag
+import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
@@ -743,7 +744,7 @@ class TelegramChatScreenTest {
         composeRule.mainClock.advanceTimeBy(400L)
 
         composeRule.onNodeWithTag("message_action_dialog").assertIsDisplayed()
-        composeRule.onNodeWithTag("quick_react_❤️").assertIsDisplayed()
+        composeRule.onNodeWithTag("quick_react_❤").assertIsDisplayed()
         composeRule.onNodeWithTag("btn_reply_message").assertIsDisplayed()
         composeRule.onNodeWithTag("btn_copy_message").assertIsDisplayed()
         composeRule.onNodeWithTag("btn_forward_message").assertIsDisplayed()
@@ -938,6 +939,229 @@ class TelegramChatScreenTest {
         } finally {
             thumbFile.delete()
         }
+    }
+
+    @Test
+    fun openingActionMenuLoadsDynamicAvailableReactionsIntoUiStateAndDialog() {
+        val chatId = 701L
+        val msgId = 1L
+        val fakeClient = FakeTelegramClient().apply {
+            availableReactionsByMessage[chatId to msgId] = listOf("👍", "🎉", "😱")
+            messagesByChat[chatId] = mutableListOf(
+                TelegramChatMessage(
+                    id = msgId,
+                    chatId = chatId,
+                    senderName = "Alice TG",
+                    senderUserId = 9001L,
+                    text = "Check reactions",
+                    timestampEpochMs = 1_735_000_100_000L,
+                    isOutgoing = false,
+                ),
+            )
+        }
+        val viewModel = TelegramChatViewModel(
+            telegramClient = fakeClient,
+            chatId = chatId,
+            title = "Alice TG",
+            kind = TelegramChatKind.PRIVATE,
+            peerUserId = 9001L,
+        )
+
+        composeRule.setContent {
+            TgSpamShieldTheme {
+                TelegramChatRoute(
+                    viewModel = viewModel,
+                    onBack = {},
+                )
+            }
+        }
+
+        composeRule.onNodeWithText("Check reactions").performClick()
+        composeRule.mainClock.advanceTimeBy(400L)
+
+        composeRule.waitUntil(timeoutMillis = 5_000) {
+            viewModel.uiState.value.availableReactions == listOf("👍", "🎉", "😱")
+        }
+        composeRule.onNodeWithTag("quick_react_👍").assertIsDisplayed()
+        composeRule.onNodeWithTag("quick_react_🎉").assertIsDisplayed()
+        composeRule.onNodeWithTag("quick_react_😱").assertIsDisplayed()
+        assertEquals(0, composeRule.onAllNodesWithTag("quick_react_❤").fetchSemanticsNodes().size)
+    }
+
+    @Test
+    fun doubleTapWithHeartVariationSelectorMatchesServerHeartAndTogglesOff() {
+        val chatId = 701L
+        val msgId = 1L
+        val fakeClient = FakeTelegramClient().apply {
+            availableReactionsByMessage[chatId to msgId] = listOf("❤", "👍")
+            messagesByChat[chatId] = mutableListOf(
+                TelegramChatMessage(
+                    id = msgId,
+                    chatId = chatId,
+                    senderName = "Alice TG",
+                    senderUserId = 9001L,
+                    text = "Heart reaction message",
+                    timestampEpochMs = 1_735_000_100_000L,
+                    isOutgoing = false,
+                ),
+            )
+        }
+        val settingsRepository = InMemorySettingsRepository(
+            ShieldSettings(defaultReactionEmoji = "❤️"),
+        )
+        val viewModel = TelegramChatViewModel(
+            telegramClient = fakeClient,
+            chatId = chatId,
+            title = "Alice TG",
+            kind = TelegramChatKind.PRIVATE,
+            peerUserId = 9001L,
+            settingsRepository = settingsRepository,
+        )
+
+        composeRule.setContent {
+            TgSpamShieldTheme {
+                TelegramChatRoute(
+                    viewModel = viewModel,
+                    onBack = {},
+                )
+            }
+        }
+
+        composeRule.onNodeWithText("Heart reaction message").performTouchInput { doubleClick() }
+
+        composeRule.waitUntil(timeoutMillis = 5_000) {
+            fakeClient.toggledReactions.any {
+                it.chatId == chatId && it.messageId == msgId && it.emoji == "❤" && !it.currentlyChosen
+            }
+        }
+        composeRule.waitUntil(timeoutMillis = 5_000) {
+            composeRule.onAllNodesWithTag("reaction_chip_${msgId}_❤")
+                .fetchSemanticsNodes().isNotEmpty()
+        }
+
+        composeRule.onNodeWithText("Heart reaction message").performTouchInput { doubleClick() }
+        composeRule.waitUntil(timeoutMillis = 5_000) {
+            fakeClient.toggledReactions.any {
+                it.chatId == chatId && it.messageId == msgId && it.emoji == "❤" && it.currentlyChosen
+            }
+        }
+    }
+
+    @Test
+    fun doubleTapFallsBackToFirstAvailableReactionWhenDefaultUnavailable() {
+        val chatId = 701L
+        val msgId = 1L
+        val fakeClient = FakeTelegramClient().apply {
+            availableReactionsByMessage[chatId to msgId] = listOf("👍", "🎉")
+            messagesByChat[chatId] = mutableListOf(
+                TelegramChatMessage(
+                    id = msgId,
+                    chatId = chatId,
+                    senderName = "Alice TG",
+                    senderUserId = 9001L,
+                    text = "Restricted reactions",
+                    timestampEpochMs = 1_735_000_100_000L,
+                    isOutgoing = false,
+                ),
+            )
+        }
+        val settingsRepository = InMemorySettingsRepository(
+            ShieldSettings(defaultReactionEmoji = "🔥"),
+        )
+        val viewModel = TelegramChatViewModel(
+            telegramClient = fakeClient,
+            chatId = chatId,
+            title = "Alice TG",
+            kind = TelegramChatKind.PRIVATE,
+            peerUserId = 9001L,
+            settingsRepository = settingsRepository,
+        )
+
+        composeRule.setContent {
+            TgSpamShieldTheme {
+                TelegramChatRoute(
+                    viewModel = viewModel,
+                    onBack = {},
+                )
+            }
+        }
+
+        composeRule.onNodeWithText("Restricted reactions").performTouchInput { doubleClick() }
+
+        composeRule.waitUntil(timeoutMillis = 5_000) {
+            fakeClient.toggledReactions.any {
+                it.chatId == chatId && it.messageId == msgId && it.emoji == "👍" && !it.currentlyChosen
+            }
+        }
+        composeRule.waitUntil(timeoutMillis = 5_000) {
+            composeRule.onAllNodesWithTag("reaction_chip_${msgId}_👍")
+                .fetchSemanticsNodes().isNotEmpty()
+        }
+    }
+
+    @Test
+    fun doubleTapRetriesNextAvailableOnErrorAndShowsFriendlyStatusWhenNoFallbackSucceeds() {
+        val chatId = 701L
+        val msgId = 1L
+        val msg = TelegramChatMessage(
+            id = msgId,
+            chatId = chatId,
+            senderName = "Alice TG",
+            senderUserId = 9001L,
+            text = "Error fallback test",
+            timestampEpochMs = 1_735_000_100_000L,
+            isOutgoing = false,
+        )
+        val fakeClient = FakeTelegramClient().apply {
+            availableReactionsByMessage[chatId to msgId] = listOf("❤", "👍")
+            failNextToggleReaction = IllegalStateException("400 REACTION_INVALID")
+            messagesByChat[chatId] = mutableListOf(msg)
+        }
+        val settingsRepository = InMemorySettingsRepository(
+            ShieldSettings(defaultReactionEmoji = "❤️"),
+        )
+        val viewModel = TelegramChatViewModel(
+            telegramClient = fakeClient,
+            chatId = chatId,
+            title = "Alice TG",
+            kind = TelegramChatKind.PRIVATE,
+            peerUserId = 9001L,
+            settingsRepository = settingsRepository,
+        )
+
+        composeRule.setContent {
+            TgSpamShieldTheme {
+                TelegramChatRoute(
+                    viewModel = viewModel,
+                    onBack = {},
+                )
+            }
+        }
+
+        composeRule.runOnIdle {
+            viewModel.applyDefaultReaction(msg)
+        }
+
+        // First attempt ("❤") failed, retried with fallback ("👍") and succeeded
+        composeRule.waitUntil(timeoutMillis = 5_000) {
+            fakeClient.toggledReactions.any { it.emoji == "👍" && !it.currentlyChosen }
+        }
+        assertEquals(null, viewModel.uiState.value.errorMessage)
+
+        // When only one reaction is available and it fails, sets friendly statusMessage and shows snackbar without errorMessage crash
+        val msg2 = msg.copy(id = 2L, text = "No fallback message")
+        fakeClient.messagesByChat[chatId]?.add(msg2)
+        fakeClient.availableReactionsByMessage[chatId to 2L] = listOf("👍")
+        fakeClient.failNextToggleReaction = IllegalStateException("400 REACTION_INVALID")
+        composeRule.runOnIdle {
+            viewModel.applyDefaultReaction(msg2)
+        }
+
+        composeRule.waitUntil(timeoutMillis = 5_000) {
+            composeRule.onAllNodesWithText("Couldn't add reaction to this message.")
+                .fetchSemanticsNodes().isNotEmpty()
+        }
+        assertEquals(null, viewModel.uiState.value.errorMessage)
     }
 
     @Test

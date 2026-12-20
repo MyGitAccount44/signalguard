@@ -39,6 +39,8 @@ interface TelegramClient {
     ): TelegramChatMessage
     suspend fun downloadFile(fileId: Int): String?
     suspend fun toggleReaction(chatId: Long, messageId: Long, emoji: String, currentlyChosen: Boolean)
+    suspend fun getAvailableReactions(chatId: Long, messageId: Long): List<String> =
+        DEFAULT_TELEGRAM_REACTIONS
     suspend fun markChatRead(chatId: Long, messageIds: List<Long>)
     suspend fun deleteMessages(chatId: Long, messageIds: List<Long>, revoke: Boolean)
     suspend fun editTextMessage(chatId: Long, messageId: Long, newText: String): TelegramChatMessage
@@ -55,4 +57,11 @@ interface TelegramClient {
     suspend fun unmuteAndUnarchiveChat(chatId: Long)
     suspend fun leaveChat(chatId: Long)
     suspend fun setInvitePrivacyContactsOnly()
+
+    companion object {
+        val DEFAULT_TELEGRAM_REACTIONS: List<String> = listOf("❤", "👍", "🔥", "🎉", "😁", "😱")
+    }
 }
+
+fun normalizeTelegramReactionEmoji(emoji: String): String =
+    emoji.trim().replace("\uFE0F", "")

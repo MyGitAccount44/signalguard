@@ -4,6 +4,7 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
 import com.tgspamshield.data.telegram.TelegramClient
+import com.tgspamshield.data.telegram.normalizeTelegramReactionEmoji
 import com.tgspamshield.domain.messaging.TelegramChatKind
 import com.tgspamshield.domain.messaging.TelegramChatMessage
 import com.tgspamshield.domain.messaging.TelegramChatSummary
@@ -35,6 +36,8 @@ data class TelegramChatUiState(
     val lightboxPhotoPath: String? = null,
     val actionMenuMessage: TelegramChatMessage? = null,
     val defaultReactionEmoji: String = "❤️",
+    val availableReactions: List<String> = TelegramClient.DEFAULT_TELEGRAM_REACTIONS,
+    val statusMessage: String? = null,
     val selectedMessageIds: Set<Long> = emptySet(),
     val editingMessage: TelegramChatMessage? = null,
     val showForwardPickerForIds: List<Long> = emptyList(),
@@ -65,6 +68,7 @@ class TelegramChatViewModel(
     val uiState: StateFlow<TelegramChatUiState> = _uiState.asStateFlow()
 
     private var refreshJob: Job? = null
+    private var reactionsLoadJob: Job? = null
     private val markedReadMessageIds = mutableSetOf<Long>()
     private val failedDownloadFileIds = mutableSetOf<Int>()
 
@@ -349,7 +353,12 @@ class TelegramChatViewModel(
     }
 
     fun applyDefaultReaction(message: TelegramChatMessage) {
-        toggleReaction(message, _uiState.value.defaultReactionEmoji.ifBlank { "❤️" })
+        val requested = _uiState.value.defaultReactionEmoji.ifBlank { "❤️" }
+        reactWithFallback(
+            message = message,
+            requestedEmoji = requested,
+            fetchAvailableFirst = true,
+        )
     }
 
     fun attachPhoto(localPath: String) {
@@ -374,6 +383,23 @@ class TelegramChatViewModel(
 
     fun openMessageActions(message: TelegramChatMessage) {
         _uiState.update { it.copy(actionMenuMessage = message) }
+        loadAvailableReactions(message.id)
+    }
+
+    fun loadAvailableReactions(messageId: Long) {
+        reactionsLoadJob?.cancel()
+        reactionsLoadJob = viewModelScope.launch {
+            try {
+                val reactions = telegramClient.getAvailableReactions(chatId, messageId)
+                if (reactions.isNotEmpty()) {
+                    _uiState.update { it.copy(availableReactions = reactions) }
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                // Keep existing availableReactions fallback.
+            }
+        }
     }
 
     fun closeMessageActions() {
@@ -382,16 +408,118 @@ class TelegramChatViewModel(
 
     fun toggleReaction(message: TelegramChatMessage, emoji: String) {
         _uiState.update { it.copy(actionMenuMessage = null) }
-        val currentlyChosen = message.reactions.any { it.emoji == emoji && it.isChosen }
+        reactWithFallback(
+            message = message,
+            requestedEmoji = emoji,
+            fetchAvailableFirst = false,
+        )
+    }
+
+    fun dismissStatusMessage() {
+        _uiState.update { it.copy(statusMessage = null) }
+    }
+
+    private fun reactWithFallback(
+        message: TelegramChatMessage,
+        requestedEmoji: String,
+        fetchAvailableFirst: Boolean,
+    ) {
+        val requestedNormalized = normalizeTelegramReactionEmoji(requestedEmoji)
+        if (requestedNormalized.isEmpty()) return
+
         viewModelScope.launch {
+            val matchingExisting = message.reactions.firstOrNull {
+                normalizeTelegramReactionEmoji(it.emoji) == requestedNormalized
+            }
+            val currentlyChosen = matchingExisting?.isChosen == true
+
+            if (currentlyChosen) {
+                val emojiToRemove = matchingExisting?.emoji ?: requestedNormalized
+                try {
+                    telegramClient.toggleReaction(chatId, message.id, emojiToRemove, currentlyChosen = true)
+                    refresh()
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (_: Exception) {
+                    _uiState.update {
+                        it.copy(statusMessage = "Couldn't remove reaction right now.")
+                    }
+                }
+                return@launch
+            }
+
+            val available = if (fetchAvailableFirst) {
+                try {
+                    val fetched = telegramClient.getAvailableReactions(chatId, message.id)
+                    if (fetched.isNotEmpty()) {
+                        _uiState.update { it.copy(availableReactions = fetched) }
+                        fetched
+                    } else {
+                        _uiState.value.availableReactions
+                    }
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (_: Exception) {
+                    _uiState.value.availableReactions
+                }
+            } else {
+                _uiState.value.availableReactions
+            }
+
+            val matchedAvailable = available.firstOrNull {
+                normalizeTelegramReactionEmoji(it) == requestedNormalized
+            }
+            val primaryEmoji: String?
+            val primaryIsFallback: Boolean
+            when {
+                matchedAvailable != null -> {
+                    primaryEmoji = matchedAvailable
+                    primaryIsFallback = false
+                }
+                matchingExisting != null -> {
+                    primaryEmoji = matchingExisting.emoji
+                    primaryIsFallback = false
+                }
+                else -> {
+                    primaryEmoji = available.firstOrNull()
+                    primaryIsFallback = true
+                }
+            }
+
+            if (primaryEmoji == null) {
+                _uiState.update {
+                    it.copy(statusMessage = "Reactions aren't available for this message.")
+                }
+                return@launch
+            }
+
             try {
-                telegramClient.toggleReaction(chatId, message.id, emoji, currentlyChosen)
+                telegramClient.toggleReaction(chatId, message.id, primaryEmoji, currentlyChosen = false)
                 refresh()
             } catch (e: CancellationException) {
                 throw e
-            } catch (e: Exception) {
-                _uiState.update {
-                    it.copy(errorMessage = e.message ?: "Failed to update reaction.")
+            } catch (_: Exception) {
+                val primaryNormalized = normalizeTelegramReactionEmoji(primaryEmoji)
+                val fallbackEmoji = if (!primaryIsFallback) {
+                    available.firstOrNull { normalizeTelegramReactionEmoji(it) != primaryNormalized }
+                } else {
+                    null
+                }
+                if (fallbackEmoji != null) {
+                    try {
+                        telegramClient.toggleReaction(chatId, message.id, fallbackEmoji, currentlyChosen = false)
+                        refresh()
+                    } catch (ce: CancellationException) {
+                        throw ce
+                    } catch (_: Exception) {
+                        _uiState.update {
+                            it.copy(statusMessage = "Couldn't add reaction to this message.")
+                        }
+                    }
+                } else {
+                    _uiState.update {
+                        it.copy(statusMessage = "Couldn't add reaction to this message.")
+                    }
                 }
             }
         }
@@ -490,6 +618,8 @@ class TelegramChatViewModel(
     }
 
     companion object {
+        val DEFAULT_TELEGRAM_REACTIONS: List<String> = TelegramClient.DEFAULT_TELEGRAM_REACTIONS
+
         fun factory(
             telegramClient: TelegramClient,
             chatId: Long,
