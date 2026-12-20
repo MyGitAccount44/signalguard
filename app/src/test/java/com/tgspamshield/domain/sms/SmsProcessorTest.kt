@@ -384,4 +384,56 @@ class SmsProcessorTest {
         assertEquals(listOf(FakeSmsStore.InsertedCall(incoming, markSeen = false)), h.smsStore.insertedIncoming)
         assertTrue(h.notifier.notifications.isEmpty())
     }
+
+    @Test
+    fun allowDecisionOnUnmutedThreadWhenOtherThreadsMutedMarksUnseenAndNotifies() = runTest {
+        val mutedThread = SmsThreadSummary(
+            threadId = 99L,
+            address = "+15550109999",
+            displayName = "Muted Contact",
+            snippet = "Earlier",
+            dateEpochMs = 1_700_000_000_000L,
+            unreadCount = 0,
+        )
+        val unmutedThread = SmsThreadSummary(
+            threadId = 42L,
+            address = "+15550104242",
+            displayName = "Active Friend",
+            snippet = "Hi",
+            dateEpochMs = 1_700_000_100_000L,
+            unreadCount = 0,
+        )
+        val h = TestHarness(
+            settings = ShieldSettings(
+                smsProtectionEnabled = true,
+                smsSkipSavedContacts = true,
+                mutedSmsThreadIds = setOf(99L),
+            ),
+            displayNames = mapOf("+15550104242" to "Active Friend"),
+            nextThreadId = 42L,
+            cachedThreadsInitial = listOf(mutedThread, unmutedThread),
+        )
+        val incoming = IncomingSms(
+            address = "+15550104242",
+            body = "Are we still on?",
+            timestampEpochMs = 1_700_000_470_000L,
+        )
+
+        val decision = h.processor.process(incoming)
+
+        assertTrue(decision is SmsFilterDecision.Allow)
+        assertEquals(listOf(FakeSmsStore.InsertedCall(incoming, markSeen = false)), h.smsStore.insertedIncoming)
+        assertEquals(
+            listOf(
+                FakeIncomingSmsNotifier.NotificationCall(
+                    threadId = 42L,
+                    address = "+15550104242",
+                    displayName = "Active Friend",
+                    body = "Are we still on?",
+                    timestampEpochMs = 1_700_000_470_000L,
+                ),
+            ),
+            h.notifier.notifications,
+        )
+    }
 }

@@ -275,4 +275,86 @@ class UnifiedInboxMergerTest {
         assertEquals("+15550103", namedThread.subtitle)
         assertEquals("+15550103", namedThread.smsAddress)
     }
+
+    @Test
+    fun mutedAndAvatarFieldsPassThroughForTelegramAndMutedSmsThreadIdsForSms() {
+        val telegramChats = listOf(
+            TelegramChatSummary(
+                chatId = 11L,
+                title = "Muted With Avatar",
+                kind = TelegramChatKind.PRIVATE,
+                lastMessageText = "Shh",
+                lastMessageEpochMs = 4_000L,
+                isMuted = true,
+                avatarFileId = 42,
+                avatarLocalPath = "/cache/tg_42.jpg",
+            ),
+            TelegramChatSummary(
+                chatId = 12L,
+                title = "Unmuted No Avatar",
+                kind = TelegramChatKind.BASIC_GROUP,
+                lastMessageText = "Hello",
+                lastMessageEpochMs = 3_000L,
+                isMuted = false,
+                avatarFileId = null,
+                avatarLocalPath = null,
+            ),
+        )
+        val smsThreads = listOf(
+            SmsThreadSummary(
+                threadId = 500L,
+                address = "+1555010500",
+                displayName = "Muted SMS",
+                snippet = "Promo",
+                dateEpochMs = 2_000L,
+                unreadCount = 0,
+            ),
+            SmsThreadSummary(
+                threadId = 501L,
+                address = "+1555010501",
+                displayName = "Unmuted SMS",
+                snippet = "Hey",
+                dateEpochMs = 1_000L,
+                unreadCount = 1,
+            ),
+            SmsThreadSummary(
+                threadId = 0L,
+                address = "+1555010502",
+                displayName = null,
+                snippet = "Fallback Key SMS",
+                dateEpochMs = 500L,
+                unreadCount = 0,
+            ),
+        )
+
+        val merged = UnifiedInboxMerger.merge(
+            telegramChats = telegramChats,
+            smsThreads = smsThreads,
+            mutedSmsThreadIds = setOf(0L, 500L),
+        )
+
+        assertEquals(listOf("tg:11", "tg:12", "sms:500", "sms:501", "sms:+1555010502"), merged.map { it.key })
+
+        val tgMuted = merged[0]
+        assertEquals(true, tgMuted.isMuted)
+        assertEquals(42, tgMuted.avatarFileId)
+        assertEquals("/cache/tg_42.jpg", tgMuted.avatarLocalPath)
+
+        val tgUnmuted = merged[1]
+        assertEquals(false, tgUnmuted.isMuted)
+        assertNull(tgUnmuted.avatarFileId)
+        assertNull(tgUnmuted.avatarLocalPath)
+
+        val smsMuted = merged[2]
+        assertEquals(true, smsMuted.isMuted)
+        assertNull(smsMuted.avatarFileId)
+        assertNull(smsMuted.avatarLocalPath)
+
+        val smsUnmuted = merged[3]
+        assertEquals(false, smsUnmuted.isMuted)
+
+        // Non-positive threadId (0L) must never match mutedSmsThreadIds
+        val smsZeroId = merged[4]
+        assertEquals(false, smsZeroId.isMuted)
+    }
 }

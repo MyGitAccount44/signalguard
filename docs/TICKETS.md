@@ -35,6 +35,7 @@
 | M16: Inline Telegram Photo Viewing/Sending, Replies & Quick Reactions (`v0.4.0`) | `milestone-16-media-ui` | Merged to `main` | PASS (`230/230` tests) | `PR #182` |
 | M17: Dashboard & Blocked Log Telegram/SMS Clarity + Sectional Settings | `milestone-17-ux-clarity` | PR Open | Pending Lead | Pending |
 | M18: Modernized Messaging UI & Midnight Cyber Theme Polish (v0.5.0) | `milestone-18-modern-ui` | PR Open | Pending Lead | Pending |
+| M19: Phase 4A Core — Caching, Full History Pagination, Avatars, Link Previews & Mutations | `milestone-19-p4-core` | PR Open | Pending Lead | Pending |
 
 ## Ticket Board
 | ID | GH Issue / PR | Milestone | Tier | Role | Summary | Status |
@@ -85,6 +86,10 @@
 | `T-1802` | `#193` / `PR #198` | M18 | `flash` | `dev_worker` | Modernize Telegram, SMS & Unified inbox screens with `InboxSearchBar`, `ConversationAvatar` & relative timestamps | Merged (`PR #198`) |
 | `T-1803` | `#194` / `PR #197` | M18 | `flash` | `dev_worker` | Modernize Telegram chat & SMS thread screens with `ChatDateDivider`, grouped bubbles & `FloatingComposerBar` | Merged (`PR #197`) |
 | `T-1804` | `#195` / `Pending` | M18 | `flash` | `qa_worker` | `MessagingComponentsTest` (+5 JVM tests), expanded Compose UI search/date-divider tests (+5 UI tests), `BUG-1801` verified, `TICKETS.md`, domain/PII audit & Gradle QA (`247/247` tests, `assembleDebug` & `lintDebug` PASS) | Pending |
+| `T-1901` | `#203` / `PR #208` | M19 | `flash_lite` | `dev_worker` | Add `TelegramLinkPreview`, avatar/mute fields on messaging models, and `defaultReactionEmoji` / `mutedSmsThreadIds` settings | Merged (`PR #208`) |
+| `T-1902` | `#204` / `PR #207` | M19 | `flash` | `dev_worker` | Add SMS `cachedThreads` StateFlow, TTL contact/display-name caches, and `deleteMessage` | Merged (`PR #207`) |
+| `T-1903` | `#205` / `PR #209` | M19 | `flash` | `dev_worker` | Add TDLib pagination, `cachedChats`, avatars, link previews, chat/message mutations & muted SMS silence | Merged (`PR #209`) |
+| `T-1904` | `#206` / `Pending` | M19 | `flash` | `qa_worker` | Fix `BUG-1901` (`SettingsStore` keys), expand M19 unit tests, update `TICKETS.md`, domain/PII audit & Gradle QA | Pending |
 
 ## Bug Tracker (`BUG-*` synced with GitHub Issues)
 | Bug ID | GH Issue | Milestone | Found By | Summary | Status |
@@ -104,3 +109,4 @@
 | `BUG-1401` | `#160` | M14 | `qa_worker` (`T-1405`) | `TelegramChatViewModel.refresh()` called `markChatRead` unconditionally triggering `chatUpdates` infinite loop/OOM, plus `ShieldAppTest`/`ShieldForegroundServiceTest` regressions | Closed (`PR #159`) |
 | `BUG-1601` | `#180` | M16 | `qa_worker` (`T-1604`) | 3 `produceState` bitmap loaders in `TelegramChatScreen.kt` triggered `ProduceStateDoesNotAssignValue` lint & risked stale state on key change; replaced with `remember(path) { mutableStateOf(...) }` + `LaunchedEffect(path)` | Closed (`PR #181`) |
 | `BUG-1801` | `#199` | M18 | `qa_worker` (`T-1804`) | `Surface(shape=modernBubbleShape)+clip` in `TelegramMessageBubble` dropped pointer hit-testing on inline photo after resize; replaced with `Box+background+CompositionLocalProvider` | Closed (`PR #200`) |
+| `BUG-1901` | `#210` | M19 | `dev_worker` (`T-1903`) | `SettingsStore.kt` missing `KEY_DEFAULT_REACTION_EMOJI` and `KEY_MUTED_SMS_THREAD_IDS` companion keys | Fixed in `T-1904` |
