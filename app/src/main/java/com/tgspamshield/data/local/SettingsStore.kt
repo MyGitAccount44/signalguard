@@ -10,6 +10,7 @@ import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.emptyPreferences
 import androidx.datastore.preferences.core.longPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
+import androidx.datastore.preferences.core.stringSetPreferencesKey
 import com.tgspamshield.domain.model.EnforcementMode
 import com.tgspamshield.domain.model.ShieldSettings
 import com.tgspamshield.domain.repository.SettingsRepository
@@ -148,6 +149,28 @@ class SettingsStore(
         }
     }
 
+    override suspend fun setDefaultReactionEmoji(emoji: String) {
+        dataStore.edit { prefs ->
+            val sanitized = emoji.trim().ifEmpty { "❤️" }
+            prefs[KEY_DEFAULT_REACTION_EMOJI] = sanitized
+            _settings.value = prefs.toShieldSettings()
+        }
+    }
+
+    override suspend fun setSmsThreadMuted(threadId: Long, muted: Boolean) {
+        if (threadId <= 0L) return
+        dataStore.edit { prefs ->
+            val currentSet = prefs[KEY_MUTED_SMS_THREAD_IDS] ?: emptySet()
+            val updatedSet = if (muted) {
+                currentSet + threadId.toString()
+            } else {
+                currentSet - threadId.toString()
+            }
+            prefs[KEY_MUTED_SMS_THREAD_IDS] = updatedSet
+            _settings.value = prefs.toShieldSettings()
+        }
+    }
+
     override suspend fun updateSettings(transform: (ShieldSettings) -> ShieldSettings) {
         dataStore.edit { prefs ->
             val current = prefs.toShieldSettings()
@@ -175,6 +198,8 @@ class SettingsStore(
             smsProtectionEnabled = this[KEY_SMS_PROTECTION_ENABLED] ?: true,
             smsSkipSavedContacts = this[KEY_SMS_SKIP_SAVED_CONTACTS] ?: true,
             unifiedInboxEnabled = this[KEY_UNIFIED_INBOX_ENABLED] ?: false,
+            defaultReactionEmoji = this[KEY_DEFAULT_REACTION_EMOJI]?.takeIf { it.isNotBlank() } ?: "❤️",
+            mutedSmsThreadIds = this[KEY_MUTED_SMS_THREAD_IDS]?.mapNotNull { it.toLongOrNull() }?.toSet() ?: emptySet(),
         )
     }
 
@@ -191,7 +216,10 @@ class SettingsStore(
         this[KEY_SMS_PROTECTION_ENABLED] = settings.smsProtectionEnabled
         this[KEY_SMS_SKIP_SAVED_CONTACTS] = settings.smsSkipSavedContacts
         this[KEY_UNIFIED_INBOX_ENABLED] = settings.unifiedInboxEnabled
+        this[KEY_DEFAULT_REACTION_EMOJI] = settings.defaultReactionEmoji.ifBlank { "❤️" }
+        this[KEY_MUTED_SMS_THREAD_IDS] = settings.mutedSmsThreadIds.map { it.toString() }.toSet()
     }
+
 
     companion object {
         const val DEFAULT_FILE_NAME = "shield_settings.preferences_pb"

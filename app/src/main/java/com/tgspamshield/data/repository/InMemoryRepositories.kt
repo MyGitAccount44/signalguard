@@ -78,10 +78,28 @@ class InMemorySettingsRepository(initial: ShieldSettings = ShieldSettings()) : S
         stateFlow.update { it.copy(unifiedInboxEnabled = enabled) }
     }
 
+    override suspend fun setDefaultReactionEmoji(emoji: String) {
+        val sanitized = emoji.trim().ifEmpty { "❤️" }
+        stateFlow.update { it.copy(defaultReactionEmoji = sanitized) }
+    }
+
+    override suspend fun setSmsThreadMuted(threadId: Long, muted: Boolean) {
+        if (threadId <= 0L) return
+        stateFlow.update { current ->
+            val updatedMuted = if (muted) {
+                current.mutedSmsThreadIds + threadId
+            } else {
+                current.mutedSmsThreadIds - threadId
+            }
+            current.copy(mutedSmsThreadIds = updatedMuted)
+        }
+    }
+
     override suspend fun updateSettings(transform: (ShieldSettings) -> ShieldSettings) {
         stateFlow.update(transform)
     }
 }
+
 
 class InMemoryAllowlistRepository(initial: List<AllowedUser> = emptyList()) : AllowlistRepository {
     private val usersMap = MutableStateFlow<Map<Long, AllowedUser>>(

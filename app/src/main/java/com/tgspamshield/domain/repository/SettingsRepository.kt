@@ -19,5 +19,8 @@ interface SettingsRepository {
     suspend fun setSmsProtectionEnabled(enabled: Boolean)
     suspend fun setSmsSkipSavedContacts(skip: Boolean)
     suspend fun setUnifiedInboxEnabled(enabled: Boolean)
+    suspend fun setDefaultReactionEmoji(emoji: String)
+    suspend fun setSmsThreadMuted(threadId: Long, muted: Boolean)
     suspend fun updateSettings(transform: (ShieldSettings) -> ShieldSettings)
 }
+
