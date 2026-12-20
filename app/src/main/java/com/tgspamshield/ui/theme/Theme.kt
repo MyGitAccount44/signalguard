@@ -34,6 +34,7 @@ data class ChatBubbleColors(
     val patternTint: Color,
     val accent: Color,
     val outgoingGradientColors: List<Color> = listOf(outgoingContainer, outgoingContainer),
+    val incomingGradientColors: List<Color> = listOf(incomingContainer, incomingContainer),
     val isGradientByDefault: Boolean = false,
 )
 
@@ -55,6 +56,18 @@ fun effectiveOutgoingGradient(appearance: ChatAppearanceConfig): List<Color>? {
         appearance.bubbleColors.outgoingGradientColors.size >= 2
     ) {
         appearance.bubbleColors.outgoingGradientColors
+    } else {
+        null
+    }
+}
+
+fun effectiveIncomingGradient(appearance: ChatAppearanceConfig): List<Color>? {
+    val isGradientTheme = appearance.colorTheme.isGradientByDefault ||
+        appearance.bubbleColors.isGradientByDefault
+    return if ((isGradientTheme || appearance.gradientBubblesEnabled) &&
+        appearance.bubbleColors.incomingGradientColors.size >= 2
+    ) {
+        appearance.bubbleColors.incomingGradientColors
     } else {
         null
     }
@@ -145,7 +158,8 @@ private val MidnightCyberLightBubbles = ChatBubbleColors(
     wallpaperBase = Color(0xFFF1F5F9),
     patternTint = Color(0xFF0284C7),
     accent = Color(0xFF0284C7),
-    outgoingGradientColors = listOf(Color(0xFFE0F2FE), Color(0xFFBAE6FD), Color(0xFFC7D2FE)),
+    outgoingGradientColors = listOf(Color(0xFFBAE6FD), Color(0xFF7DD3FC), Color(0xFFA5B4FC)),
+    incomingGradientColors = listOf(Color(0xFFF8FAFC), Color(0xFFE2E8F0), Color(0xFFD8E4F8)),
 )
 
 private val MidnightCyberDarkBubbles = ChatBubbleColors(
@@ -156,7 +170,8 @@ private val MidnightCyberDarkBubbles = ChatBubbleColors(
     wallpaperBase = Color(0xFF0B1120),
     patternTint = Color(0xFF38BDF8),
     accent = Color(0xFF38BDF8),
-    outgoingGradientColors = listOf(Color(0xFF0284C7), Color(0xFF0C4A6E), Color(0xFF1E3A8A)),
+    outgoingGradientColors = listOf(Color(0xFF0284C7), Color(0xFF1D4ED8), Color(0xFF4338CA)),
+    incomingGradientColors = listOf(Color(0xFF27354D), Color(0xFF1B2940), Color(0xFF31254D)),
 )
 
 // --- 2. CLASSIC_TELEGRAM ---
@@ -233,7 +248,8 @@ private val ClassicTelegramLightBubbles = ChatBubbleColors(
     wallpaperBase = Color(0xFFECF2F8),
     patternTint = Color(0xFF0088CC),
     accent = Color(0xFF0088CC),
-    outgoingGradientColors = listOf(Color(0xFFD2ECFE), Color(0xFFB3E0FF), Color(0xFFC4D7FE)),
+    outgoingGradientColors = listOf(Color(0xFFBAE2FE), Color(0xFF8CD0FC), Color(0xFFA8C5FC)),
+    incomingGradientColors = listOf(Color(0xFFF8FBFF), Color(0xFFE6EFF7), Color(0xFFD6E4F2)),
 )
 
 private val ClassicTelegramDarkBubbles = ChatBubbleColors(
@@ -244,7 +260,8 @@ private val ClassicTelegramDarkBubbles = ChatBubbleColors(
     wallpaperBase = Color(0xFF0E1621),
     patternTint = Color(0xFF5EB5F7),
     accent = Color(0xFF5EB5F7),
-    outgoingGradientColors = listOf(Color(0xFF3976B8), Color(0xFF2B5278), Color(0xFF1F3E66)),
+    outgoingGradientColors = listOf(Color(0xFF2B82C9), Color(0xFF2B5278), Color(0xFF3B3F8C)),
+    incomingGradientColors = listOf(Color(0xFF243447), Color(0xFF182533), Color(0xFF252A47)),
 )
 
 // --- 3. SUNSET_VIOLET ---
@@ -321,7 +338,8 @@ private val SunsetVioletLightBubbles = ChatBubbleColors(
     wallpaperBase = Color(0xFFF3EFFB),
     patternTint = Color(0xFF7C3AED),
     accent = Color(0xFF7C3AED),
-    outgoingGradientColors = listOf(Color(0xFFFCE7F3), Color(0xFFEDE9FE), Color(0xFFDDD6FE)),
+    outgoingGradientColors = listOf(Color(0xFFFBCFE8), Color(0xFFDDD6FE), Color(0xFFC4B5FD)),
+    incomingGradientColors = listOf(Color(0xFFFCF9FF), Color(0xFFF1E9FA), Color(0xFFE6DDF7)),
 )
 
 private val SunsetVioletDarkBubbles = ChatBubbleColors(
@@ -332,7 +350,8 @@ private val SunsetVioletDarkBubbles = ChatBubbleColors(
     wallpaperBase = Color(0xFF110D1B),
     patternTint = Color(0xFFC084FC),
     accent = Color(0xFFC084FC),
-    outgoingGradientColors = listOf(Color(0xFF9333EA), Color(0xFF6B21A8), Color(0xFF4C1D95)),
+    outgoingGradientColors = listOf(Color(0xFFC026D3), Color(0xFF7E22CE), Color(0xFF4338CA)),
+    incomingGradientColors = listOf(Color(0xFF35234D), Color(0xFF241C3B), Color(0xFF1D2842)),
 )
 
 // --- 4. EMERALD_MATRIX ---
@@ -409,7 +428,8 @@ private val EmeraldMatrixLightBubbles = ChatBubbleColors(
     wallpaperBase = Color(0xFFECF6F0),
     patternTint = Color(0xFF059669),
     accent = Color(0xFF059669),
-    outgoingGradientColors = listOf(Color(0xFFD1FAE5), Color(0xFFA7F3D0), Color(0xFFCCFBF1)),
+    outgoingGradientColors = listOf(Color(0xFFA7F3D0), Color(0xFF6EE7B7), Color(0xFF99F6E4)),
+    incomingGradientColors = listOf(Color(0xFFF6FCF9), Color(0xFFE2F4EB), Color(0xFFD1ECE2)),
 )
 
 private val EmeraldMatrixDarkBubbles = ChatBubbleColors(
@@ -420,7 +440,8 @@ private val EmeraldMatrixDarkBubbles = ChatBubbleColors(
     wallpaperBase = Color(0xFF07130F),
     patternTint = Color(0xFF34D399),
     accent = Color(0xFF34D399),
-    outgoingGradientColors = listOf(Color(0xFF059669), Color(0xFF065F46), Color(0xFF0F766E)),
+    outgoingGradientColors = listOf(Color(0xFF059669), Color(0xFF0D9488), Color(0xFF0369A1)),
+    incomingGradientColors = listOf(Color(0xFF1B3B31), Color(0xFF132B23), Color(0xFF142D3B)),
 )
 
 // --- 5. AMBER_GOLD ---
@@ -497,7 +518,8 @@ private val AmberGoldLightBubbles = ChatBubbleColors(
     wallpaperBase = Color(0xFFF7F2E6),
     patternTint = Color(0xFFB45309),
     accent = Color(0xFFB45309),
-    outgoingGradientColors = listOf(Color(0xFFFEF3C7), Color(0xFFFDE68A), Color(0xFFFED7AA)),
+    outgoingGradientColors = listOf(Color(0xFFFDE68A), Color(0xFFFCD34D), Color(0xFFFDBA74)),
+    incomingGradientColors = listOf(Color(0xFFFFFDF8), Color(0xFFF5EBDC), Color(0xFFEDE0C8)),
 )
 
 private val AmberGoldDarkBubbles = ChatBubbleColors(
@@ -508,7 +530,8 @@ private val AmberGoldDarkBubbles = ChatBubbleColors(
     wallpaperBase = Color(0xFF141009),
     patternTint = Color(0xFFFBBF24),
     accent = Color(0xFFFBBF24),
-    outgoingGradientColors = listOf(Color(0xFFB45309), Color(0xFF78350F), Color(0xFF9A3412)),
+    outgoingGradientColors = listOf(Color(0xFFD97706), Color(0xFFB45309), Color(0xFF9A3412)),
+    incomingGradientColors = listOf(Color(0xFF3D2E1A), Color(0xFF2B2214), Color(0xFF3B211B)),
 )
 
 // --- 6. AMOLED_BLACK ---
@@ -585,7 +608,8 @@ private val AmoledBlackLightBubbles = ChatBubbleColors(
     wallpaperBase = Color(0xFFF4F4F5),
     patternTint = Color(0xFF52525B),
     accent = Color(0xFF18181B),
-    outgoingGradientColors = listOf(Color(0xFFF4F4F5), Color(0xFFE4E4E7), Color(0xFFD4D4D8)),
+    outgoingGradientColors = listOf(Color(0xFFE4E4E7), Color(0xFFD4D4D8), Color(0xFFCBD5E1)),
+    incomingGradientColors = listOf(Color(0xFFFFFFFF), Color(0xFFF4F4F5), Color(0xFFE4E4E7)),
 )
 
 private val AmoledBlackDarkBubbles = ChatBubbleColors(
@@ -596,7 +620,8 @@ private val AmoledBlackDarkBubbles = ChatBubbleColors(
     wallpaperBase = Color(0xFF000000),
     patternTint = Color(0xFF60A5FA),
     accent = Color(0xFF60A5FA),
-    outgoingGradientColors = listOf(Color(0xFF2563EB), Color(0xFF1E3A5F), Color(0xFF172554)),
+    outgoingGradientColors = listOf(Color(0xFF3B82F6), Color(0xFF1D4ED8), Color(0xFF4338CA)),
+    incomingGradientColors = listOf(Color(0xFF27272A), Color(0xFF18181B), Color(0xFF1E2235)),
 )
 
 // --- 7. DAYLIGHT_BLUE ---
@@ -673,7 +698,8 @@ private val DaylightBlueLightBubbles = ChatBubbleColors(
     wallpaperBase = Color(0xFFEEF5FD),
     patternTint = Color(0xFF0369A1),
     accent = Color(0xFF0369A1),
-    outgoingGradientColors = listOf(Color(0xFFE0F2FE), Color(0xFFCFE9FF), Color(0xFFDBEAFE)),
+    outgoingGradientColors = listOf(Color(0xFFBAE6FD), Color(0xFF93C5FD), Color(0xFFA5B4FC)),
+    incomingGradientColors = listOf(Color(0xFFFAFCFF), Color(0xFFEAF2FC), Color(0xFFDCE8F7)),
 )
 
 private val DaylightBlueDarkBubbles = ChatBubbleColors(
@@ -684,7 +710,8 @@ private val DaylightBlueDarkBubbles = ChatBubbleColors(
     wallpaperBase = Color(0xFF0A1526),
     patternTint = Color(0xFF60A5FA),
     accent = Color(0xFF60A5FA),
-    outgoingGradientColors = listOf(Color(0xFF2563EB), Color(0xFF1E40AF), Color(0xFF1E3A8A)),
+    outgoingGradientColors = listOf(Color(0xFF0284C7), Color(0xFF2563EB), Color(0xFF4338CA)),
+    incomingGradientColors = listOf(Color(0xFF243B5E), Color(0xFF1A2D4A), Color(0xFF22284E)),
 )
 
 // --- 8. NEON_VAPOR ---
@@ -768,6 +795,7 @@ private val NeonVaporLightBubbles = ChatBubbleColors(
     patternTint = Color(0xFF9C51E0),
     accent = Color(0xFFE040B0),
     outgoingGradientColors = NeonVaporGradientStops,
+    incomingGradientColors = listOf(Color(0xFFFCE7F6), Color(0xFFF3E8FF), Color(0xFFE0EAFF)),
     isGradientByDefault = true,
 )
 
@@ -780,6 +808,7 @@ private val NeonVaporDarkBubbles = ChatBubbleColors(
     patternTint = Color(0xFFE040B0),
     accent = Color(0xFFE040B0),
     outgoingGradientColors = NeonVaporGradientStops,
+    incomingGradientColors = listOf(Color(0xFF3E1C4A), Color(0xFF2A1B47), Color(0xFF1B234A)),
     isGradientByDefault = true,
 )
 
@@ -864,6 +893,7 @@ private val CyberPulseLightBubbles = ChatBubbleColors(
     patternTint = Color(0xFF00B8D9),
     accent = Color(0xFF5B5BFF),
     outgoingGradientColors = CyberPulseGradientStops,
+    incomingGradientColors = listOf(Color(0xFFE0F7FA), Color(0xFFE8EEFF), Color(0xFFF3E8FF)),
     isGradientByDefault = true,
 )
 
@@ -876,6 +906,7 @@ private val CyberPulseDarkBubbles = ChatBubbleColors(
     patternTint = Color(0xFF00B8D9),
     accent = Color(0xFF00B8D9),
     outgoingGradientColors = CyberPulseGradientStops,
+    incomingGradientColors = listOf(Color(0xFF12364A), Color(0xFF18244D), Color(0xFF2D1C4D)),
     isGradientByDefault = true,
 )
 
@@ -960,6 +991,7 @@ private val SunsetGlowLightBubbles = ChatBubbleColors(
     patternTint = Color(0xFFE84393),
     accent = Color(0xFFFF6B4A),
     outgoingGradientColors = SunsetGlowGradientStops,
+    incomingGradientColors = listOf(Color(0xFFFFEDE6), Color(0xFFFCE7F3), Color(0xFFEDE9FE)),
     isGradientByDefault = true,
 )
 
@@ -972,6 +1004,7 @@ private val SunsetGlowDarkBubbles = ChatBubbleColors(
     patternTint = Color(0xFFE84393),
     accent = Color(0xFFFF6B4A),
     outgoingGradientColors = SunsetGlowGradientStops,
+    incomingGradientColors = listOf(Color(0xFF4A1D24), Color(0xFF3D1732), Color(0xFF2C1742)),
     isGradientByDefault = true,
 )
 

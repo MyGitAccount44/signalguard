@@ -79,11 +79,25 @@ import com.tgspamshield.ui.theme.ChatAppearanceConfig
 import com.tgspamshield.ui.theme.ChatBubbleColors
 import com.tgspamshield.ui.theme.LocalChatAppearance
 import com.tgspamshield.ui.theme.bubbleColorsFor
+import com.tgspamshield.ui.theme.effectiveIncomingGradient
 import com.tgspamshield.ui.theme.effectiveOutgoingGradient
 import com.tgspamshield.ui.theme.isDarkThemeFor
 import kotlin.math.roundToInt
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.launch
+
+internal val CarouselThemeOrder: List<AppColorTheme> = listOf(
+    AppColorTheme.MIDNIGHT_CYBER,
+    AppColorTheme.NEON_VAPOR,
+    AppColorTheme.CYBER_PULSE,
+    AppColorTheme.SUNSET_GLOW,
+    AppColorTheme.CLASSIC_TELEGRAM,
+    AppColorTheme.SUNSET_VIOLET,
+    AppColorTheme.EMERALD_MATRIX,
+    AppColorTheme.AMBER_GOLD,
+    AppColorTheme.AMOLED_BLACK,
+    AppColorTheme.DAYLIGHT_BLUE,
+)
 
 class AppearanceSettingsViewModel(
     private val settingsRepository: SettingsRepository,
@@ -320,7 +334,7 @@ fun AppearanceSettingsScreen(
                             .testTag("color_theme_carousel"),
                     ) {
                         items(
-                            items = AppColorTheme.entries,
+                            items = CarouselThemeOrder,
                             key = { it.name },
                         ) { theme ->
                             val cardDark = isDarkThemeFor(
@@ -359,7 +373,7 @@ fun AppearanceSettingsScreen(
                                 text = if (settings.colorTheme.isGradientByDefault) {
                                     "Always active on ${settings.colorTheme.displayName}"
                                 } else {
-                                    "Apply multi-stop gradient to outgoing bubbles"
+                                    "Apply multi-stop gradient to all chat bubbles"
                                 },
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -546,71 +560,88 @@ private fun LiveChatPreviewCard(
                     .padding(14.dp),
                 verticalArrangement = Arrangement.spacedBy(10.dp),
             ) {
+                val currentAppearance = LocalChatAppearance.current
+                val incomingGradient = effectiveIncomingGradient(currentAppearance)
+                val incomingBubbleShape = modernBubbleShape(
+                    isOutgoing = false,
+                    cornerRadiusDp = cornerRadiusDp,
+                )
+
                 Box(
                     modifier = Modifier.fillMaxWidth(),
                     contentAlignment = Alignment.CenterStart,
                 ) {
-                    Surface(
-                        shape = modernBubbleShape(
-                            isOutgoing = false,
-                            cornerRadiusDp = cornerRadiusDp,
-                        ),
-                        color = bubbleColors.incomingContainer,
-                        contentColor = bubbleColors.incomingContent,
-                        tonalElevation = 1.dp,
-                        modifier = Modifier.widthIn(max = 290.dp),
-                    ) {
-                        Column(
-                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 9.dp),
-                            verticalArrangement = Arrangement.spacedBy(6.dp),
-                        ) {
-                            Surface(
-                                color = bubbleColors.incomingContent.copy(alpha = 0.08f),
-                                shape = RoundedCornerShape(8.dp),
-                            ) {
-                                Row(modifier = Modifier.height(IntrinsicSize.Min)) {
-                                    Box(
-                                        modifier = Modifier
-                                            .width(3.dp)
-                                            .fillMaxHeight()
-                                            .background(bubbleColors.accent),
+                    Box(
+                        modifier = Modifier
+                            .widthIn(max = 290.dp)
+                            .then(
+                                if (incomingGradient != null) {
+                                    Modifier.background(
+                                        brush = Brush.linearGradient(colors = incomingGradient),
+                                        shape = incomingBubbleShape,
                                     )
-                                    Column(
-                                        modifier = Modifier.padding(
-                                            horizontal = 8.dp,
-                                            vertical = 4.dp,
-                                        ),
-                                    ) {
-                                        Text(
-                                            text = "You",
-                                            style = MaterialTheme.typography.labelSmall,
-                                            fontWeight = FontWeight.Bold,
-                                            color = bubbleColors.accent,
+                                } else {
+                                    Modifier.background(
+                                        color = bubbleColors.incomingContainer,
+                                        shape = incomingBubbleShape,
+                                    )
+                                },
+                            )
+                            .testTag("live_preview_incoming_bubble"),
+                    ) {
+                        CompositionLocalProvider(LocalContentColor provides bubbleColors.incomingContent) {
+                            Column(
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 9.dp),
+                                verticalArrangement = Arrangement.spacedBy(6.dp),
+                            ) {
+                                Surface(
+                                    color = bubbleColors.incomingContent.copy(alpha = 0.08f),
+                                    shape = RoundedCornerShape(8.dp),
+                                ) {
+                                    Row(modifier = Modifier.height(IntrinsicSize.Min)) {
+                                        Box(
+                                            modifier = Modifier
+                                                .width(3.dp)
+                                                .fillMaxHeight()
+                                                .background(bubbleColors.accent),
                                         )
-                                        Text(
-                                            text = "Good morning! 👋",
-                                            style = MaterialTheme.typography.bodySmall,
-                                            color = bubbleColors.incomingContent.copy(alpha = 0.85f),
-                                        )
+                                        Column(
+                                            modifier = Modifier.padding(
+                                                horizontal = 8.dp,
+                                                vertical = 4.dp,
+                                            ),
+                                        ) {
+                                            Text(
+                                                text = "You",
+                                                style = MaterialTheme.typography.labelSmall,
+                                                fontWeight = FontWeight.Bold,
+                                                color = bubbleColors.accent,
+                                            )
+                                            Text(
+                                                text = "Good morning! 👋",
+                                                style = MaterialTheme.typography.bodySmall,
+                                                color = bubbleColors.incomingContent.copy(alpha = 0.85f),
+                                            )
+                                        }
                                     }
                                 }
+                                Text(
+                                    text = "Do you know what time it is?",
+                                    style = bodyStyle,
+                                    color = bubbleColors.incomingContent,
+                                )
+                                Text(
+                                    text = "09:41",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = bubbleColors.incomingContent.copy(alpha = 0.7f),
+                                    modifier = Modifier.align(Alignment.End),
+                                )
                             }
-                            Text(
-                                text = "Do you know what time it is?",
-                                style = bodyStyle,
-                                color = bubbleColors.incomingContent,
-                            )
-                            Text(
-                                text = "09:41",
-                                style = MaterialTheme.typography.labelSmall,
-                                color = bubbleColors.incomingContent.copy(alpha = 0.7f),
-                                modifier = Modifier.align(Alignment.End),
-                            )
                         }
                     }
                 }
 
-                val outgoingGradient = effectiveOutgoingGradient(LocalChatAppearance.current)
+                val outgoingGradient = effectiveOutgoingGradient(currentAppearance)
                 val outgoingBubbleShape = modernBubbleShape(
                     isOutgoing = true,
                     cornerRadiusDp = cornerRadiusDp,
@@ -626,7 +657,7 @@ private fun LiveChatPreviewCard(
                             .then(
                                 if (outgoingGradient != null) {
                                     Modifier.background(
-                                        brush = Brush.verticalGradient(colors = outgoingGradient),
+                                        brush = Brush.linearGradient(colors = outgoingGradient),
                                         shape = outgoingBubbleShape,
                                     )
                                 } else {
@@ -687,9 +718,11 @@ private fun ThemePreviewCard(
     } else {
         BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
     }
-    val showGradientPill = (theme.isGradientByDefault ||
+    val isGradientActive = theme.isGradientByDefault ||
         bubbleColors.isGradientByDefault ||
-        gradientBubblesEnabled) && bubbleColors.outgoingGradientColors.size >= 2
+        gradientBubblesEnabled
+    val showIncomingGradientPill = isGradientActive && bubbleColors.incomingGradientColors.size >= 2
+    val showOutgoingGradientPill = isGradientActive && bubbleColors.outgoingGradientColors.size >= 2
 
     OutlinedCard(
         shape = RoundedCornerShape(14.dp),
@@ -721,7 +754,18 @@ private fun ThemePreviewCard(
                         .width(50.dp)
                         .height(14.dp)
                         .clip(RoundedCornerShape(6.dp))
-                        .background(bubbleColors.incomingContainer),
+                        .then(
+                            if (showIncomingGradientPill) {
+                                Modifier.background(
+                                    Brush.linearGradient(
+                                        colors = bubbleColors.incomingGradientColors,
+                                    ),
+                                )
+                            } else {
+                                Modifier.background(bubbleColors.incomingContainer)
+                            },
+                        )
+                        .testTag("theme_card_incoming_pill_${theme.name}"),
                 )
                 Box(
                     modifier = Modifier
@@ -730,9 +774,9 @@ private fun ThemePreviewCard(
                         .height(14.dp)
                         .clip(RoundedCornerShape(6.dp))
                         .then(
-                            if (showGradientPill) {
+                            if (showOutgoingGradientPill) {
                                 Modifier.background(
-                                    Brush.horizontalGradient(
+                                    Brush.linearGradient(
                                         colors = bubbleColors.outgoingGradientColors,
                                     ),
                                 )

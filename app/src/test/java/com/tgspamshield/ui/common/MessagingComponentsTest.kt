@@ -1,14 +1,32 @@
 package com.tgspamshield.ui.common
 
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.Text
+import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.lerp
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.unit.dp
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
+import org.junit.Rule
 import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
 import java.time.Instant
 import java.time.ZoneId
 
+@RunWith(RobolectricTestRunner::class)
 class MessagingComponentsTest {
+
+    @get:Rule
+    val composeRule = createComposeRule()
 
     private val utc: ZoneId = ZoneId.of("UTC")
 
@@ -175,5 +193,73 @@ class MessagingComponentsTest {
 
         assertTrue(interpolateGradientSlice(emptyList(), 0f, 1f).isEmpty())
         assertEquals(listOf(c0, c0), interpolateGradientSlice(listOf(c0), 0.2f, 0.8f))
+    }
+
+    @Test
+    fun computeVisibleGradientBoundsEnforcesMinimumSpanForSmallBubblesAndClampsEdges() {
+        // Single-line bubble near middle of screen (~7% height) expands to 0.55f centered on bubble
+        val (midStart, midEnd) = computeVisibleGradientBounds(rawTop = 0.45f, rawBottom = 0.52f)
+        assertEquals(0.55f, midEnd - midStart, 1e-4f)
+        assertEquals(0.21f, midStart, 1e-4f)
+        assertEquals(0.76f, midEnd, 1e-4f)
+
+        // Single-line bubble near top edge clamps start=0f while preserving >= 0.55f span
+        val (topStart, topEnd) = computeVisibleGradientBounds(rawTop = 0.02f, rawBottom = 0.08f)
+        assertEquals(0f, topStart, 1e-4f)
+        assertEquals(0.55f, topEnd, 1e-4f)
+        assertTrue((topEnd - topStart) >= MIN_BUBBLE_GRADIENT_SPAN - 1e-4f)
+
+        // Single-line bubble near bottom edge clamps end=1f while preserving >= 0.55f span
+        val (botStart, botEnd) = computeVisibleGradientBounds(rawTop = 0.93f, rawBottom = 0.99f)
+        assertEquals(0.45f, botStart, 1e-4f)
+        assertEquals(1f, botEnd, 1e-4f)
+        assertTrue((botEnd - botStart) >= MIN_BUBBLE_GRADIENT_SPAN - 1e-4f)
+
+        // Tall bubble (> 0.55f) keeps its natural span
+        val (tallStart, tallEnd) = computeVisibleGradientBounds(rawTop = 0.1f, rawBottom = 0.85f)
+        assertEquals(0.1f, tallStart, 1e-4f)
+        assertEquals(0.85f, tallEnd, 1e-4f)
+    }
+
+    @Test
+    fun chatBubbleBoxRendersIncomingAndOutgoingGradientsAndSolidFallback() {
+        val incomingPalette = listOf(Color(0xFF3E1C4A), Color(0xFF2A1B47), Color(0xFF1B234A))
+        val outgoingPalette = listOf(Color(0xFFE040B0), Color(0xFF9C51E0), Color(0xFF4B84E8))
+
+        composeRule.setContent {
+            Column(modifier = Modifier.padding(16.dp)) {
+                ChatBubbleBox(
+                    solidColor = Color.DarkGray,
+                    gradientColors = incomingPalette,
+                    shape = RoundedCornerShape(18.dp),
+                    modifier = Modifier.testTag("test_incoming_gradient_bubble"),
+                ) {
+                    Text(text = "Incoming gradient", modifier = Modifier.padding(12.dp))
+                }
+                ChatBubbleBox(
+                    solidColor = Color.Blue,
+                    gradientColors = outgoingPalette,
+                    shape = RoundedCornerShape(18.dp),
+                    modifier = Modifier.testTag("test_outgoing_gradient_bubble"),
+                ) {
+                    Text(text = "Outgoing gradient", modifier = Modifier.padding(12.dp))
+                }
+                ChatBubbleBox(
+                    solidColor = Color.Gray,
+                    gradientColors = null,
+                    shape = RoundedCornerShape(18.dp),
+                    modifier = Modifier.testTag("test_solid_bubble"),
+                ) {
+                    Text(text = "Solid bubble", modifier = Modifier.padding(12.dp))
+                }
+            }
+        }
+
+        composeRule.onNodeWithTag("test_incoming_gradient_bubble").assertIsDisplayed()
+        composeRule.onNodeWithText("Incoming gradient").assertIsDisplayed()
+        composeRule.onNodeWithTag("test_outgoing_gradient_bubble").assertIsDisplayed()
+        composeRule.onNodeWithText("Outgoing gradient").assertIsDisplayed()
+        composeRule.onNodeWithTag("test_solid_bubble").assertIsDisplayed()
+        composeRule.onNodeWithText("Solid bubble").assertIsDisplayed()
     }
 }
