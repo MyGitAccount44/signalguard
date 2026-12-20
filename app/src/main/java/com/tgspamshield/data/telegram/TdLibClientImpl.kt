@@ -282,6 +282,9 @@ class TdLibClientImpl(
         return result
     }
 
+    override suspend fun getChatSummary(chatId: Long): TelegramChatSummary? =
+        getOrFetchChat(chatId)?.toTelegramChatSummary()
+
     override suspend fun getChatLastReadOutboxMessageId(chatId: Long): Long =
         getOrFetchChat(chatId)?.lastReadOutboxMessageId ?: 0L
 

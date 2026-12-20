@@ -154,7 +154,7 @@ fun ChannelIconBadge(
 @Composable
 fun ConversationAvatar(
     title: String,
-    source: MessageSource?,
+    source: MessageSource? = null,
     modifier: Modifier = Modifier,
     avatarLocalPath: String? = null,
     size: Dp = 46.dp,
