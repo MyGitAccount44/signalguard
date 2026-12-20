@@ -11,8 +11,10 @@ import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.doubleClick
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.longClick
+import androidx.compose.ui.test.onAllNodesWithContentDescription
 import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
@@ -1560,5 +1562,234 @@ class TelegramChatScreenTest {
         }
         composeRule.onNodeWithText("Sunset Photo").assertIsDisplayed()
         composeRule.onNodeWithText("Golden hour over the bay").assertIsDisplayed()
+    }
+
+    @Test
+    fun reactionPickerStartsCollapsedWithTop5AndExpandsToBoundedGridKeepingDeleteVisible() {
+        val chatId = 701L
+        val msgId = 1L
+        val reactions = listOf(
+            "👍", "❤", "🔥", "🎉", "😁",
+            "😱", "👏", "🤯", "😢", "🙏",
+            "🤩", "💯", "🚀", "👀", "⚡",
+        )
+        val fakeClient = FakeTelegramClient().apply {
+            availableReactionsByMessage[chatId to msgId] = reactions
+            messagesByChat[chatId] = mutableListOf(
+                TelegramChatMessage(
+                    id = msgId,
+                    chatId = chatId,
+                    senderName = "Test User",
+                    senderUserId = 1001L,
+                    text = "Check expandable reactions",
+                    timestampEpochMs = 1_735_000_100_000L,
+                    isOutgoing = true,
+                    canBeEdited = true,
+                    canBeDeletedForAll = true,
+                ),
+            )
+        }
+        val viewModel = TelegramChatViewModel(
+            telegramClient = fakeClient,
+            chatId = chatId,
+            title = "Alice TG",
+            kind = TelegramChatKind.PRIVATE,
+            peerUserId = 9001L,
+        )
+
+        composeRule.setContent {
+            TgSpamShieldTheme {
+                TelegramChatRoute(
+                    viewModel = viewModel,
+                    onBack = {},
+                )
+            }
+        }
+
+        composeRule.onNodeWithText("Check expandable reactions").performClick()
+        composeRule.mainClock.advanceTimeBy(400L)
+
+        composeRule.waitUntil(timeoutMillis = 5_000) {
+            viewModel.uiState.value.availableReactions == reactions
+        }
+
+        // (a) Collapsed state: top 5 shown, remaining hidden, "More reactions" and "Delete" visible
+        reactions.take(5).forEach { emoji ->
+            composeRule.onNodeWithTag("quick_react_$emoji").assertIsDisplayed()
+        }
+        reactions.drop(5).forEach { emoji ->
+            assertEquals(0, composeRule.onAllNodesWithTag("quick_react_$emoji").fetchSemanticsNodes().size)
+        }
+        composeRule.onNodeWithContentDescription("More reactions").assertIsDisplayed()
+        assertEquals(0, composeRule.onAllNodesWithContentDescription("Less reactions").fetchSemanticsNodes().size)
+        composeRule.onNodeWithTag("btn_delete_message").assertIsDisplayed()
+        composeRule.onNodeWithText("Delete").assertIsDisplayed()
+
+        // (b) Expanded state: tapping "More reactions" reveals remaining reactions + "Less reactions" + keeps "Delete" visible
+        composeRule.onNodeWithContentDescription("More reactions").performClick()
+
+        composeRule.onNodeWithContentDescription("Less reactions").assertIsDisplayed()
+        assertEquals(0, composeRule.onAllNodesWithContentDescription("More reactions").fetchSemanticsNodes().size)
+        composeRule.onNodeWithTag("expanded_reactions_grid").assertIsDisplayed()
+        reactions.forEach { emoji ->
+            composeRule.onNodeWithTag("quick_react_$emoji").assertIsDisplayed()
+        }
+        composeRule.onNodeWithTag("btn_delete_message").assertIsDisplayed()
+        composeRule.onNodeWithText("Delete").assertIsDisplayed()
+        composeRule.onNodeWithText("Reply").assertIsDisplayed()
+
+        // Tapping "Less reactions" collapses back to top 5
+        composeRule.onNodeWithContentDescription("Less reactions").performClick()
+        composeRule.onNodeWithContentDescription("More reactions").assertIsDisplayed()
+        assertEquals(0, composeRule.onAllNodesWithContentDescription("Less reactions").fetchSemanticsNodes().size)
+        assertEquals(0, composeRule.onAllNodesWithTag("quick_react_😱").fetchSemanticsNodes().size)
+        composeRule.onNodeWithText("Delete").assertIsDisplayed()
+    }
+
+    @Test
+    fun reactionPickerResetsExpandedStateOnDismissAndMessageSwitch() {
+        val chatId = 701L
+        val reactions = listOf("👍", "❤", "🔥", "🎉", "😁", "😱", "👏", "🤯", "😢", "🙏")
+        val fakeClient = FakeTelegramClient().apply {
+            availableReactionsByMessage[chatId to 1L] = reactions
+            availableReactionsByMessage[chatId to 2L] = reactions
+            messagesByChat[chatId] = mutableListOf(
+                TelegramChatMessage(
+                    id = 1L,
+                    chatId = chatId,
+                    senderName = "Alice TG",
+                    senderUserId = 9001L,
+                    text = "First message",
+                    timestampEpochMs = 1_735_000_100_000L,
+                    isOutgoing = false,
+                ),
+                TelegramChatMessage(
+                    id = 2L,
+                    chatId = chatId,
+                    senderName = "Alice TG",
+                    senderUserId = 9001L,
+                    text = "Second message",
+                    timestampEpochMs = 1_735_000_200_000L,
+                    isOutgoing = false,
+                ),
+            )
+        }
+        val viewModel = TelegramChatViewModel(
+            telegramClient = fakeClient,
+            chatId = chatId,
+            title = "Alice TG",
+            kind = TelegramChatKind.PRIVATE,
+            peerUserId = 9001L,
+        )
+
+        var backDispatcher: OnBackPressedDispatcher? = null
+        composeRule.setContent {
+            backDispatcher = LocalOnBackPressedDispatcherOwner.current?.onBackPressedDispatcher
+            TgSpamShieldTheme {
+                TelegramChatRoute(
+                    viewModel = viewModel,
+                    onBack = {},
+                )
+            }
+        }
+
+        // Open on first message and expand reactions
+        composeRule.onNodeWithText("First message").performClick()
+        composeRule.mainClock.advanceTimeBy(400L)
+        composeRule.waitUntil(timeoutMillis = 5_000) {
+            viewModel.uiState.value.availableReactions == reactions
+        }
+        composeRule.onNodeWithContentDescription("More reactions").performClick()
+        composeRule.onNodeWithContentDescription("Less reactions").assertIsDisplayed()
+
+        // Dismiss via back press
+        composeRule.runOnIdle { backDispatcher!!.onBackPressed() }
+        composeRule.waitForIdle()
+        assertEquals(0, composeRule.onAllNodesWithTag("message_action_dialog").fetchSemanticsNodes().size)
+
+        // Open on second message: must start collapsed again
+        composeRule.onNodeWithText("Second message").performClick()
+        composeRule.mainClock.advanceTimeBy(400L)
+        composeRule.onNodeWithTag("message_action_dialog").assertIsDisplayed()
+        composeRule.onNodeWithContentDescription("More reactions").assertIsDisplayed()
+        assertEquals(0, composeRule.onAllNodesWithContentDescription("Less reactions").fetchSemanticsNodes().size)
+        assertEquals(0, composeRule.onAllNodesWithTag("quick_react_😱").fetchSemanticsNodes().size)
+
+        // Expand and tap a secondary reaction from the grid
+        composeRule.onNodeWithContentDescription("More reactions").performClick()
+        composeRule.onNodeWithTag("quick_react_😱").assertIsDisplayed().performClick()
+        assertTrue(
+            fakeClient.toggledReactions.contains(
+                FakeTelegramClient.ToggledReactionRecord(
+                    chatId = chatId,
+                    messageId = 2L,
+                    emoji = "😱",
+                    currentlyChosen = false,
+                ),
+            ),
+        )
+    }
+
+    @Test
+    fun reactionPickerWithManyReactionsKeepsActionMenuVisible() {
+        val chatId = 701L
+        val msgId = 1L
+        val manyReactions = listOf(
+            "👍", "❤", "🔥", "🎉", "😁", "😱", "👏",
+            "🤯", "😢", "🙏", "🤩", "💯", "🚀", "👀",
+            "⚡", "🥳", "😎", "🤔", "😴", "🤮", "💩",
+            "🤡", "👻", "👽", "🤖", "🎃", "😺", "🙈",
+            "🙉", "🙊", "💋", "💘", "💝", "💖", "💗",
+            "💓", "💞", "💕", "💔", "❣", "💟", "✨",
+        )
+        val fakeClient = FakeTelegramClient().apply {
+            availableReactionsByMessage[chatId to msgId] = manyReactions
+            messagesByChat[chatId] = mutableListOf(
+                TelegramChatMessage(
+                    id = msgId,
+                    chatId = chatId,
+                    senderName = "Test User",
+                    senderUserId = 1001L,
+                    text = "Lots of reactions",
+                    timestampEpochMs = 1_735_000_100_000L,
+                    isOutgoing = true,
+                    canBeEdited = true,
+                    canBeDeletedForAll = true,
+                ),
+            )
+        }
+        val viewModel = TelegramChatViewModel(
+            telegramClient = fakeClient,
+            chatId = chatId,
+            title = "Alice TG",
+            kind = TelegramChatKind.PRIVATE,
+            peerUserId = 9001L,
+        )
+
+        composeRule.setContent {
+            TgSpamShieldTheme {
+                TelegramChatRoute(
+                    viewModel = viewModel,
+                    onBack = {},
+                )
+            }
+        }
+
+        composeRule.onNodeWithText("Lots of reactions").performClick()
+        composeRule.mainClock.advanceTimeBy(400L)
+        composeRule.waitUntil(timeoutMillis = 5_000) {
+            viewModel.uiState.value.availableReactions == manyReactions
+        }
+
+        composeRule.onNodeWithContentDescription("More reactions").performClick()
+
+        composeRule.onNodeWithContentDescription("Less reactions").assertIsDisplayed()
+        composeRule.onNodeWithTag("expanded_reactions_grid").assertIsDisplayed()
+        composeRule.onNodeWithText("Reply").assertIsDisplayed()
+        composeRule.onNodeWithText("Copy").assertIsDisplayed()
+        composeRule.onNodeWithText("Forward").assertIsDisplayed()
+        composeRule.onNodeWithText("Edit").assertIsDisplayed()
+        composeRule.onNodeWithText("Select").assertIsDisplayed()
+        composeRule.onNodeWithText("Delete").assertIsDisplayed()
     }
 }
