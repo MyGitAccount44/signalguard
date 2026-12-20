@@ -27,6 +27,7 @@ import com.tgspamshield.data.repository.InMemorySettingsRepository
 import com.tgspamshield.data.telegram.AuthState
 import com.tgspamshield.data.telegram.ConnectionState
 import com.tgspamshield.domain.model.AllowedUser
+import com.tgspamshield.domain.model.AppColorTheme
 import com.tgspamshield.domain.model.ShieldSettings
 import com.tgspamshield.domain.model.UserProfile
 import com.tgspamshield.fakes.FakeTelegramClient
@@ -577,6 +578,48 @@ class SettingsScreenTest {
             .performClick()
 
         assertEquals("🔥", settingsRepository.settings.value.defaultReactionEmoji)
+    }
+
+    @Test
+    fun appearanceAndThemesRowRendersUnderGlobalAndInvokesCallback() {
+        runBlocking {
+            settingsRepository.setColorTheme(AppColorTheme.SUNSET_VIOLET)
+        }
+        val viewModel = createViewModel()
+        var openedAppearance = false
+
+        composeRule.setContent {
+            TgSpamShieldTheme {
+                SettingsRoute(
+                    viewModel = viewModel,
+                    onOpenLocalAllowlist = {},
+                    onOpenAppearance = { openedAppearance = true },
+                )
+            }
+        }
+
+        composeRule.onNodeWithTag("row_appearance_settings")
+            .performScrollTo()
+            .assertIsDisplayed()
+        composeRule.onNodeWithText("Appearance & Themes").assertIsDisplayed()
+        composeRule.onNodeWithText(AppColorTheme.SUNSET_VIOLET.displayName).assertIsDisplayed()
+        composeRule.onNodeWithTag("appearance_theme_preview_dot", useUnmergedTree = true)
+            .assertIsDisplayed()
+
+        val globalTop = composeRule.onNodeWithTag("section_header_global")
+            .fetchSemanticsNode()
+            .positionInRoot.y
+        val appearanceTop = composeRule.onNodeWithTag("row_appearance_settings")
+            .fetchSemanticsNode()
+            .positionInRoot.y
+        val telegramTop = composeRule.onNodeWithTag("section_header_telegram")
+            .fetchSemanticsNode()
+            .positionInRoot.y
+        assertTrue(globalTop < appearanceTop)
+        assertTrue(appearanceTop < telegramTop)
+
+        composeRule.onNodeWithTag("row_appearance_settings").performClick()
+        assertTrue(openedAppearance)
     }
 
     private fun createViewModel(appVersion: String = "0.1.0"): SettingsViewModel {
