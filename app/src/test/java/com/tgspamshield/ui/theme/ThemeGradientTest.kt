@@ -1,0 +1,102 @@
+package com.tgspamshield.ui.theme
+
+import androidx.compose.ui.graphics.Color
+import com.tgspamshield.domain.model.AppColorTheme
+import com.tgspamshield.domain.model.ChatBackgroundPattern
+import com.tgspamshield.domain.model.DEFAULT_MESSAGE_CORNER_DP
+import com.tgspamshield.domain.model.DEFAULT_MESSAGE_TEXT_SIZE_SP
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+class ThemeGradientTest {
+
+    private fun appearanceFor(
+        theme: AppColorTheme,
+        darkTheme: Boolean = true,
+        gradientBubblesEnabled: Boolean = false,
+    ): ChatAppearanceConfig = ChatAppearanceConfig(
+        colorTheme = theme,
+        bubbleColors = bubbleColorsFor(theme, darkTheme = darkTheme),
+        messageTextSizeSp = DEFAULT_MESSAGE_TEXT_SIZE_SP,
+        messageCornerRadiusDp = DEFAULT_MESSAGE_CORNER_DP,
+        chatBackgroundPattern = ChatBackgroundPattern.NONE,
+        gradientBubblesEnabled = gradientBubblesEnabled,
+    )
+
+    @Test
+    fun allThemesDefineMultiStopOutgoingGradientsInLightAndDarkModes() {
+        for (theme in AppColorTheme.entries) {
+            for (dark in listOf(false, true)) {
+                val colors = bubbleColorsFor(theme, darkTheme = dark)
+                assertTrue(
+                    "${theme.name} (dark=$dark) should define >= 2 gradient stops",
+                    colors.outgoingGradientColors.size >= 2,
+                )
+                assertEquals(theme.isGradientByDefault, colors.isGradientByDefault)
+            }
+        }
+    }
+
+    @Test
+    fun curatedGradientPresetsUseExactExpectedColorStops() {
+        assertEquals(
+            listOf(Color(0xFFE040B0), Color(0xFF9C51E0), Color(0xFF4B84E8)),
+            bubbleColorsFor(AppColorTheme.NEON_VAPOR, darkTheme = true).outgoingGradientColors,
+        )
+        assertEquals(
+            listOf(Color(0xFF00B8D9), Color(0xFF5B5BFF), Color(0xFF9D4EDD)),
+            bubbleColorsFor(AppColorTheme.CYBER_PULSE, darkTheme = true).outgoingGradientColors,
+        )
+        assertEquals(
+            listOf(Color(0xFFFF6B4A), Color(0xFFE84393), Color(0xFF7C3AED)),
+            bubbleColorsFor(AppColorTheme.SUNSET_GLOW, darkTheme = false).outgoingGradientColors,
+        )
+    }
+
+    @Test
+    fun effectiveOutgoingGradientReturnsNullForSolidThemeWhenToggleDisabled() {
+        val solidThemes = AppColorTheme.entries.filterNot { it.isGradientByDefault }
+        for (theme in solidThemes) {
+            assertFalse(theme.isGradientByDefault)
+            val result = effectiveOutgoingGradient(
+                appearanceFor(theme = theme, gradientBubblesEnabled = false),
+            )
+            assertNull("Expected null gradient for solid theme ${theme.name} when toggle is off", result)
+        }
+    }
+
+    @Test
+    fun effectiveOutgoingGradientReturnsPaletteForSolidThemeWhenToggleEnabled() {
+        val appearance = appearanceFor(
+            theme = AppColorTheme.CLASSIC_TELEGRAM,
+            darkTheme = true,
+            gradientBubblesEnabled = true,
+        )
+        val result = effectiveOutgoingGradient(appearance)
+        assertNotNull(result)
+        assertEquals(appearance.bubbleColors.outgoingGradientColors, result)
+    }
+
+    @Test
+    fun effectiveOutgoingGradientAlwaysReturnsPaletteForGradientPresetsEvenWhenToggleDisabled() {
+        val gradientThemes = listOf(
+            AppColorTheme.NEON_VAPOR,
+            AppColorTheme.CYBER_PULSE,
+            AppColorTheme.SUNSET_GLOW,
+        )
+        for (theme in gradientThemes) {
+            val appearance = appearanceFor(
+                theme = theme,
+                darkTheme = true,
+                gradientBubblesEnabled = false,
+            )
+            val result = effectiveOutgoingGradient(appearance)
+            assertNotNull("Gradient theme ${theme.name} must always return gradient", result)
+            assertEquals(appearance.bubbleColors.outgoingGradientColors, result)
+        }
+    }
+}

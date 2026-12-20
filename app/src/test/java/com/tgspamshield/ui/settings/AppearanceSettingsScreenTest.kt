@@ -3,6 +3,8 @@ package com.tgspamshield.ui.settings
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsOff
+import androidx.compose.ui.test.assertIsOn
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
@@ -17,6 +19,7 @@ import com.tgspamshield.domain.model.ShieldSettings
 import com.tgspamshield.domain.model.ThemeMode
 import com.tgspamshield.ui.theme.TgSpamShieldTheme
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Rule
@@ -51,6 +54,7 @@ class AppearanceSettingsScreenTest {
                 messageTextSizeSp = settings.messageTextSizeSp,
                 messageCornerRadiusDp = settings.messageCornerRadiusDp,
                 chatBackgroundPattern = settings.chatBackgroundPattern,
+                gradientBubblesEnabled = settings.gradientBubblesEnabled,
             ) {
                 AppearanceSettingsRoute(
                     viewModel = viewModel,
@@ -82,6 +86,7 @@ class AppearanceSettingsScreenTest {
                 messageTextSizeSp = settings.messageTextSizeSp,
                 messageCornerRadiusDp = settings.messageCornerRadiusDp,
                 chatBackgroundPattern = settings.chatBackgroundPattern,
+                gradientBubblesEnabled = settings.gradientBubblesEnabled,
             ) {
                 AppearanceSettingsRoute(
                     viewModel = viewModel,
@@ -129,6 +134,7 @@ class AppearanceSettingsScreenTest {
                 messageTextSizeSp = settings.messageTextSizeSp,
                 messageCornerRadiusDp = settings.messageCornerRadiusDp,
                 chatBackgroundPattern = settings.chatBackgroundPattern,
+                gradientBubblesEnabled = settings.gradientBubblesEnabled,
             ) {
                 AppearanceSettingsRoute(
                     viewModel = viewModel,
@@ -160,5 +166,105 @@ class AppearanceSettingsScreenTest {
 
         composeRule.onNodeWithTag("appearance_back_button").performClick()
         assertTrue(backClicked)
+    }
+
+    @Test
+    fun gradientThemePresetsRenderInCarouselAndSelectUpdatesSettingsRepository() {
+        val viewModel = AppearanceSettingsViewModel(settingsRepository)
+
+        composeRule.setContent {
+            val settings by settingsRepository.settings.collectAsState()
+            TgSpamShieldTheme(
+                colorTheme = settings.colorTheme,
+                themeMode = settings.themeMode,
+                messageTextSizeSp = settings.messageTextSizeSp,
+                messageCornerRadiusDp = settings.messageCornerRadiusDp,
+                chatBackgroundPattern = settings.chatBackgroundPattern,
+                gradientBubblesEnabled = settings.gradientBubblesEnabled,
+            ) {
+                AppearanceSettingsRoute(
+                    viewModel = viewModel,
+                    onBack = {},
+                )
+            }
+        }
+
+        val gradientThemes = listOf(
+            AppColorTheme.NEON_VAPOR,
+            AppColorTheme.CYBER_PULSE,
+            AppColorTheme.SUNSET_GLOW,
+        )
+
+        for (theme in gradientThemes) {
+            composeRule.onNodeWithTag("color_theme_carousel")
+                .performScrollTo()
+                .performScrollToNode(hasTestTag("theme_card_${theme.name}"))
+            composeRule.onNodeWithTag("theme_card_${theme.name}")
+                .assertIsDisplayed()
+                .performClick()
+
+            assertEquals(theme, settingsRepository.settings.value.colorTheme)
+            composeRule.onNodeWithTag(
+                "theme_card_check_${theme.name}",
+                useUnmergedTree = true,
+            ).assertIsDisplayed()
+            composeRule.onNodeWithTag(
+                "theme_card_outgoing_pill_${theme.name}",
+                useUnmergedTree = true,
+            ).assertIsDisplayed()
+            composeRule.onNodeWithText("Always active on ${theme.displayName}")
+                .performScrollTo()
+                .assertIsDisplayed()
+        }
+
+        composeRule.onNodeWithTag("live_preview_outgoing_bubble")
+            .performScrollTo()
+            .assertIsDisplayed()
+    }
+
+    @Test
+    fun gradientBubblesToggleSwitchUpdatesSettingsRepositoryAndLivePreview() {
+        val viewModel = AppearanceSettingsViewModel(settingsRepository)
+
+        composeRule.setContent {
+            val settings by settingsRepository.settings.collectAsState()
+            TgSpamShieldTheme(
+                colorTheme = settings.colorTheme,
+                themeMode = settings.themeMode,
+                messageTextSizeSp = settings.messageTextSizeSp,
+                messageCornerRadiusDp = settings.messageCornerRadiusDp,
+                chatBackgroundPattern = settings.chatBackgroundPattern,
+                gradientBubblesEnabled = settings.gradientBubblesEnabled,
+            ) {
+                AppearanceSettingsRoute(
+                    viewModel = viewModel,
+                    onBack = {},
+                )
+            }
+        }
+
+        assertFalse(settingsRepository.settings.value.gradientBubblesEnabled)
+        composeRule.onNodeWithText("Gradient Bubbles").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithText("Apply multi-stop gradient to outgoing bubbles")
+            .performScrollTo()
+            .assertIsDisplayed()
+
+        composeRule.onNodeWithTag("switch_gradient_bubbles")
+            .performScrollTo()
+            .assertIsOff()
+            .performClick()
+
+        assertTrue(settingsRepository.settings.value.gradientBubblesEnabled)
+        composeRule.onNodeWithTag("switch_gradient_bubbles").assertIsOn()
+        composeRule.onNodeWithTag("live_preview_outgoing_bubble")
+            .performScrollTo()
+            .assertIsDisplayed()
+
+        composeRule.onNodeWithTag("switch_gradient_bubbles")
+            .performScrollTo()
+            .performClick()
+
+        assertFalse(settingsRepository.settings.value.gradientBubblesEnabled)
+        composeRule.onNodeWithTag("switch_gradient_bubbles").assertIsOff()
     }
 }

@@ -87,9 +87,11 @@ import com.tgspamshield.ui.common.ChatDateDivider
 import com.tgspamshield.ui.common.ChatWallpaperBackground
 import com.tgspamshield.ui.common.FloatingComposerBar
 import com.tgspamshield.ui.common.LinkifiedMessageText
+import com.tgspamshield.ui.common.chatBubbleBackground
 import com.tgspamshield.ui.common.formatChatDateDivider
 import com.tgspamshield.ui.common.modernBubbleShape
 import com.tgspamshield.ui.theme.LocalChatAppearance
+import com.tgspamshield.ui.theme.effectiveOutgoingGradient
 import java.time.Instant
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
@@ -609,6 +611,11 @@ private fun SmsMessageBubble(
     } else {
         appearance.bubbleColors.outgoingContainer
     }
+    val outgoingGradient = if (message.isIncoming) {
+        null
+    } else {
+        effectiveOutgoingGradient(appearance)
+    }
     val contentColor = if (message.isIncoming) {
         appearance.bubbleColors.incomingContent
     } else {
@@ -682,7 +689,11 @@ private fun SmsMessageBubble(
             Box(
                 modifier = Modifier
                     .widthIn(max = 300.dp)
-                    .background(color = containerColor, shape = bubbleShape)
+                    .chatBubbleBackground(
+                        solidColor = containerColor,
+                        gradientColors = outgoingGradient,
+                        shape = bubbleShape,
+                    )
                     .combinedClickable(
                         onClick = {
                             if (isMultiSelectMode) {

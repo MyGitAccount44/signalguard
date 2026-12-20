@@ -37,6 +37,7 @@ import androidx.compose.material3.TextFieldDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -47,12 +48,18 @@ import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.positionInWindow
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.platform.testTag
@@ -81,6 +88,8 @@ import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 import java.time.temporal.ChronoUnit
 import java.util.Locale
+import kotlin.math.abs
+import kotlin.math.floor
 
 private val AvatarPalette = listOf(
     Color(0xFF0284C7),
@@ -361,6 +370,80 @@ fun modernBubbleShape(
         bottomStart = if (isOutgoing) fullRadius else tailRadius,
         bottomEnd = if (isOutgoing) tailRadius else fullRadius,
     )
+}
+
+internal fun samplePaletteColor(
+    palette: List<Color>,
+    fraction: Float,
+): Color {
+    if (palette.isEmpty()) return Color.Transparent
+    if (palette.size == 1) return palette.first()
+    val clamped = fraction.coerceIn(0f, 1f)
+    val maxIndex = palette.lastIndex
+    val scaled = clamped * maxIndex
+    val lowerIndex = floor(scaled).toInt().coerceIn(0, maxIndex - 1)
+    val localT = (scaled - lowerIndex).coerceIn(0f, 1f)
+    return lerp(palette[lowerIndex], palette[lowerIndex + 1], localT)
+}
+
+fun interpolateGradientSlice(
+    palette: List<Color>,
+    topFraction: Float,
+    bottomFraction: Float,
+): List<Color> {
+    if (palette.isEmpty()) return emptyList()
+    if (palette.size == 1) return listOf(palette.first(), palette.first())
+    val start = topFraction.coerceIn(0f, 1f)
+    val end = bottomFraction.coerceIn(start, 1f)
+    val topColor = samplePaletteColor(palette, start)
+    val bottomColor = samplePaletteColor(palette, end)
+    return if (palette.size >= 3) {
+        val midColor = samplePaletteColor(palette, (start + end) * 0.5f)
+        listOf(topColor, midColor, bottomColor)
+    } else {
+        listOf(topColor, bottomColor)
+    }
+}
+
+@Composable
+fun Modifier.chatBubbleBackground(
+    solidColor: Color,
+    gradientColors: List<Color>?,
+    shape: Shape,
+): Modifier {
+    if (gradientColors == null || gradientColors.size < 2) {
+        return this.background(color = solidColor, shape = shape)
+    }
+    val density = LocalDensity.current
+    val configuration = LocalConfiguration.current
+    val screenHeightPx = remember(configuration.screenHeightDp, density) {
+        with(density) { configuration.screenHeightDp.dp.toPx() }.coerceAtLeast(1f)
+    }
+    var topFraction by remember { mutableFloatStateOf(0f) }
+    var bottomFraction by remember { mutableFloatStateOf(1f) }
+    val sliceColors = remember(gradientColors, topFraction, bottomFraction) {
+        interpolateGradientSlice(
+            palette = gradientColors,
+            topFraction = topFraction,
+            bottomFraction = bottomFraction,
+        )
+    }
+    val brush = remember(sliceColors) {
+        Brush.verticalGradient(colors = sliceColors)
+    }
+    return this
+        .onGloballyPositioned { coords ->
+            if (!coords.isAttached) return@onGloballyPositioned
+            val windowY = coords.positionInWindow().y
+            val height = coords.size.height.toFloat().coerceAtLeast(0f)
+            val newTop = (windowY / screenHeightPx).coerceIn(0f, 1f)
+            val newBottom = ((windowY + height) / screenHeightPx).coerceIn(newTop, 1f)
+            if (abs(newTop - topFraction) > 0.002f || abs(newBottom - bottomFraction) > 0.002f) {
+                topFraction = newTop
+                bottomFraction = newBottom
+            }
+        }
+        .background(brush = brush, shape = shape)
 }
 
 @Composable

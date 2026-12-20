@@ -214,6 +214,13 @@ class SettingsStore(
         }
     }
 
+    override suspend fun setGradientBubblesEnabled(enabled: Boolean) {
+        dataStore.edit { prefs ->
+            prefs[KEY_GRADIENT_BUBBLES_ENABLED] = enabled
+            _settings.value = prefs.toShieldSettings()
+        }
+    }
+
     override suspend fun updateSettings(transform: (ShieldSettings) -> ShieldSettings) {
         dataStore.edit { prefs ->
             val current = prefs.toShieldSettings()
@@ -252,6 +259,7 @@ class SettingsStore(
                 this[KEY_MESSAGE_CORNER_RADIUS_DP] ?: DEFAULT_MESSAGE_CORNER_DP,
             ),
             chatBackgroundPattern = ChatBackgroundPattern.fromName(this[KEY_CHAT_BACKGROUND_PATTERN]),
+            gradientBubblesEnabled = this[KEY_GRADIENT_BUBBLES_ENABLED] ?: false,
         )
     }
 
@@ -275,6 +283,7 @@ class SettingsStore(
         this[KEY_MESSAGE_TEXT_SIZE_SP] = clampMessageTextSizeSp(settings.messageTextSizeSp)
         this[KEY_MESSAGE_CORNER_RADIUS_DP] = clampMessageCornerRadiusDp(settings.messageCornerRadiusDp)
         this[KEY_CHAT_BACKGROUND_PATTERN] = settings.chatBackgroundPattern.name
+        this[KEY_GRADIENT_BUBBLES_ENABLED] = settings.gradientBubblesEnabled
     }
 
 
@@ -300,6 +309,7 @@ class SettingsStore(
         private val KEY_MESSAGE_TEXT_SIZE_SP = intPreferencesKey("message_text_size_sp")
         private val KEY_MESSAGE_CORNER_RADIUS_DP = intPreferencesKey("message_corner_radius_dp")
         private val KEY_CHAT_BACKGROUND_PATTERN = stringPreferencesKey("chat_background_pattern")
+        private val KEY_GRADIENT_BUBBLES_ENABLED = booleanPreferencesKey("gradient_bubbles_enabled")
 
         private val dataStoreCache = ConcurrentHashMap<String, DataStore<Preferences>>()
 

@@ -39,6 +39,7 @@ class MainActivity : ComponentActivity() {
                 messageTextSizeSp = settings.messageTextSizeSp,
                 messageCornerRadiusDp = settings.messageCornerRadiusDp,
                 chatBackgroundPattern = settings.chatBackgroundPattern,
+                gradientBubblesEnabled = settings.gradientBubblesEnabled,
             ) {
                 ShieldApp(
                     container = container,

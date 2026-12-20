@@ -31,13 +31,16 @@ import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedCard
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Slider
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
@@ -46,6 +49,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
@@ -73,6 +77,7 @@ import com.tgspamshield.ui.theme.ChatAppearanceConfig
 import com.tgspamshield.ui.theme.ChatBubbleColors
 import com.tgspamshield.ui.theme.LocalChatAppearance
 import com.tgspamshield.ui.theme.bubbleColorsFor
+import com.tgspamshield.ui.theme.effectiveOutgoingGradient
 import com.tgspamshield.ui.theme.isDarkThemeFor
 import kotlin.math.roundToInt
 import kotlinx.coroutines.flow.StateFlow
@@ -114,6 +119,12 @@ class AppearanceSettingsViewModel(
         }
     }
 
+    fun setGradientBubblesEnabled(enabled: Boolean) {
+        viewModelScope.launch {
+            settingsRepository.setGradientBubblesEnabled(enabled)
+        }
+    }
+
     companion object {
         fun factory(
             settingsRepository: SettingsRepository,
@@ -147,6 +158,7 @@ fun AppearanceSettingsRoute(
         onThemeModeChange = viewModel::setThemeMode,
         onChatBackgroundPatternChange = viewModel::setChatBackgroundPattern,
         onMessageCornerRadiusChange = viewModel::setMessageCornerRadiusDp,
+        onGradientBubblesEnabledChange = viewModel::setGradientBubblesEnabled,
         modifier = modifier,
     )
 }
@@ -162,6 +174,7 @@ fun AppearanceSettingsScreen(
     onChatBackgroundPatternChange: (ChatBackgroundPattern) -> Unit,
     onMessageCornerRadiusChange: (Int) -> Unit,
     modifier: Modifier = Modifier,
+    onGradientBubblesEnabledChange: (Boolean) -> Unit = {},
 ) {
     val systemDark = isSystemInDarkTheme()
     val clampedTextSize = clampMessageTextSizeSp(settings.messageTextSizeSp)
@@ -178,6 +191,7 @@ fun AppearanceSettingsScreen(
         messageTextSizeSp = clampedTextSize,
         messageCornerRadiusDp = clampedCornerRadius,
         chatBackgroundPattern = settings.chatBackgroundPattern,
+        gradientBubblesEnabled = settings.gradientBubblesEnabled,
     )
 
     Scaffold(
@@ -316,10 +330,44 @@ fun AppearanceSettingsScreen(
                             ThemePreviewCard(
                                 theme = theme,
                                 bubbleColors = themeBubbles,
+                                gradientBubblesEnabled = settings.gradientBubblesEnabled,
                                 selected = settings.colorTheme == theme,
                                 onClick = { onColorThemeChange(theme) },
                             )
                         }
+                    }
+                    Spacer(modifier = Modifier.height(14.dp))
+                    HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp))
+                    Spacer(modifier = Modifier.height(12.dp))
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 16.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = "Gradient Bubbles",
+                                style = MaterialTheme.typography.bodyLarge,
+                                fontWeight = FontWeight.Medium,
+                            )
+                            Spacer(modifier = Modifier.height(2.dp))
+                            Text(
+                                text = if (settings.colorTheme.isGradientByDefault) {
+                                    "Always active on ${settings.colorTheme.displayName}"
+                                } else {
+                                    "Apply multi-stop gradient to outgoing bubbles"
+                                },
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                        Switch(
+                            checked = settings.gradientBubblesEnabled,
+                            onCheckedChange = onGradientBubblesEnabledChange,
+                            modifier = Modifier.testTag("switch_gradient_bubbles"),
+                        )
                     }
                 }
             }
@@ -560,35 +608,51 @@ private fun LiveChatPreviewCard(
                     }
                 }
 
+                val outgoingGradient = effectiveOutgoingGradient(LocalChatAppearance.current)
+                val outgoingBubbleShape = modernBubbleShape(
+                    isOutgoing = true,
+                    cornerRadiusDp = cornerRadiusDp,
+                )
+
                 Box(
                     modifier = Modifier.fillMaxWidth(),
                     contentAlignment = Alignment.CenterEnd,
                 ) {
-                    Surface(
-                        shape = modernBubbleShape(
-                            isOutgoing = true,
-                            cornerRadiusDp = cornerRadiusDp,
-                        ),
-                        color = bubbleColors.outgoingContainer,
-                        contentColor = bubbleColors.outgoingContent,
-                        tonalElevation = 1.dp,
-                        modifier = Modifier.widthIn(max = 290.dp),
+                    Box(
+                        modifier = Modifier
+                            .widthIn(max = 290.dp)
+                            .then(
+                                if (outgoingGradient != null) {
+                                    Modifier.background(
+                                        brush = Brush.verticalGradient(colors = outgoingGradient),
+                                        shape = outgoingBubbleShape,
+                                    )
+                                } else {
+                                    Modifier.background(
+                                        color = bubbleColors.outgoingContainer,
+                                        shape = outgoingBubbleShape,
+                                    )
+                                },
+                            )
+                            .testTag("live_preview_outgoing_bubble"),
                     ) {
-                        Column(
-                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 9.dp),
-                            verticalArrangement = Arrangement.spacedBy(4.dp),
-                        ) {
-                            Text(
-                                text = "It's morning in Tokyo 😎",
-                                style = bodyStyle,
-                                color = bubbleColors.outgoingContent,
-                            )
-                            Text(
-                                text = "09:42",
-                                style = MaterialTheme.typography.labelSmall,
-                                color = bubbleColors.outgoingContent.copy(alpha = 0.75f),
-                                modifier = Modifier.align(Alignment.End),
-                            )
+                        CompositionLocalProvider(LocalContentColor provides bubbleColors.outgoingContent) {
+                            Column(
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 9.dp),
+                                verticalArrangement = Arrangement.spacedBy(4.dp),
+                            ) {
+                                Text(
+                                    text = "It's morning in Tokyo 😎",
+                                    style = bodyStyle,
+                                    color = bubbleColors.outgoingContent,
+                                )
+                                Text(
+                                    text = "09:42",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = bubbleColors.outgoingContent.copy(alpha = 0.75f),
+                                    modifier = Modifier.align(Alignment.End),
+                                )
+                            }
                         }
                     }
                 }
@@ -601,6 +665,7 @@ private fun LiveChatPreviewCard(
 private fun ThemePreviewCard(
     theme: AppColorTheme,
     bubbleColors: ChatBubbleColors,
+    gradientBubblesEnabled: Boolean,
     selected: Boolean,
     onClick: () -> Unit,
 ) {
@@ -609,6 +674,9 @@ private fun ThemePreviewCard(
     } else {
         BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
     }
+    val showGradientPill = (theme.isGradientByDefault ||
+        bubbleColors.isGradientByDefault ||
+        gradientBubblesEnabled) && bubbleColors.outgoingGradientColors.size >= 2
 
     OutlinedCard(
         shape = RoundedCornerShape(14.dp),
@@ -648,7 +716,18 @@ private fun ThemePreviewCard(
                         .width(56.dp)
                         .height(14.dp)
                         .clip(RoundedCornerShape(6.dp))
-                        .background(bubbleColors.outgoingContainer),
+                        .then(
+                            if (showGradientPill) {
+                                Modifier.background(
+                                    Brush.horizontalGradient(
+                                        colors = bubbleColors.outgoingGradientColors,
+                                    ),
+                                )
+                            } else {
+                                Modifier.background(bubbleColors.outgoingContainer)
+                            },
+                        )
+                        .testTag("theme_card_outgoing_pill_${theme.name}"),
                 )
                 if (selected) {
                     Box(
