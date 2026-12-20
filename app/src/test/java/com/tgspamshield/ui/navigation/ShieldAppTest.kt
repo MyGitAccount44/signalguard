@@ -12,6 +12,10 @@ import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsOff
 import androidx.compose.ui.test.assertIsOn
 import androidx.compose.ui.test.assertIsSelected
+import androidx.compose.ui.test.hasAnyAncestor
+import androidx.compose.ui.test.hasContentDescription
+import androidx.compose.ui.test.hasTestTag
+import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onNodeWithTag
@@ -530,9 +534,25 @@ class ShieldAppTest {
                 }
             }
 
-            // Default 5-tab Separate layout: Telegram & SMS visible, combined Messages hidden
+            // Default 5-tab Separate layout: Telegram & SMS visible with vector icons & labels, combined Messages hidden
             composeRule.onNodeWithTag(MainTab.TELEGRAM.testTag).assertIsDisplayed()
             composeRule.onNodeWithTag(MainTab.SMS.testTag).assertIsDisplayed()
+            composeRule.onNode(
+                hasAnyAncestor(hasTestTag(MainTab.TELEGRAM.testTag)) and hasContentDescription("Telegram"),
+                useUnmergedTree = true,
+            ).assertIsDisplayed()
+            composeRule.onNode(
+                hasAnyAncestor(hasTestTag(MainTab.SMS.testTag)) and hasContentDescription("SMS"),
+                useUnmergedTree = true,
+            ).assertIsDisplayed()
+            composeRule.onNode(
+                hasAnyAncestor(hasTestTag(MainTab.TELEGRAM.testTag)) and hasText("Telegram"),
+                useUnmergedTree = true,
+            ).assertIsDisplayed()
+            composeRule.onNode(
+                hasAnyAncestor(hasTestTag(MainTab.SMS.testTag)) and hasText("SMS"),
+                useUnmergedTree = true,
+            ).assertIsDisplayed()
             assertEquals(
                 0,
                 composeRule.onAllNodesWithTag(MainTab.MESSAGES.testTag).fetchSemanticsNodes().size,

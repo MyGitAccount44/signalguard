@@ -5,6 +5,7 @@ import com.tgspamshield.domain.sms.IncomingSmsNotifier
 import com.tgspamshield.domain.sms.SmsMessageRecord
 import com.tgspamshield.domain.sms.SmsStore
 import com.tgspamshield.domain.sms.SmsThreadSummary
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -37,6 +38,7 @@ class FakeSmsStore(
     var sendSmsResult: Boolean = true
     var insertOutgoingReturnsNull: Boolean = false
     var nextThreadId: Long = 100L
+    var getThreadsGate: CompletableDeferred<Unit>? = null
     private var nextMessageId: Long = 1_000L
 
     override suspend fun insertIncoming(sms: IncomingSms, markSeen: Boolean): Long {
@@ -93,6 +95,7 @@ class FakeSmsStore(
     }
 
     override suspend fun getThreads(): List<SmsThreadSummary> {
+        getThreadsGate?.await()
         val snapshot = threads.toList()
         _cachedThreads.value = snapshot
         return snapshot
