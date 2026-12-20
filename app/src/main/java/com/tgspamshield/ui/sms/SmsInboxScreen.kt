@@ -5,7 +5,9 @@ import android.content.Context
 import android.content.pm.PackageManager
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.foundation.clickable
+import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.background
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -17,6 +19,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
@@ -24,6 +27,9 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.Notifications
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -43,6 +49,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
+import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
@@ -51,6 +58,10 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.graphics.vector.path
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
@@ -142,6 +153,10 @@ fun SmsInboxRoute(
         onOpenThread = onOpenThread,
         onDismissError = viewModel::dismissError,
         modifier = modifier,
+        onToggleSelection = viewModel::toggleThreadSelection,
+        onClearSelection = viewModel::clearSelection,
+        onToggleMuteSelected = viewModel::toggleMuteSelected,
+        onDeleteSelected = viewModel::deleteSelected,
     )
 }
 
@@ -157,6 +172,10 @@ fun SmsInboxContent(
     onOpenThread: (Long, String) -> Unit,
     onDismissError: () -> Unit,
     modifier: Modifier = Modifier,
+    onToggleSelection: (Long) -> Unit = {},
+    onClearSelection: () -> Unit = {},
+    onToggleMuteSelected: () -> Unit = {},
+    onDeleteSelected: () -> Unit = {},
 ) {
     var searchQuery by remember { mutableStateOf("") }
     val trimmedQuery = searchQuery.trim()
@@ -174,37 +193,83 @@ fun SmsInboxContent(
 
     var showNewMessageDialog by remember { mutableStateOf(false) }
     var newMessageAddress by remember { mutableStateOf("") }
+    var showDeleteConfirmDialog by remember { mutableStateOf(false) }
+
+    val isSelectionMode = uiState.selectedThreadIds.isNotEmpty()
+    val selectedCount = uiState.selectedThreadIds.size
+    val allSelectedMuted = isSelectionMode &&
+        uiState.selectedThreadIds.all { it in uiState.mutedThreadIds }
 
     Scaffold(
         modifier = modifier.fillMaxSize(),
         topBar = {
-            TopAppBar(
-                title = { Text("Messages") },
-                actions = {
-                    IconButton(
-                        onClick = onRefresh,
-                        modifier = Modifier.testTag("btn_sms_refresh"),
-                    ) {
-                        Icon(
-                            imageVector = Icons.Default.Refresh,
-                            contentDescription = "Refresh messages",
-                        )
-                    }
-                },
-            )
+            if (isSelectionMode) {
+                TopAppBar(
+                    modifier = Modifier.testTag("inbox_multiselect_bar"),
+                    colors = TopAppBarDefaults.topAppBarColors(
+                        containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+                    ),
+                    navigationIcon = {
+                        IconButton(onClick = onClearSelection) {
+                            Icon(
+                                imageVector = Icons.Default.Close,
+                                contentDescription = "Clear selection",
+                            )
+                        }
+                    },
+                    title = { Text("$selectedCount Selected") },
+                    actions = {
+                        IconButton(
+                            onClick = onToggleMuteSelected,
+                            modifier = Modifier.testTag("btn_multiselect_mute"),
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.Notifications,
+                                contentDescription = if (allSelectedMuted) "Unmute" else "Mute",
+                            )
+                        }
+                        IconButton(
+                            onClick = { showDeleteConfirmDialog = true },
+                            modifier = Modifier.testTag("btn_multiselect_delete"),
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.Delete,
+                                contentDescription = "Delete",
+                            )
+                        }
+                    },
+                )
+            } else {
+                TopAppBar(
+                    title = { Text("Messages") },
+                    actions = {
+                        IconButton(
+                            onClick = onRefresh,
+                            modifier = Modifier.testTag("btn_sms_refresh"),
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.Refresh,
+                                contentDescription = "Refresh messages",
+                            )
+                        }
+                    },
+                )
+            }
         },
         floatingActionButton = {
-            FloatingActionButton(
-                onClick = {
-                    newMessageAddress = ""
-                    showNewMessageDialog = true
-                },
-                modifier = Modifier.testTag("fab_new_sms"),
-            ) {
-                Icon(
-                    imageVector = Icons.Default.Add,
-                    contentDescription = "New message",
-                )
+            if (!isSelectionMode) {
+                FloatingActionButton(
+                    onClick = {
+                        newMessageAddress = ""
+                        showNewMessageDialog = true
+                    },
+                    modifier = Modifier.testTag("fab_new_sms"),
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.Add,
+                        contentDescription = "New message",
+                    )
+                }
             }
         },
     ) { innerPadding ->
@@ -300,9 +365,20 @@ fun SmsInboxContent(
                             items = displayedThreads,
                             key = { index, thread -> "${thread.threadId}_$index" },
                         ) { index, thread ->
+                            val isSelected = thread.threadId in uiState.selectedThreadIds
+                            val isMuted = thread.threadId in uiState.mutedThreadIds
                             SmsThreadRow(
                                 thread = thread,
-                                onClick = { onOpenThread(thread.threadId, thread.address) },
+                                isSelected = isSelected,
+                                isMuted = isMuted,
+                                onClick = {
+                                    if (isSelectionMode) {
+                                        onToggleSelection(thread.threadId)
+                                    } else {
+                                        onOpenThread(thread.threadId, thread.address)
+                                    }
+                                },
+                                onLongClick = { onToggleSelection(thread.threadId) },
                             )
                             if (index < displayedThreads.lastIndex) {
                                 HorizontalDivider(
@@ -315,6 +391,32 @@ fun SmsInboxContent(
                 }
             }
         }
+    }
+
+    if (showDeleteConfirmDialog) {
+        AlertDialog(
+            onDismissRequest = { showDeleteConfirmDialog = false },
+            title = { Text("Delete $selectedCount conversation${if (selectedCount == 1) "" else "s"}?") },
+            text = {
+                Text("Selected SMS conversations will be permanently deleted from this device.")
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        showDeleteConfirmDialog = false
+                        onDeleteSelected()
+                    },
+                    modifier = Modifier.testTag("btn_confirm_multiselect_delete"),
+                ) {
+                    Text("Delete", color = MaterialTheme.colorScheme.error)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showDeleteConfirmDialog = false }) {
+                    Text("Cancel")
+                }
+            },
+        )
     }
 
     if (showNewMessageDialog) {
@@ -410,10 +512,14 @@ private fun SmsPromptBanner(
     }
 }
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun SmsThreadRow(
     thread: SmsThreadSummary,
+    isSelected: Boolean,
+    isMuted: Boolean,
     onClick: () -> Unit,
+    onLongClick: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val hasUnread = thread.unreadCount > 0
@@ -424,7 +530,17 @@ private fun SmsThreadRow(
         modifier = modifier
             .fillMaxWidth()
             .testTag("sms_thread_row_${thread.threadId}")
-            .clickable(onClick = onClick)
+            .background(
+                if (isSelected) {
+                    MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.35f)
+                } else {
+                    Color.Transparent
+                },
+            )
+            .combinedClickable(
+                onClick = onClick,
+                onLongClick = onLongClick,
+            )
             .padding(horizontal = 16.dp, vertical = 12.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
@@ -438,13 +554,27 @@ private fun SmsThreadRow(
             modifier = Modifier.weight(1f),
             verticalArrangement = Arrangement.spacedBy(4.dp),
         ) {
-            Text(
-                text = title,
-                style = MaterialTheme.typography.titleMedium,
-                fontWeight = if (hasUnread) FontWeight.ExtraBold else FontWeight.SemiBold,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                Text(
+                    text = title,
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = if (hasUnread) FontWeight.ExtraBold else FontWeight.SemiBold,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f, fill = false),
+                )
+                if (isMuted) {
+                    Icon(
+                        imageVector = SmsMutedBellIcon,
+                        contentDescription = "Muted",
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.size(16.dp),
+                    )
+                }
+            }
 
             Text(
                 text = thread.snippet,
@@ -556,4 +686,52 @@ private fun hasRequiredSmsPermissions(context: Context): Boolean {
     return SMS_PERMISSIONS.all { permission ->
         ContextCompat.checkSelfPermission(context, permission) == PackageManager.PERMISSION_GRANTED
     }
+}
+
+private val SmsMutedBellIcon: ImageVector by lazy {
+    ImageVector.Builder(
+        name = "SmsMutedBell",
+        defaultWidth = 24.dp,
+        defaultHeight = 24.dp,
+        viewportWidth = 24f,
+        viewportHeight = 24f,
+    ).apply {
+        path(fill = SolidColor(Color.Black)) {
+            moveTo(20.0f, 18.69f)
+            lineTo(7.84f, 6.14f)
+            lineTo(5.27f, 3.49f)
+            lineTo(4.0f, 4.76f)
+            lineToRelative(2.8f, 2.8f)
+            verticalLineToRelative(0.01f)
+            curveToRelative(-0.52f, 0.99f, -0.8f, 2.16f, -0.8f, 3.42f)
+            verticalLineToRelative(5.0f)
+            lineToRelative(-2.0f, 2.0f)
+            verticalLineToRelative(1.0f)
+            horizontalLineToRelative(13.73f)
+            lineToRelative(2.0f, 2.0f)
+            lineTo(21.0f, 19.72f)
+            lineToRelative(-1.0f, -1.03f)
+            close()
+            moveTo(12.0f, 22.0f)
+            curveToRelative(1.11f, 0.0f, 2.0f, -0.89f, 2.0f, -2.0f)
+            horizontalLineToRelative(-4.0f)
+            curveToRelative(0.0f, 1.11f, 0.89f, 2.0f, 2.0f, 2.0f)
+            close()
+            moveTo(18.0f, 14.68f)
+            verticalLineTo(11.0f)
+            curveToRelative(0.0f, -3.08f, -1.64f, -5.64f, -4.5f, -6.32f)
+            verticalLineTo(4.0f)
+            curveToRelative(0.0f, -0.83f, -0.67f, -1.5f, -1.5f, -1.5f)
+            reflectiveCurveToRelative(-1.5f, 0.67f, -1.5f, 1.5f)
+            verticalLineToRelative(0.68f)
+            curveToRelative(-0.15f, 0.03f, -0.29f, 0.08f, -0.42f, 0.12f)
+            curveToRelative(-0.1f, 0.03f, -0.2f, 0.07f, -0.3f, 0.11f)
+            horizontalLineToRelative(-0.01f)
+            curveToRelative(-0.01f, 0.0f, -0.01f, 0.0f, -0.02f, 0.01f)
+            curveToRelative(-0.23f, 0.09f, -0.46f, 0.2f, -0.68f, 0.31f)
+            curveToRelative(0.0f, 0.0f, -0.01f, 0.0f, -0.01f, 0.01f)
+            lineTo(18.0f, 14.68f)
+            close()
+        }
+    }.build()
 }

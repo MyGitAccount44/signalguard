@@ -5,9 +5,12 @@ import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
 import com.tgspamshield.data.telegram.TelegramClient
 import com.tgspamshield.domain.messaging.InboxSourceFilter
+import com.tgspamshield.domain.messaging.MessageSource
 import com.tgspamshield.domain.messaging.TelegramChatSummary
 import com.tgspamshield.domain.messaging.UnifiedConversation
 import com.tgspamshield.domain.messaging.UnifiedInboxMerger
+import com.tgspamshield.domain.model.UserProfile
+import com.tgspamshield.domain.repository.SettingsRepository
 import com.tgspamshield.domain.sms.SmsStore
 import com.tgspamshield.domain.sms.SmsThreadSummary
 import kotlinx.coroutines.CancellationException
@@ -17,12 +20,15 @@ import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.conflate
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 
 data class UnifiedInboxUiState(
     val items: List<UnifiedConversation> = emptyList(),
     val selectedFilter: InboxSourceFilter = InboxSourceFilter.ALL,
+    val selectedKeys: Set<String> = emptySet(),
+    val downloadedAvatarPaths: Map<Int, String> = emptyMap(),
     val isLoading: Boolean = false,
     val errorMessage: String? = null,
 )
@@ -30,27 +36,64 @@ data class UnifiedInboxUiState(
 class UnifiedInboxViewModel(
     private val telegramClient: TelegramClient,
     private val smsStore: SmsStore,
+    private val settingsRepository: SettingsRepository? = null,
 ) : ViewModel() {
 
-    private val _uiState = MutableStateFlow(UnifiedInboxUiState())
+    private var cachedTelegramChats: List<TelegramChatSummary> = telegramClient.cachedChats.value
+    private var cachedSmsThreads: List<SmsThreadSummary> = smsStore.cachedThreads.value
+    private var currentMutedSmsThreadIds: Set<Long> =
+        settingsRepository?.settings?.value?.mutedSmsThreadIds.orEmpty()
+
+    private val _uiState = MutableStateFlow(
+        UnifiedInboxUiState(
+            items = UnifiedInboxMerger.merge(
+                telegramChats = cachedTelegramChats,
+                smsThreads = cachedSmsThreads,
+                filter = InboxSourceFilter.ALL,
+                mutedSmsThreadIds = currentMutedSmsThreadIds,
+            ),
+        ),
+    )
     val uiState: StateFlow<UnifiedInboxUiState> = _uiState.asStateFlow()
 
-    private var cachedTelegramChats: List<TelegramChatSummary> = emptyList()
-    private var cachedSmsThreads: List<SmsThreadSummary> = emptyList()
     private var refreshJob: Job? = null
+    private val inFlightAvatarFileIds = mutableSetOf<Int>()
+    private val failedAvatarFileIds = mutableSetOf<Int>()
 
     init {
+        enqueueMissingAvatarDownloads(cachedTelegramChats)
+        if (settingsRepository != null) {
+            viewModelScope.launch {
+                settingsRepository.settings.collect { settings ->
+                    if (currentMutedSmsThreadIds != settings.mutedSmsThreadIds) {
+                        currentMutedSmsThreadIds = settings.mutedSmsThreadIds
+                        _uiState.update { current ->
+                            current.copy(
+                                items = UnifiedInboxMerger.merge(
+                                    telegramChats = cachedTelegramChats,
+                                    smsThreads = cachedSmsThreads,
+                                    filter = current.selectedFilter,
+                                    mutedSmsThreadIds = currentMutedSmsThreadIds,
+                                ),
+                            )
+                        }
+                    }
+                }
+            }
+        }
         refresh()
         viewModelScope.launch {
-            telegramClient.chatUpdates.collect {
-                refresh()
-            }
+            telegramClient.chatUpdates
+                .conflate()
+                .collect {
+                    refresh()
+                }
         }
     }
 
     fun refresh() {
         refreshJob?.cancel()
-        _uiState.update { it.copy(isLoading = true, errorMessage = null) }
+        _uiState.update { it.copy(isLoading = it.items.isEmpty(), errorMessage = null) }
         refreshJob = viewModelScope.launch {
             val (telegramResult, smsResult) = coroutineScope {
                 val telegramDeferred = async {
@@ -76,8 +119,11 @@ class UnifiedInboxViewModel(
 
             if (telegramResult.isSuccess) {
                 cachedTelegramChats = telegramResult.getOrThrow()
+                enqueueMissingAvatarDownloads(cachedTelegramChats)
             }
-            cachedSmsThreads = smsResult.getOrElse { emptyList() }
+            if (smsResult.isSuccess) {
+                cachedSmsThreads = smsResult.getOrThrow()
+            }
 
             val telegramError = telegramResult.exceptionOrNull()
             val smsError = smsResult.exceptionOrNull()
@@ -99,10 +145,47 @@ class UnifiedInboxViewModel(
                         telegramChats = cachedTelegramChats,
                         smsThreads = cachedSmsThreads,
                         filter = filter,
+                        mutedSmsThreadIds = currentMutedSmsThreadIds,
                     ),
                     isLoading = false,
                     errorMessage = errorMessage,
                 )
+            }
+        }
+    }
+
+    private fun enqueueMissingAvatarDownloads(chats: List<TelegramChatSummary>) {
+        val existingPaths = _uiState.value.downloadedAvatarPaths
+        for (chat in chats) {
+            val fileId = chat.avatarFileId ?: continue
+            if (fileId <= 0 ||
+                !chat.avatarLocalPath.isNullOrBlank() ||
+                fileId in existingPaths ||
+                fileId in inFlightAvatarFileIds ||
+                fileId in failedAvatarFileIds
+            ) {
+                continue
+            }
+            inFlightAvatarFileIds.add(fileId)
+            viewModelScope.launch {
+                try {
+                    val path = telegramClient.downloadFile(fileId)
+                    if (!path.isNullOrBlank()) {
+                        _uiState.update { state ->
+                            state.copy(
+                                downloadedAvatarPaths = state.downloadedAvatarPaths + (fileId to path),
+                            )
+                        }
+                    } else {
+                        failedAvatarFileIds.add(fileId)
+                    }
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (_: Throwable) {
+                    failedAvatarFileIds.add(fileId)
+                } finally {
+                    inFlightAvatarFileIds.remove(fileId)
+                }
             }
         }
     }
@@ -115,10 +198,106 @@ class UnifiedInboxViewModel(
                     telegramChats = cachedTelegramChats,
                     smsThreads = cachedSmsThreads,
                     filter = filter,
+                    mutedSmsThreadIds = currentMutedSmsThreadIds,
                 ),
             )
         }
     }
+
+    fun toggleSelection(key: String) {
+        _uiState.update { current ->
+            val updated = if (key in current.selectedKeys) {
+                current.selectedKeys - key
+            } else {
+                current.selectedKeys + key
+            }
+            current.copy(selectedKeys = updated)
+        }
+    }
+
+    fun clearSelection() {
+        _uiState.update { it.copy(selectedKeys = emptySet()) }
+    }
+
+    fun toggleMuteSelected() {
+        val current = _uiState.value
+        val selectedItems = current.items.filter { it.key in current.selectedKeys }
+        if (selectedItems.isEmpty()) return
+        val allMuted = selectedItems.all { it.isMuted }
+        viewModelScope.launch {
+            try {
+                for (item in selectedItems) {
+                    when (item.source) {
+                        MessageSource.TELEGRAM -> telegramClient.setChatMuted(item.id, !allMuted)
+                        MessageSource.SMS -> settingsRepository?.setSmsThreadMuted(item.id, !allMuted)
+                    }
+                }
+                _uiState.update { it.copy(selectedKeys = emptySet()) }
+                refresh()
+            } catch (e: CancellationException) {
+                throw e
+            } catch (t: Throwable) {
+                _uiState.update {
+                    it.copy(errorMessage = t.message ?: "Failed to update mute state.")
+                }
+            }
+        }
+    }
+
+    fun archiveSelectedTelegram() {
+        val current = _uiState.value
+        val selectedTelegram = current.items.filter {
+            it.key in current.selectedKeys && it.source == MessageSource.TELEGRAM
+        }
+        if (selectedTelegram.isEmpty()) return
+        viewModelScope.launch {
+            try {
+                for (item in selectedTelegram) {
+                    telegramClient.setChatArchived(item.id, true)
+                }
+                _uiState.update { it.copy(selectedKeys = emptySet()) }
+                refresh()
+            } catch (e: CancellationException) {
+                throw e
+            } catch (t: Throwable) {
+                _uiState.update {
+                    it.copy(errorMessage = t.message ?: "Failed to archive selected chats.")
+                }
+            }
+        }
+    }
+
+    fun deleteSelected() {
+        val current = _uiState.value
+        val selectedItems = current.items.filter { it.key in current.selectedKeys }
+        if (selectedItems.isEmpty()) return
+        viewModelScope.launch {
+            try {
+                for (item in selectedItems) {
+                    when (item.source) {
+                        MessageSource.TELEGRAM -> telegramClient.deleteChatLocal(item.id)
+                        MessageSource.SMS -> smsStore.deleteThread(item.id)
+                    }
+                }
+                _uiState.update { it.copy(selectedKeys = emptySet()) }
+                refresh()
+            } catch (e: CancellationException) {
+                throw e
+            } catch (t: Throwable) {
+                _uiState.update {
+                    it.copy(errorMessage = t.message ?: "Failed to delete selected conversations.")
+                }
+            }
+        }
+    }
+
+    suspend fun loadContacts(): List<UserProfile> = telegramClient.getContacts()
+
+    suspend fun createPrivateChat(userId: Long): TelegramChatSummary =
+        telegramClient.createPrivateChat(userId)
+
+    suspend fun createBasicGroupChat(userIds: List<Long>, title: String): TelegramChatSummary =
+        telegramClient.createBasicGroupChat(userIds, title)
 
     fun dismissError() {
         _uiState.update { it.copy(errorMessage = null) }
@@ -128,6 +307,7 @@ class UnifiedInboxViewModel(
         fun factory(
             telegramClient: TelegramClient,
             smsStore: SmsStore,
+            settingsRepository: SettingsRepository? = null,
         ): ViewModelProvider.Factory =
             object : ViewModelProvider.Factory {
                 @Suppress("UNCHECKED_CAST")
@@ -138,6 +318,7 @@ class UnifiedInboxViewModel(
                     return UnifiedInboxViewModel(
                         telegramClient = telegramClient,
                         smsStore = smsStore,
+                        settingsRepository = settingsRepository,
                     ) as T
                 }
             }
