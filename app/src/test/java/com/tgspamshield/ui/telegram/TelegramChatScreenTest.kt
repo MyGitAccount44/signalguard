@@ -1,6 +1,9 @@
 package com.tgspamshield.ui.telegram
 
 import android.graphics.Bitmap
+import androidx.activity.OnBackPressedDispatcher
+import androidx.activity.compose.BackHandler
+import androidx.activity.compose.LocalOnBackPressedDispatcherOwner
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsEnabled
@@ -19,6 +22,7 @@ import androidx.compose.ui.test.performTouchInput
 import com.tgspamshield.data.repository.InMemorySettingsRepository
 import com.tgspamshield.domain.messaging.TelegramChatKind
 import com.tgspamshield.domain.messaging.TelegramChatMessage
+import com.tgspamshield.domain.messaging.TelegramChatSummary
 import com.tgspamshield.domain.messaging.TelegramLinkPreview
 import com.tgspamshield.domain.messaging.TelegramMediaInfo
 import com.tgspamshield.domain.messaging.TelegramMediaKind
@@ -1158,5 +1162,182 @@ class TelegramChatScreenTest {
                 .fetchSemanticsNodes().isNotEmpty()
         }
         assertEquals(null, viewModel.uiState.value.errorMessage)
+    }
+
+    @Test
+    fun backHandlerDismissesActionMenuMultiSelectEditReplyAndForwardDialogBeforeNavigatingBack() {
+        val chatId = 701L
+        val fakeClient = FakeTelegramClient().apply {
+            chats.add(
+                TelegramChatSummary(
+                    chatId = 702L,
+                    title = "Bob TG",
+                    kind = TelegramChatKind.PRIVATE,
+                    peerUserId = 9002L,
+                ),
+            )
+            messagesByChat[chatId] = mutableListOf(
+                TelegramChatMessage(
+                    id = 1L,
+                    chatId = chatId,
+                    senderName = "Test User",
+                    senderUserId = 1001L,
+                    text = "Hello Telegram",
+                    timestampEpochMs = 1_735_000_100_000L,
+                    isOutgoing = true,
+                    canBeEdited = true,
+                    canBeDeletedForAll = true,
+                ),
+            )
+        }
+        val viewModel = TelegramChatViewModel(
+            telegramClient = fakeClient,
+            chatId = chatId,
+            title = "Alice TG",
+            kind = TelegramChatKind.PRIVATE,
+            peerUserId = 9001L,
+        )
+
+        var backDispatcher: OnBackPressedDispatcher? = null
+        var backCalls = 0
+        composeRule.setContent {
+            backDispatcher = LocalOnBackPressedDispatcherOwner.current?.onBackPressedDispatcher
+            TgSpamShieldTheme {
+                BackHandler(enabled = true) {
+                    backCalls += 1
+                }
+                TelegramChatRoute(
+                    viewModel = viewModel,
+                    onBack = { backCalls += 1 },
+                )
+            }
+        }
+
+        // 1. Action menu dismissed on Back
+        composeRule.onNodeWithText("Hello Telegram").performClick()
+        composeRule.mainClock.advanceTimeBy(400L)
+        composeRule.onNodeWithTag("message_action_dialog").assertIsDisplayed()
+
+        composeRule.runOnIdle { backDispatcher!!.onBackPressed() }
+        composeRule.waitForIdle()
+        assertEquals(0, composeRule.onAllNodesWithTag("message_action_dialog").fetchSemanticsNodes().size)
+        assertEquals(0, backCalls)
+
+        // 2. Multi-select + Forward dialog: Back closes dialog first, then clears selection
+        composeRule.onNodeWithText("Hello Telegram").performTouchInput { longClick() }
+        composeRule.onNodeWithTag("tg_chat_multiselect_bar").assertIsDisplayed()
+        composeRule.onNodeWithTag("btn_tg_multiselect_forward").performClick()
+        composeRule.onNodeWithTag("forward_chat_picker_dialog").assertIsDisplayed()
+
+        composeRule.runOnIdle { backDispatcher!!.onBackPressed() }
+        composeRule.waitForIdle()
+        assertEquals(0, composeRule.onAllNodesWithTag("forward_chat_picker_dialog").fetchSemanticsNodes().size)
+        composeRule.onNodeWithTag("tg_chat_multiselect_bar").assertIsDisplayed()
+        assertEquals(0, backCalls)
+
+        composeRule.runOnIdle { backDispatcher!!.onBackPressed() }
+        composeRule.waitForIdle()
+        assertEquals(0, composeRule.onAllNodesWithTag("tg_chat_multiselect_bar").fetchSemanticsNodes().size)
+        assertEquals(0, backCalls)
+
+        // 3. Edit mode dismissed on Back
+        composeRule.onNodeWithText("Hello Telegram").performClick()
+        composeRule.mainClock.advanceTimeBy(400L)
+        composeRule.onNodeWithTag("btn_edit_message").performClick()
+        composeRule.onNodeWithTag("edit_composer_banner").assertIsDisplayed()
+
+        composeRule.runOnIdle { backDispatcher!!.onBackPressed() }
+        composeRule.waitForIdle()
+        assertEquals(0, composeRule.onAllNodesWithTag("edit_composer_banner").fetchSemanticsNodes().size)
+        assertEquals(0, backCalls)
+
+        // 4. Reply mode dismissed on Back
+        composeRule.onNodeWithText("Hello Telegram").performClick()
+        composeRule.mainClock.advanceTimeBy(400L)
+        composeRule.onNodeWithTag("btn_reply_message").performClick()
+        composeRule.onNodeWithTag("reply_composer_banner").assertIsDisplayed()
+
+        composeRule.runOnIdle { backDispatcher!!.onBackPressed() }
+        composeRule.waitForIdle()
+        assertEquals(0, composeRule.onAllNodesWithTag("reply_composer_banner").fetchSemanticsNodes().size)
+        assertEquals(0, backCalls)
+
+        // 5. No active overlay or mode: normal back navigation fires
+        composeRule.runOnIdle { backDispatcher!!.onBackPressed() }
+        composeRule.waitForIdle()
+        assertEquals(1, backCalls)
+    }
+
+    @Test
+    fun backHandlerDismissesPhotoLightboxAndDeleteDialogBeforeMultiSelect() {
+        val tempFile = createTempPngFile()
+        try {
+            val chatId = 701L
+            val fakeClient = FakeTelegramClient().apply {
+                messagesByChat[chatId] = mutableListOf(
+                    TelegramChatMessage(
+                        id = 1L,
+                        chatId = chatId,
+                        senderName = "Test User",
+                        senderUserId = 1001L,
+                        text = "Delete or preview me",
+                        timestampEpochMs = 1_735_000_100_000L,
+                        isOutgoing = true,
+                        canBeDeletedForAll = true,
+                    ),
+                )
+            }
+            val viewModel = TelegramChatViewModel(
+                telegramClient = fakeClient,
+                chatId = chatId,
+                title = "Alice TG",
+                kind = TelegramChatKind.PRIVATE,
+                peerUserId = 9001L,
+            )
+
+            var backDispatcher: OnBackPressedDispatcher? = null
+            var backCalls = 0
+            composeRule.setContent {
+                backDispatcher = LocalOnBackPressedDispatcherOwner.current?.onBackPressedDispatcher
+                TgSpamShieldTheme {
+                    BackHandler(enabled = true) {
+                        backCalls += 1
+                    }
+                    TelegramChatRoute(
+                        viewModel = viewModel,
+                        onBack = { backCalls += 1 },
+                    )
+                }
+            }
+
+            // Lightbox dismissed on Back without navigating back
+            composeRule.runOnUiThread {
+                viewModel.openLightbox(tempFile.absolutePath)
+            }
+            composeRule.onNodeWithTag("btn_close_lightbox").assertIsDisplayed()
+
+            composeRule.runOnIdle { backDispatcher!!.onBackPressed() }
+            composeRule.waitForIdle()
+            assertEquals(0, composeRule.onAllNodesWithTag("btn_close_lightbox").fetchSemanticsNodes().size)
+            assertEquals(0, backCalls)
+
+            // Delete dialog from multi-select dismissed first, then multi-select cleared
+            composeRule.onNodeWithText("Delete or preview me").performTouchInput { longClick() }
+            composeRule.onNodeWithTag("btn_tg_multiselect_delete").performClick()
+            composeRule.onNodeWithTag("tg_delete_message_dialog").assertIsDisplayed()
+
+            composeRule.runOnIdle { backDispatcher!!.onBackPressed() }
+            composeRule.waitForIdle()
+            assertEquals(0, composeRule.onAllNodesWithTag("tg_delete_message_dialog").fetchSemanticsNodes().size)
+            composeRule.onNodeWithTag("tg_chat_multiselect_bar").assertIsDisplayed()
+            assertEquals(0, backCalls)
+
+            composeRule.runOnIdle { backDispatcher!!.onBackPressed() }
+            composeRule.waitForIdle()
+            assertEquals(0, composeRule.onAllNodesWithTag("tg_chat_multiselect_bar").fetchSemanticsNodes().size)
+            assertEquals(0, backCalls)
+        } finally {
+            tempFile.delete()
+        }
     }
 }
