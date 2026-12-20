@@ -91,6 +91,12 @@ enum class TelegramMediaKind {
     STICKER,
 }
 
+enum class TelegramStickerFormat {
+    WEBP,
+    WEBM,
+    TGS,
+}
+
 data class TelegramMediaInfo(
     val kind: TelegramMediaKind,
     val fileId: Int,
@@ -103,6 +109,8 @@ data class TelegramMediaInfo(
     val height: Int? = null,
     val thumbnailFileId: Int? = null,
     val thumbnailLocalPath: String? = null,
+    val stickerFormat: TelegramStickerFormat? = null,
+    val stickerEmoji: String? = null,
 )
 
 data class TelegramReplyPreview(

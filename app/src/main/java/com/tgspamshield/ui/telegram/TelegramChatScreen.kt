@@ -84,6 +84,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
@@ -104,6 +105,7 @@ import com.tgspamshield.domain.messaging.TelegramChatMessage
 import com.tgspamshield.domain.messaging.TelegramMediaInfo
 import com.tgspamshield.domain.messaging.TelegramMediaKind
 import com.tgspamshield.domain.messaging.TelegramMessageReactor
+import com.tgspamshield.domain.messaging.TelegramStickerFormat
 import com.tgspamshield.domain.messaging.resolveTelegramDeliveryStatus
 import com.tgspamshield.domain.model.TelegramInlineResult
 import com.tgspamshield.domain.model.TelegramMentionSuggestion
@@ -122,6 +124,7 @@ import com.tgspamshield.ui.theme.LocalChatAppearance
 import com.tgspamshield.ui.theme.effectiveIncomingGradient
 import com.tgspamshield.ui.theme.effectiveOutgoingGradient
 import kotlinx.coroutines.launch
+import java.io.File
 import java.time.Instant
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
@@ -307,7 +310,9 @@ fun TelegramChatContent(
     if (lightboxPath != null) {
         PhotoLightboxDialog(
             photoPath = lightboxPath,
-            isAnimation = uiState.lightboxIsAnimation || lightboxPath.endsWith(".mp4", ignoreCase = true),
+            isAnimation = uiState.lightboxIsAnimation ||
+                lightboxPath.endsWith(".mp4", ignoreCase = true) ||
+                lightboxPath.endsWith(".webm", ignoreCase = true),
             onDismiss = onCloseLightbox,
         )
     }
@@ -1198,6 +1203,139 @@ private fun TelegramMessageBubble(
                                     color = Color.White,
                                     modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
                                 )
+                            }
+                        }
+
+                        val caption = message.text.trim()
+                        val isBracketedLabel = caption.startsWith("[") && caption.endsWith("]")
+                        if (caption.isNotEmpty() && !isBracketedLabel) {
+                            LinkifiedMessageText(
+                                text = caption,
+                                color = contentColor,
+                                style = messageBodyStyle,
+                            )
+                        }
+                    }
+
+                    media != null && media.kind == TelegramMediaKind.STICKER -> {
+                        val effectiveLocalPath = media.localPath?.takeIf { it.isNotBlank() }
+                            ?: downloadedPaths[media.fileId]?.takeIf { it.isNotBlank() }
+                        val effectiveThumbPath = media.thumbnailLocalPath?.takeIf { it.isNotBlank() }
+                            ?: media.thumbnailFileId?.let { downloadedPaths[it] }?.takeIf { it.isNotBlank() }
+
+                        if (effectiveLocalPath == null && media.fileId > 0) {
+                            LaunchedEffect(media.fileId) {
+                                onRequestMediaDownload(media.fileId)
+                            }
+                        }
+                        val thumbFileId = media.thumbnailFileId
+                        if (effectiveThumbPath == null && thumbFileId != null && thumbFileId > 0) {
+                            LaunchedEffect(thumbFileId) {
+                                onRequestMediaDownload(thumbFileId)
+                            }
+                        }
+
+                        val stickerAspectRatio = remember(media.width, media.height) {
+                            val w = media.width ?: 0
+                            val h = media.height ?: 0
+                            if (w > 0 && h > 0) (w.toFloat() / h.toFloat()).coerceIn(0.5f, 2.0f) else 1f
+                        }
+                        val stickerWidth = if (stickerAspectRatio >= 1f) 168.dp else (168f * stickerAspectRatio).dp
+                        val stickerHeight = if (stickerAspectRatio <= 1f) 168.dp else (168f / stickerAspectRatio).dp
+
+                        val isWebmReady = media.stickerFormat == TelegramStickerFormat.WEBM &&
+                            effectiveLocalPath != null &&
+                            File(effectiveLocalPath).let { it.exists() && it.isFile }
+                        val imagePath = if (!isWebmReady) {
+                            effectiveLocalPath ?: effectiveThumbPath
+                        } else {
+                            null
+                        }
+
+                        var stickerBitmap by remember(imagePath) {
+                            mutableStateOf<ImageBitmap?>(
+                                if (imagePath != null) LocalBitmapCache.getCached(imagePath, 512) else null,
+                            )
+                        }
+                        LaunchedEffect(imagePath) {
+                            if (imagePath != null && stickerBitmap == null) {
+                                stickerBitmap = LocalBitmapCache.loadDownsampledBitmap(imagePath, maxDimensionPx = 512)
+                            }
+                        }
+
+                        val decodedSticker = stickerBitmap
+                        val lightboxTargetPath = when {
+                            isWebmReady -> effectiveLocalPath
+                            decodedSticker != null -> imagePath
+                            else -> null
+                        }
+
+                        Box(
+                            modifier = Modifier
+                                .size(width = stickerWidth, height = stickerHeight)
+                                .clip(RoundedCornerShape(12.dp))
+                                .then(
+                                    if (lightboxTargetPath != null) {
+                                        Modifier.clickable {
+                                            if (isMultiSelectMode) {
+                                                onToggleSelection(message.id)
+                                            } else if (isWebmReady && effectiveLocalPath != null) {
+                                                onOpenAnimationLightbox(effectiveLocalPath)
+                                            } else {
+                                                onOpenLightbox(lightboxTargetPath)
+                                            }
+                                        }
+                                    } else {
+                                        Modifier
+                                    },
+                                )
+                                .testTag("media_sticker_${message.id}"),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            when {
+                                isWebmReady && effectiveLocalPath != null -> {
+                                    LoopingGifVideoView(
+                                        filePath = effectiveLocalPath,
+                                        thumbnailPath = effectiveThumbPath,
+                                        contentScale = ContentScale.Fit,
+                                        modifier = Modifier
+                                            .fillMaxSize()
+                                            .testTag("media_sticker_video_${message.id}"),
+                                    )
+                                }
+
+                                decodedSticker != null -> {
+                                    Image(
+                                        bitmap = decodedSticker,
+                                        contentDescription = media.stickerEmoji
+                                            ?.takeIf { it.isNotBlank() }
+                                            ?.let { "Sticker $it" }
+                                            ?: "Sticker",
+                                        contentScale = ContentScale.Fit,
+                                        modifier = Modifier
+                                            .fillMaxSize()
+                                            .testTag("media_sticker_image_${message.id}"),
+                                    )
+                                }
+
+                                else -> {
+                                    val fallbackEmoji = media.stickerEmoji?.takeIf { it.isNotBlank() } ?: "🎭"
+                                    Column(
+                                        horizontalAlignment = Alignment.CenterHorizontally,
+                                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                                    ) {
+                                        Text(
+                                            text = fallbackEmoji,
+                                            fontSize = 48.sp,
+                                        )
+                                        CircularProgressIndicator(
+                                            modifier = Modifier
+                                                .size(20.dp)
+                                                .testTag("media_sticker_loading_${message.id}"),
+                                            strokeWidth = 2.dp,
+                                        )
+                                    }
+                                }
                             }
                         }
 

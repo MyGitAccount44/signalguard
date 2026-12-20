@@ -11,6 +11,7 @@ import com.tgspamshield.domain.messaging.TelegramMediaKind
 import com.tgspamshield.domain.messaging.TelegramMessageReactor
 import com.tgspamshield.domain.messaging.TelegramReactionCount
 import com.tgspamshield.domain.messaging.TelegramReplyPreview
+import com.tgspamshield.domain.messaging.TelegramStickerFormat
 import com.tgspamshield.domain.model.ActionTaken
 import com.tgspamshield.domain.model.EnforcementMode
 import com.tgspamshield.domain.model.GroupAddEvent
@@ -3424,5 +3425,172 @@ class TdLibClientImplTest {
         val cached = client.getChatSummary(chatId)
         assertEquals(summary, cached)
         assertEquals(1, getChatCalls)
+    }
+
+    @Test
+    fun getChatMessagesMapsWebpWebmAndTgsStickersWithFormatEmojiAndThumbnail() = runTest {
+        val fakeRaw = FakeTdRawClient()
+        val alice = tdUser(id = 301L, firstName = "Alice")
+        val client = createClient(fakeRaw = fakeRaw)
+        bringClientToReady(client = client, fakeRaw = fakeRaw, contacts = listOf(alice))
+
+        val chatId = 301L
+        val webpMsg = tdMessage(
+            id = 1L,
+            chatId = chatId,
+            senderUserId = 301L,
+            date = 1_700_000_100,
+            content = TdApi.MessageSticker().apply {
+                sticker = TdApi.Sticker().apply {
+                    width = 512
+                    height = 512
+                    emoji = "😎"
+                    format = TdApi.StickerFormatWebp()
+                    sticker = tdFile(
+                        id = 6001,
+                        localPath = "/cache/sticker.webp",
+                        isDownloadingCompleted = true,
+                    )
+                    thumbnail = TdApi.Thumbnail().apply {
+                        file = tdFile(
+                            id = 6002,
+                            localPath = "/cache/sticker_thumb.webp",
+                            isDownloadingCompleted = true,
+                        )
+                    }
+                }
+            },
+        )
+        val webmMsg = tdMessage(
+            id = 2L,
+            chatId = chatId,
+            senderUserId = 301L,
+            date = 1_700_000_200,
+            content = TdApi.MessageSticker().apply {
+                sticker = TdApi.Sticker().apply {
+                    width = 512
+                    height = 384
+                    emoji = "🕺"
+                    format = TdApi.StickerFormatWebm()
+                    sticker = tdFile(
+                        id = 6003,
+                        localPath = "/cache/part.webm",
+                        isDownloadingActive = true,
+                        isDownloadingCompleted = false,
+                    )
+                    thumbnail = TdApi.Thumbnail().apply {
+                        file = tdFile(
+                            id = 6004,
+                            localPath = "/cache/webm_thumb.webp",
+                            isDownloadingCompleted = true,
+                        )
+                    }
+                }
+            },
+        )
+        val tgsDownloadedMsg = tdMessage(
+            id = 3L,
+            chatId = chatId,
+            senderUserId = 301L,
+            date = 1_700_000_300,
+            content = TdApi.MessageSticker().apply {
+                sticker = TdApi.Sticker().apply {
+                    width = 512
+                    height = 512
+                    emoji = "🚀"
+                    format = TdApi.StickerFormatTgs()
+                    sticker = tdFile(
+                        id = 6005,
+                        localPath = "/cache/anim.tgs",
+                        isDownloadingCompleted = true,
+                    )
+                    thumbnail = TdApi.Thumbnail().apply {
+                        file = tdFile(
+                            id = 6006,
+                            localPath = "/cache/tgs_thumb.webp",
+                            isDownloadingCompleted = true,
+                        )
+                    }
+                }
+            },
+        )
+        val tgsPendingMsg = tdMessage(
+            id = 4L,
+            chatId = chatId,
+            senderUserId = 301L,
+            date = 1_700_000_400,
+            content = TdApi.MessageSticker().apply {
+                sticker = TdApi.Sticker().apply {
+                    width = 512
+                    height = 512
+                    emoji = ""
+                    format = TdApi.StickerFormatTgs()
+                    sticker = tdFile(
+                        id = 6007,
+                        localPath = "",
+                        isDownloadingCompleted = false,
+                    )
+                    thumbnail = TdApi.Thumbnail().apply {
+                        file = tdFile(
+                            id = 6008,
+                            localPath = "",
+                            isDownloadingCompleted = false,
+                        )
+                    }
+                }
+            },
+        )
+
+        fakeRaw.registerHandler<TdApi.GetChatHistory> { query ->
+            if (query.fromMessageId == 0L) {
+                TdApi.Messages(4, arrayOf(tgsPendingMsg, tgsDownloadedMsg, webmMsg, webpMsg))
+            } else {
+                TdApi.Messages(0, emptyArray())
+            }
+        }
+
+        val messages = client.getChatMessages(chatId = chatId, limit = 20)
+        assertEquals(4, messages.size)
+
+        val webp = messages[0].media!!
+        assertEquals(TelegramMediaKind.STICKER, webp.kind)
+        assertEquals(TelegramStickerFormat.WEBP, webp.stickerFormat)
+        assertEquals("😎", webp.stickerEmoji)
+        assertEquals(6001, webp.fileId)
+        assertEquals("/cache/sticker.webp", webp.localPath)
+        assertEquals(6002, webp.thumbnailFileId)
+        assertEquals("/cache/sticker_thumb.webp", webp.thumbnailLocalPath)
+        assertEquals(512, webp.width)
+        assertEquals(512, webp.height)
+
+        val webm = messages[1].media!!
+        assertEquals(TelegramMediaKind.STICKER, webm.kind)
+        assertEquals(TelegramStickerFormat.WEBM, webm.stickerFormat)
+        assertEquals("🕺", webm.stickerEmoji)
+        assertEquals(6003, webm.fileId)
+        assertNull(webm.localPath)
+        assertTrue(webm.isDownloading)
+        assertEquals(6004, webm.thumbnailFileId)
+        assertEquals("/cache/webm_thumb.webp", webm.thumbnailLocalPath)
+        assertEquals(512, webm.width)
+        assertEquals(384, webm.height)
+
+        val tgsReady = messages[2].media!!
+        assertEquals(TelegramMediaKind.STICKER, tgsReady.kind)
+        assertEquals(TelegramStickerFormat.TGS, tgsReady.stickerFormat)
+        assertEquals("🚀", tgsReady.stickerEmoji)
+        assertEquals(6006, tgsReady.fileId)
+        assertEquals("/cache/tgs_thumb.webp", tgsReady.localPath)
+        assertEquals(6006, tgsReady.thumbnailFileId)
+        assertEquals("/cache/tgs_thumb.webp", tgsReady.thumbnailLocalPath)
+
+        val tgsPending = messages[3].media!!
+        assertEquals(TelegramMediaKind.STICKER, tgsPending.kind)
+        assertEquals(TelegramStickerFormat.TGS, tgsPending.stickerFormat)
+        assertNull(tgsPending.stickerEmoji)
+        assertEquals(6008, tgsPending.fileId)
+        assertNull(tgsPending.localPath)
+        assertEquals(6008, tgsPending.thumbnailFileId)
+        assertNull(tgsPending.thumbnailLocalPath)
     }
 }
