@@ -15,6 +15,9 @@ data class TelegramInlineResult(
     val description: String = "",
     val thumbnailLocalPath: String? = null,
     val thumbnailFileId: Int? = null,
+    val thumbnailIsMpeg4: Boolean = false,
+    val mediaFileId: Int? = null,
+    val mediaLocalPath: String? = null,
 )
 
 sealed class TelegramMentionQuery {
