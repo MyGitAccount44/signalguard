@@ -1,6 +1,9 @@
 package com.tgspamshield.ui.sms
 
 import android.Manifest
+import androidx.activity.OnBackPressedDispatcher
+import androidx.activity.compose.BackHandler
+import androidx.activity.compose.LocalOnBackPressedDispatcherOwner
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsEnabled
@@ -688,5 +691,88 @@ class SmsScreensTest {
             fakeStore.insertedOutgoing,
         )
         composeRule.onNodeWithText(expectedReaction).assertIsDisplayed()
+    }
+
+    @Test
+    @Config(qualifiers = "w411dp-h891dp")
+    fun smsThreadBackHandlerDismissesActionDialogForwardDialogAndMultiSelectBeforeNavigatingBack() {
+        val fakeStore = FakeSmsStore(
+            initialThreads = listOf(
+                SmsThreadSummary(
+                    threadId = 42L,
+                    address = "+15550100",
+                    displayName = "Alex Neighbor",
+                    snippet = "Hello SMS",
+                    dateEpochMs = 1_735_000_100_000L,
+                    unreadCount = 0,
+                ),
+            ),
+            initialMessages = mapOf(
+                42L to listOf(
+                    SmsMessageRecord(
+                        id = 1L,
+                        threadId = 42L,
+                        address = "+15550100",
+                        body = "Hello SMS",
+                        dateEpochMs = 1_735_000_100_000L,
+                        isIncoming = true,
+                        isRead = true,
+                    ),
+                ),
+            ),
+            initialDisplayNames = mapOf("+15550100" to "Alex Neighbor"),
+        )
+        val viewModel = SmsThreadViewModel(
+            smsStore = fakeStore,
+            initialThreadId = 42L,
+            initialAddress = "+15550100",
+        )
+
+        var backDispatcher: OnBackPressedDispatcher? = null
+        var backCalls = 0
+        composeRule.setContent {
+            backDispatcher = LocalOnBackPressedDispatcherOwner.current?.onBackPressedDispatcher
+            TgSpamShieldTheme {
+                BackHandler(enabled = true) {
+                    backCalls += 1
+                }
+                SmsThreadRoute(
+                    viewModel = viewModel,
+                    onBack = { backCalls += 1 },
+                )
+            }
+        }
+
+        // 1. Action dialog dismissed on Back
+        composeRule.onNodeWithTag("sms_message_1").performTouchInput { longClick() }
+        composeRule.onNodeWithTag("sms_message_action_dialog").assertIsDisplayed()
+
+        composeRule.runOnIdle { backDispatcher!!.onBackPressed() }
+        composeRule.waitForIdle()
+        assertEquals(0, composeRule.onAllNodesWithTag("sms_message_action_dialog").fetchSemanticsNodes().size)
+        assertEquals(0, backCalls)
+
+        // 2. Multi-select + Forward dialog: Back closes dialog first, then clears selection
+        composeRule.onNodeWithTag("sms_message_1").performTouchInput { longClick() }
+        composeRule.onNodeWithTag("btn_sms_select_more").performClick()
+        composeRule.onNodeWithTag("sms_thread_multiselect_bar").assertIsDisplayed()
+        composeRule.onNodeWithTag("btn_sms_multiselect_forward").performClick()
+        composeRule.onNodeWithTag("sms_forward_dialog").assertIsDisplayed()
+
+        composeRule.runOnIdle { backDispatcher!!.onBackPressed() }
+        composeRule.waitForIdle()
+        assertEquals(0, composeRule.onAllNodesWithTag("sms_forward_dialog").fetchSemanticsNodes().size)
+        composeRule.onNodeWithTag("sms_thread_multiselect_bar").assertIsDisplayed()
+        assertEquals(0, backCalls)
+
+        composeRule.runOnIdle { backDispatcher!!.onBackPressed() }
+        composeRule.waitForIdle()
+        assertEquals(0, composeRule.onAllNodesWithTag("sms_thread_multiselect_bar").fetchSemanticsNodes().size)
+        assertEquals(0, backCalls)
+
+        // 3. No active overlay or mode: normal back navigation fires
+        composeRule.runOnIdle { backDispatcher!!.onBackPressed() }
+        composeRule.waitForIdle()
+        assertEquals(1, backCalls)
     }
 }
