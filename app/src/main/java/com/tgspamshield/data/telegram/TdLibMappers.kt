@@ -2,6 +2,7 @@ package com.tgspamshield.data.telegram
 
 import com.tgspamshield.domain.messaging.TelegramChatKind
 import com.tgspamshield.domain.messaging.TelegramChatSummary
+import com.tgspamshield.domain.messaging.TelegramLinkPreview
 import com.tgspamshield.domain.messaging.TelegramMediaInfo
 import com.tgspamshield.domain.messaging.TelegramMediaKind
 import com.tgspamshield.domain.messaging.TelegramReactionCount
@@ -87,26 +88,61 @@ fun TdApi.Chat.toTelegramChatSummary(): TelegramChatSummary {
         lastMessageEpochMs = lastMessage?.date?.toLong()?.times(1000L) ?: 0L,
         unreadCount = unreadCount,
         isArchived = positions?.any { it?.list is TdApi.ChatListArchive } == true,
+        isMuted = (notificationSettings?.muteFor ?: 0) > 0,
+        avatarFileId = photo?.small?.id?.takeIf { it > 0 },
+        avatarLocalPath = photo?.small?.toLocalPathOrNull(),
     )
 }
 
-private fun TdApi.File.toLocalPathOrNull(): String? =
+internal fun TdApi.File.toLocalPathOrNull(): String? =
     local?.path?.takeIf { it.isNotBlank() && local.isDownloadingCompleted }
 
 private fun TdApi.File.isDownloadingNow(): Boolean =
     local?.isDownloadingActive == true
 
+private fun TdApi.Photo?.selectBestPhotoSize(): TdApi.PhotoSize? {
+    val validSizes = this?.sizes
+        ?.filterNotNull()
+        ?.filter { it.photo != null && it.photo.id > 0 }
+        .orEmpty()
+    val maxReasonablePixels = 1280L * 1280L
+    return validSizes
+        .filter { it.width.toLong() * it.height.toLong() <= maxReasonablePixels }
+        .maxByOrNull { it.width.toLong() * it.height.toLong() }
+        ?: validSizes.maxByOrNull { it.width.toLong() * it.height.toLong() }
+}
+
+fun TdApi.MessageContent?.extractLinkPreview(): TelegramLinkPreview? {
+    val textContent = this as? TdApi.MessageText ?: return null
+    val lp = textContent.linkPreview ?: return null
+    val url = lp.url?.takeIf { it.isNotBlank() } ?: return null
+    val thumbFile: TdApi.File? = when (val previewType = lp.type) {
+        is TdApi.LinkPreviewTypePhoto -> previewType.photo.selectBestPhotoSize()?.photo
+        is TdApi.LinkPreviewTypeArticle -> previewType.photo.selectBestPhotoSize()?.photo
+        is TdApi.LinkPreviewTypeVideo ->
+            previewType.cover.selectBestPhotoSize()?.photo
+                ?: previewType.video?.thumbnail?.file?.takeIf { it.id > 0 }
+        else -> null
+    }
+    val isVideo = lp.type is TdApi.LinkPreviewTypeVideo ||
+        lp.type is TdApi.LinkPreviewTypeExternalVideo ||
+        url.contains("youtube.com", ignoreCase = true) ||
+        url.contains("youtu.be", ignoreCase = true) ||
+        url.contains("vimeo.com", ignoreCase = true)
+    return TelegramLinkPreview(
+        url = url,
+        siteName = lp.siteName.orEmpty(),
+        title = lp.title.orEmpty(),
+        description = lp.description?.text.orEmpty(),
+        thumbnailFileId = thumbFile?.id?.takeIf { it > 0 },
+        thumbnailLocalPath = thumbFile?.toLocalPathOrNull(),
+        isVideo = isVideo,
+    )
+}
+
 fun TdApi.MessageContent?.extractMediaInfo(): TelegramMediaInfo? = when (this) {
     is TdApi.MessagePhoto -> {
-        val validSizes = photo?.sizes
-            ?.filterNotNull()
-            ?.filter { it.photo != null && it.photo.id > 0 }
-            .orEmpty()
-        val maxReasonablePixels = 1280L * 1280L
-        val chosen = validSizes
-            .filter { it.width.toLong() * it.height.toLong() <= maxReasonablePixels }
-            .maxByOrNull { it.width.toLong() * it.height.toLong() }
-            ?: validSizes.maxByOrNull { it.width.toLong() * it.height.toLong() }
+        val chosen = photo.selectBestPhotoSize()
         val file = chosen?.photo
         if (chosen == null || file == null || file.id <= 0) {
             null

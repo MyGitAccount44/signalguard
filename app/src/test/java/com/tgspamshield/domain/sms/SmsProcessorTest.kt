@@ -7,6 +7,7 @@ import com.tgspamshield.domain.model.EventType
 import com.tgspamshield.domain.model.ShieldSettings
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.test.runTest
@@ -72,12 +73,16 @@ class SmsProcessorTest {
         private val savedContacts: Set<String> = emptySet(),
         private val displayNames: Map<String, String> = emptyMap(),
         private val nextThreadId: Long = 42L,
+        private val threads: List<SmsThreadSummary> = emptyList(),
+        cachedThreadsInitial: List<SmsThreadSummary> = emptyList(),
     ) : SmsStore {
         data class InsertedCall(val sms: IncomingSms, val markSeen: Boolean)
 
+        override val cachedThreads: StateFlow<List<SmsThreadSummary>> = MutableStateFlow(cachedThreadsInitial)
         val insertedIncoming = mutableListOf<InsertedCall>()
         val systemBlockedAdded = mutableListOf<String>()
         val systemBlockedRemoved = mutableListOf<String>()
+        var getThreadsCalls: Int = 0
 
         override suspend fun insertIncoming(sms: IncomingSms, markSeen: Boolean): Long {
             insertedIncoming += InsertedCall(sms, markSeen)
@@ -85,7 +90,10 @@ class SmsProcessorTest {
         }
 
         override suspend fun insertOutgoing(address: String, body: String, timestampEpochMs: Long): Long? = null
-        override suspend fun getThreads(): List<SmsThreadSummary> = emptyList()
+        override suspend fun getThreads(): List<SmsThreadSummary> {
+            getThreadsCalls++
+            return threads
+        }
         override suspend fun getMessagesForThread(threadId: Long): List<SmsMessageRecord> = emptyList()
         override suspend fun markThreadRead(threadId: Long) {}
         override suspend fun deleteThread(threadId: Long) {}
@@ -134,10 +142,19 @@ class SmsProcessorTest {
         savedContacts: Set<String> = emptySet(),
         displayNames: Map<String, String> = emptyMap(),
         settings: ShieldSettings = ShieldSettings(smsProtectionEnabled = true, smsSkipSavedContacts = true),
+        nextThreadId: Long = 42L,
+        threads: List<SmsThreadSummary> = emptyList(),
+        cachedThreadsInitial: List<SmsThreadSummary> = emptyList(),
         val fixedNowMs: Long = 1_700_000_500_000L,
     ) {
         val ruleRepo = FakeSmsRuleRepository(rules, blockedSenders)
-        val smsStore = FakeSmsStore(savedContacts, displayNames)
+        val smsStore = FakeSmsStore(
+            savedContacts = savedContacts,
+            displayNames = displayNames,
+            nextThreadId = nextThreadId,
+            threads = threads,
+            cachedThreadsInitial = cachedThreadsInitial,
+        )
         val blockedEventRepo = InMemoryBlockedEventRepository()
         val settingsRepo = InMemorySettingsRepository(settings)
         val notifier = FakeIncomingSmsNotifier()
@@ -298,5 +315,73 @@ class SmsProcessorTest {
 
         assertFalse(h.ruleRepo.isSenderBlocked("5550100123"))
         assertEquals(listOf("(555) 010-0123"), h.smsStore.systemBlockedRemoved)
+    }
+
+    @Test
+    fun allowDecisionOnMutedThreadFromCachedThreadsMarksSeenAndSkipsNotifier() = runTest {
+        val thread = SmsThreadSummary(
+            threadId = 99L,
+            address = "(555) 010-9999",
+            displayName = "Muted Contact",
+            snippet = "Earlier",
+            dateEpochMs = 1_700_000_000_000L,
+            unreadCount = 0,
+        )
+        val h = TestHarness(
+            settings = ShieldSettings(
+                smsProtectionEnabled = true,
+                smsSkipSavedContacts = true,
+                mutedSmsThreadIds = setOf(99L),
+            ),
+            nextThreadId = 99L,
+            cachedThreadsInitial = listOf(thread),
+        )
+        val incoming = IncomingSms(
+            address = "+15550109999",
+            body = "Ping",
+            timestampEpochMs = 1_700_000_450_000L,
+        )
+
+        val decision = h.processor.process(incoming)
+
+        assertTrue(decision is SmsFilterDecision.Allow)
+        assertEquals(0, h.smsStore.getThreadsCalls)
+        assertEquals(listOf(FakeSmsStore.InsertedCall(incoming, markSeen = true)), h.smsStore.insertedIncoming)
+        assertTrue(h.notifier.notifications.isEmpty())
+    }
+
+    @Test
+    fun allowDecisionOnMutedThreadFallsBackToGetThreadsAndPostInsertThreadId() = runTest {
+        val thread = SmsThreadSummary(
+            threadId = 77L,
+            address = "+15550107777",
+            displayName = "Muted Thread",
+            snippet = "Prev",
+            dateEpochMs = 1_700_000_000_000L,
+            unreadCount = 0,
+        )
+        val h = TestHarness(
+            settings = ShieldSettings(
+                smsProtectionEnabled = true,
+                smsSkipSavedContacts = true,
+                mutedSmsThreadIds = setOf(77L, 88L),
+            ),
+            nextThreadId = 88L,
+            threads = listOf(thread),
+            cachedThreadsInitial = emptyList(),
+        )
+        val incoming = IncomingSms(
+            address = "+15550108888",
+            body = "Hello",
+            timestampEpochMs = 1_700_000_460_000L,
+        )
+
+        val decision = h.processor.process(incoming)
+
+        assertTrue(decision is SmsFilterDecision.Allow)
+        assertEquals(1, h.smsStore.getThreadsCalls)
+        // Not preMuted because address wasn't in threads, so markSeen = false, but threadId 88L is muted so notifier skipped
+        assertEquals(listOf(FakeSmsStore.InsertedCall(incoming, markSeen = false)), h.smsStore.insertedIncoming)
+        assertTrue(h.notifier.notifications.isEmpty())
     }
 }
