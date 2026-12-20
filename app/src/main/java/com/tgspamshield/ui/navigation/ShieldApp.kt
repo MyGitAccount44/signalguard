@@ -479,6 +479,7 @@ private fun MainShell(
                         initialThreadId = threadId,
                         initialAddress = address,
                         initialDraft = draft,
+                        settingsRepository = container.settingsRepository,
                     ),
                 )
                 SmsThreadRoute(

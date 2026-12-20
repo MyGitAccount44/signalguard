@@ -3,6 +3,7 @@ package com.tgspamshield.ui.sms
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
+import com.tgspamshield.domain.repository.SettingsRepository
 import com.tgspamshield.domain.sms.SmsMessageRecord
 import com.tgspamshield.domain.sms.SmsStore
 import kotlinx.coroutines.CancellationException
@@ -21,6 +22,10 @@ data class SmsThreadUiState(
     val isLoading: Boolean = false,
     val isSending: Boolean = false,
     val errorMessage: String? = null,
+    val defaultReactionEmoji: String = "❤️",
+    val selectedMessageIds: Set<Long> = emptySet(),
+    val actionMenuMessage: SmsMessageRecord? = null,
+    val showForwardDialogForText: String? = null,
 )
 
 class SmsThreadViewModel(
@@ -29,6 +34,7 @@ class SmsThreadViewModel(
     initialAddress: String,
     initialDraft: String = "",
     private val nowEpochMs: () -> Long = { System.currentTimeMillis() },
+    private val settingsRepository: SettingsRepository? = null,
 ) : ViewModel() {
 
     private val _uiState = MutableStateFlow(
@@ -36,11 +42,21 @@ class SmsThreadViewModel(
             threadId = initialThreadId,
             address = initialAddress,
             draft = initialDraft,
+            defaultReactionEmoji = settingsRepository?.settings?.value?.defaultReactionEmoji
+                ?.ifBlank { "❤️" } ?: "❤️",
         ),
     )
     val uiState: StateFlow<SmsThreadUiState> = _uiState.asStateFlow()
 
     init {
+        if (settingsRepository != null) {
+            viewModelScope.launch {
+                settingsRepository.settings.collect { settings ->
+                    val emoji = settings.defaultReactionEmoji.ifBlank { "❤️" }
+                    _uiState.update { it.copy(defaultReactionEmoji = emoji) }
+                }
+            }
+        }
         if (initialAddress.isNotBlank()) {
             viewModelScope.launch {
                 try {
@@ -195,6 +211,159 @@ class SmsThreadViewModel(
         }
     }
 
+    fun enterSelectionMode(messageId: Long) {
+        _uiState.update {
+            it.copy(
+                selectedMessageIds = setOf(messageId),
+                actionMenuMessage = null,
+            )
+        }
+    }
+
+    fun toggleMessageSelection(messageId: Long) {
+        _uiState.update { current ->
+            val updated = if (messageId in current.selectedMessageIds) {
+                current.selectedMessageIds - messageId
+            } else {
+                current.selectedMessageIds + messageId
+            }
+            current.copy(selectedMessageIds = updated)
+        }
+    }
+
+    fun clearSelection() {
+        _uiState.update { it.copy(selectedMessageIds = emptySet()) }
+    }
+
+    fun openMessageActions(message: SmsMessageRecord) {
+        _uiState.update { it.copy(actionMenuMessage = message) }
+    }
+
+    fun closeMessageActions() {
+        _uiState.update { it.copy(actionMenuMessage = null) }
+    }
+
+    fun requestForward(texts: List<String>) {
+        val joined = texts.filter { it.isNotBlank() }.joinToString("\n")
+        _uiState.update {
+            it.copy(
+                actionMenuMessage = null,
+                showForwardDialogForText = joined.ifBlank { null },
+            )
+        }
+    }
+
+    fun dismissForwardDialog() {
+        _uiState.update { it.copy(showForwardDialogForText = null) }
+    }
+
+    fun confirmForward(recipientAddress: String) {
+        val target = recipientAddress.trim()
+        val body = _uiState.value.showForwardDialogForText?.trim().orEmpty()
+        if (target.isBlank() || body.isBlank()) return
+
+        _uiState.update {
+            it.copy(
+                showForwardDialogForText = null,
+                selectedMessageIds = emptySet(),
+                errorMessage = null,
+            )
+        }
+        viewModelScope.launch {
+            try {
+                val sent = smsStore.sendSms(target, body)
+                if (!sent) {
+                    _uiState.update {
+                        it.copy(errorMessage = "Failed to forward SMS. Check signal and SMS permissions.")
+                    }
+                    return@launch
+                }
+                val insertedThreadId = smsStore.insertOutgoing(target, body, nowEpochMs())
+                val currentThreadId = _uiState.value.threadId
+                if (currentThreadId > 0L && insertedThreadId == currentThreadId) {
+                    loadMessages(markRead = false)
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (t: Throwable) {
+                _uiState.update {
+                    it.copy(errorMessage = t.message ?: "Failed to forward SMS.")
+                }
+            }
+        }
+    }
+
+    fun deleteMessage(messageId: Long) {
+        _uiState.update { it.copy(actionMenuMessage = null, errorMessage = null) }
+        viewModelScope.launch {
+            try {
+                smsStore.deleteMessage(messageId)
+                loadMessages(markRead = false)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (t: Throwable) {
+                _uiState.update {
+                    it.copy(errorMessage = t.message ?: "Failed to delete message.")
+                }
+            }
+        }
+    }
+
+    fun deleteSelectedMessages() {
+        val idsToDelete = _uiState.value.selectedMessageIds.toList()
+        if (idsToDelete.isEmpty()) return
+        _uiState.update { it.copy(selectedMessageIds = emptySet(), errorMessage = null) }
+        viewModelScope.launch {
+            try {
+                idsToDelete.forEach { id ->
+                    smsStore.deleteMessage(id)
+                }
+                loadMessages(markRead = false)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (t: Throwable) {
+                _uiState.update {
+                    it.copy(errorMessage = t.message ?: "Failed to delete selected messages.")
+                }
+            }
+        }
+    }
+
+    fun sendReaction(
+        message: SmsMessageRecord,
+        emoji: String = _uiState.value.defaultReactionEmoji.ifBlank { "❤️" },
+    ) {
+        val effectiveEmoji = emoji.ifBlank { "❤️" }
+        val address = _uiState.value.address.trim().ifBlank { message.address.trim() }
+        _uiState.update { it.copy(actionMenuMessage = null, errorMessage = null) }
+        if (address.isBlank()) return
+
+        val reactionText = "$effectiveEmoji \"${message.body.take(40)}\""
+        viewModelScope.launch {
+            try {
+                val sent = smsStore.sendSms(address, reactionText)
+                if (!sent) {
+                    _uiState.update {
+                        it.copy(errorMessage = "Failed to send reaction SMS. Check signal and SMS permissions.")
+                    }
+                    return@launch
+                }
+                val insertedThreadId = smsStore.insertOutgoing(address, reactionText, nowEpochMs())
+                val currentThreadId = _uiState.value.threadId
+                if (currentThreadId <= 0L && insertedThreadId != null && insertedThreadId > 0L) {
+                    _uiState.update { it.copy(threadId = insertedThreadId) }
+                }
+                loadMessages(markRead = false)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (t: Throwable) {
+                _uiState.update {
+                    it.copy(errorMessage = t.message ?: "Failed to send reaction.")
+                }
+            }
+        }
+    }
+
     fun dismissError() {
         _uiState.update { it.copy(errorMessage = null) }
     }
@@ -205,6 +374,7 @@ class SmsThreadViewModel(
             initialThreadId: Long,
             initialAddress: String,
             initialDraft: String = "",
+            settingsRepository: SettingsRepository? = null,
         ): ViewModelProvider.Factory = object : ViewModelProvider.Factory {
             @Suppress("UNCHECKED_CAST")
             override fun <T : ViewModel> create(modelClass: Class<T>): T {
@@ -216,6 +386,7 @@ class SmsThreadViewModel(
                     initialThreadId = initialThreadId,
                     initialAddress = initialAddress,
                     initialDraft = initialDraft,
+                    settingsRepository = settingsRepository,
                 ) as T
             }
         }

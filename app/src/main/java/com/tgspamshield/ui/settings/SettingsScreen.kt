@@ -9,6 +9,8 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -28,6 +30,7 @@ import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -157,9 +160,13 @@ fun SettingsRoute(
         onRequestBatteryExemption = {
             BatteryOptimizationHelper.requestExemption(context)
         },
+        onDefaultReactionEmojiChange = viewModel::setDefaultReactionEmoji,
     )
 }
 
+private val DEFAULT_REACTION_EMOJIS = listOf("❤️", "👍", "😂", "🔥", "😮", "👏", "🙏")
+
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun SettingsContent(
     uiState: SettingsUiState,
@@ -184,6 +191,7 @@ fun SettingsContent(
     onOpenBlockedSmsSenders: () -> Unit = {},
     isBatteryExempt: Boolean = true,
     onRequestBatteryExemption: () -> Unit = {},
+    onDefaultReactionEmojiChange: (String) -> Unit = {},
 ) {
     Column(
         modifier = modifier
@@ -242,6 +250,36 @@ fun SettingsContent(
                 onCheckedChange = onUnifiedInboxEnabledChange,
                 switchTestTag = "switch_unified_inbox",
             )
+        }
+
+        SettingsSectionCard(
+            title = "Double-Tap Reaction",
+            modifier = Modifier.testTag("settings_default_reaction_card"),
+        ) {
+            Text(
+                text = "Emoji sent when you double-tap a message in Telegram or SMS.",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            Spacer(modifier = Modifier.height(10.dp))
+            FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                DEFAULT_REACTION_EMOJIS.forEach { emoji ->
+                    FilterChip(
+                        selected = uiState.settings.defaultReactionEmoji == emoji,
+                        onClick = { onDefaultReactionEmojiChange(emoji) },
+                        label = {
+                            Text(
+                                text = emoji,
+                                style = MaterialTheme.typography.titleMedium,
+                            )
+                        },
+                        modifier = Modifier.testTag("chip_default_reaction_$emoji"),
+                    )
+                }
+            }
         }
 
         SettingsSectionCard(title = "App & Diagnostics") {
@@ -728,9 +766,10 @@ private fun BatteryOptimizationRow(
 @Composable
 private fun SettingsSectionCard(
     title: String,
+    modifier: Modifier = Modifier,
     content: @Composable ColumnScope.() -> Unit,
 ) {
-    OutlinedCard(modifier = Modifier.fillMaxWidth()) {
+    OutlinedCard(modifier = modifier.fillMaxWidth()) {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
