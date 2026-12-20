@@ -1,7 +1,10 @@
 package com.tgspamshield.domain.repository
 
+import com.tgspamshield.domain.model.AppColorTheme
+import com.tgspamshield.domain.model.ChatBackgroundPattern
 import com.tgspamshield.domain.model.EnforcementMode
 import com.tgspamshield.domain.model.ShieldSettings
+import com.tgspamshield.domain.model.ThemeMode
 import kotlinx.coroutines.flow.StateFlow
 
 interface SettingsRepository {
@@ -21,6 +24,11 @@ interface SettingsRepository {
     suspend fun setUnifiedInboxEnabled(enabled: Boolean)
     suspend fun setDefaultReactionEmoji(emoji: String)
     suspend fun setSmsThreadMuted(threadId: Long, muted: Boolean)
+    suspend fun setColorTheme(theme: AppColorTheme)
+    suspend fun setThemeMode(mode: ThemeMode)
+    suspend fun setMessageTextSizeSp(sizeSp: Int)
+    suspend fun setMessageCornerRadiusDp(radiusDp: Int)
+    suspend fun setChatBackgroundPattern(pattern: ChatBackgroundPattern)
     suspend fun updateSettings(transform: (ShieldSettings) -> ShieldSettings)
 }
 

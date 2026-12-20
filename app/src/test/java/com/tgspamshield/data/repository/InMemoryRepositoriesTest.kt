@@ -2,10 +2,17 @@ package com.tgspamshield.data.repository
 
 import com.tgspamshield.domain.model.ActionTaken
 import com.tgspamshield.domain.model.AllowedUser
+import com.tgspamshield.domain.model.AppColorTheme
 import com.tgspamshield.domain.model.BlockedEvent
+import com.tgspamshield.domain.model.ChatBackgroundPattern
 import com.tgspamshield.domain.model.EnforcementMode
 import com.tgspamshield.domain.model.EventType
+import com.tgspamshield.domain.model.MAX_MESSAGE_CORNER_DP
+import com.tgspamshield.domain.model.MAX_MESSAGE_TEXT_SIZE_SP
+import com.tgspamshield.domain.model.MIN_MESSAGE_CORNER_DP
+import com.tgspamshield.domain.model.MIN_MESSAGE_TEXT_SIZE_SP
 import com.tgspamshield.domain.model.ShieldSettings
+import com.tgspamshield.domain.model.ThemeMode
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
@@ -76,6 +83,34 @@ class InMemoryRepositoriesTest {
         repo.updateSettings { it.copy(enforcementMode = EnforcementMode.SHADOW, protectionEnabled = true) }
         assertTrue(repo.getSettings().protectionEnabled)
         assertEquals(EnforcementMode.SHADOW, repo.getSettings().enforcementMode)
+    }
+
+    @Test
+    fun settingsRepositoryUpdatesAndClampsChatAppearance() = runTest {
+        val repo = InMemorySettingsRepository()
+
+        repo.setColorTheme(AppColorTheme.EMERALD_MATRIX)
+        repo.setThemeMode(ThemeMode.DARK)
+        repo.setMessageTextSizeSp(18)
+        repo.setMessageCornerRadiusDp(12)
+        repo.setChatBackgroundPattern(ChatBackgroundPattern.SUBTLE_DOTS)
+
+        val current = repo.getSettings()
+        assertEquals(AppColorTheme.EMERALD_MATRIX, current.colorTheme)
+        assertEquals(ThemeMode.DARK, current.themeMode)
+        assertEquals(18, current.messageTextSizeSp)
+        assertEquals(12, current.messageCornerRadiusDp)
+        assertEquals(ChatBackgroundPattern.SUBTLE_DOTS, current.chatBackgroundPattern)
+
+        repo.setMessageTextSizeSp(2)
+        repo.setMessageCornerRadiusDp(1)
+        assertEquals(MIN_MESSAGE_TEXT_SIZE_SP, repo.getSettings().messageTextSizeSp)
+        assertEquals(MIN_MESSAGE_CORNER_DP, repo.getSettings().messageCornerRadiusDp)
+
+        repo.setMessageTextSizeSp(99)
+        repo.setMessageCornerRadiusDp(99)
+        assertEquals(MAX_MESSAGE_TEXT_SIZE_SP, repo.getSettings().messageTextSizeSp)
+        assertEquals(MAX_MESSAGE_CORNER_DP, repo.getSettings().messageCornerRadiusDp)
     }
 
     @Test

@@ -3,10 +3,20 @@ package com.tgspamshield.data.local
 import android.content.Context
 import androidx.datastore.preferences.core.PreferenceDataStoreFactory
 import androidx.datastore.preferences.core.edit
+import androidx.datastore.preferences.core.intPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.test.core.app.ApplicationProvider
+import com.tgspamshield.domain.model.AppColorTheme
+import com.tgspamshield.domain.model.ChatBackgroundPattern
+import com.tgspamshield.domain.model.DEFAULT_MESSAGE_CORNER_DP
+import com.tgspamshield.domain.model.DEFAULT_MESSAGE_TEXT_SIZE_SP
 import com.tgspamshield.domain.model.EnforcementMode
+import com.tgspamshield.domain.model.MAX_MESSAGE_CORNER_DP
+import com.tgspamshield.domain.model.MAX_MESSAGE_TEXT_SIZE_SP
+import com.tgspamshield.domain.model.MIN_MESSAGE_CORNER_DP
+import com.tgspamshield.domain.model.MIN_MESSAGE_TEXT_SIZE_SP
 import com.tgspamshield.domain.model.ShieldSettings
+import com.tgspamshield.domain.model.ThemeMode
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.SupervisorJob
@@ -69,6 +79,11 @@ class SettingsStoreTest {
         assertFalse(settings.unifiedInboxEnabled)
         assertEquals("❤️", settings.defaultReactionEmoji)
         assertTrue(settings.mutedSmsThreadIds.isEmpty())
+        assertEquals(AppColorTheme.MIDNIGHT_CYBER, settings.colorTheme)
+        assertEquals(ThemeMode.SYSTEM, settings.themeMode)
+        assertEquals(DEFAULT_MESSAGE_TEXT_SIZE_SP, settings.messageTextSizeSp)
+        assertEquals(DEFAULT_MESSAGE_CORNER_DP, settings.messageCornerRadiusDp)
+        assertEquals(ChatBackgroundPattern.NONE, settings.chatBackgroundPattern)
         assertEquals(settings, store.settings.value)
         assertEquals(ShieldSettings(), settings)
     }
@@ -385,5 +400,108 @@ class SettingsStoreTest {
         val dataStore3 = PreferenceDataStoreFactory.create(scope = scope3) { prefsFile }
         val store3 = SettingsStore(dataStore = dataStore3, scope = scope3)
         assertEquals(setOf(202L), store3.getSettings().mutedSmsThreadIds)
+    }
+
+    @Test
+    fun chatAppearanceFieldsPersistRoundTripAndClamp() = runTest {
+        val prefsFile = newTempPrefsFile()
+        val scope1 = CoroutineScope(
+            backgroundScope.coroutineContext + SupervisorJob(backgroundScope.coroutineContext.job),
+        )
+        val dataStore1 = PreferenceDataStoreFactory.create(scope = scope1) { prefsFile }
+        val store1 = SettingsStore(dataStore = dataStore1, scope = scope1)
+
+        store1.setColorTheme(AppColorTheme.SUNSET_VIOLET)
+        store1.setThemeMode(ThemeMode.DARK)
+        store1.setMessageTextSizeSp(19)
+        store1.setMessageCornerRadiusDp(10)
+        store1.setChatBackgroundPattern(ChatBackgroundPattern.CYBER_GRID)
+
+        val updated1 = store1.getSettings()
+        assertEquals(AppColorTheme.SUNSET_VIOLET, updated1.colorTheme)
+        assertEquals(ThemeMode.DARK, updated1.themeMode)
+        assertEquals(19, updated1.messageTextSizeSp)
+        assertEquals(10, updated1.messageCornerRadiusDp)
+        assertEquals(ChatBackgroundPattern.CYBER_GRID, updated1.chatBackgroundPattern)
+        assertEquals(updated1, store1.settings.value)
+
+        // Clamping below min
+        store1.setMessageTextSizeSp(4)
+        store1.setMessageCornerRadiusDp(1)
+        assertEquals(MIN_MESSAGE_TEXT_SIZE_SP, store1.getSettings().messageTextSizeSp)
+        assertEquals(MIN_MESSAGE_CORNER_DP, store1.getSettings().messageCornerRadiusDp)
+
+        // Clamping above max
+        store1.setMessageTextSizeSp(40)
+        store1.setMessageCornerRadiusDp(50)
+        assertEquals(MAX_MESSAGE_TEXT_SIZE_SP, store1.getSettings().messageTextSizeSp)
+        assertEquals(MAX_MESSAGE_CORNER_DP, store1.getSettings().messageCornerRadiusDp)
+
+        scope1.coroutineContext.job.cancelAndJoin()
+
+        val scope2 = CoroutineScope(
+            backgroundScope.coroutineContext + SupervisorJob(backgroundScope.coroutineContext.job),
+        )
+        val dataStore2 = PreferenceDataStoreFactory.create(scope = scope2) { prefsFile }
+        val store2 = SettingsStore(dataStore = dataStore2, scope = scope2)
+        val reopened = store2.getSettings()
+
+        assertEquals(AppColorTheme.SUNSET_VIOLET, reopened.colorTheme)
+        assertEquals(ThemeMode.DARK, reopened.themeMode)
+        assertEquals(MAX_MESSAGE_TEXT_SIZE_SP, reopened.messageTextSizeSp)
+        assertEquals(MAX_MESSAGE_CORNER_DP, reopened.messageCornerRadiusDp)
+        assertEquals(ChatBackgroundPattern.CYBER_GRID, reopened.chatBackgroundPattern)
+
+        // updateSettings also clamps & persists
+        store2.updateSettings { current ->
+            current.copy(
+                colorTheme = AppColorTheme.AMOLED_BLACK,
+                themeMode = ThemeMode.LIGHT,
+                messageTextSizeSp = 1,
+                messageCornerRadiusDp = 99,
+                chatBackgroundPattern = ChatBackgroundPattern.TELEGRAM_DOODLES,
+            )
+        }
+        assertEquals(MIN_MESSAGE_TEXT_SIZE_SP, store2.settings.value.messageTextSizeSp)
+        assertEquals(MAX_MESSAGE_CORNER_DP, store2.settings.value.messageCornerRadiusDp)
+
+        scope2.coroutineContext.job.cancelAndJoin()
+
+        val scope3 = CoroutineScope(
+            backgroundScope.coroutineContext + SupervisorJob(backgroundScope.coroutineContext.job),
+        )
+        val dataStore3 = PreferenceDataStoreFactory.create(scope = scope3) { prefsFile }
+        val store3 = SettingsStore(dataStore = dataStore3, scope = scope3)
+        val reopened3 = store3.getSettings()
+        assertEquals(AppColorTheme.AMOLED_BLACK, reopened3.colorTheme)
+        assertEquals(ThemeMode.LIGHT, reopened3.themeMode)
+        assertEquals(MIN_MESSAGE_TEXT_SIZE_SP, reopened3.messageTextSizeSp)
+        assertEquals(MAX_MESSAGE_CORNER_DP, reopened3.messageCornerRadiusDp)
+        assertEquals(ChatBackgroundPattern.TELEGRAM_DOODLES, reopened3.chatBackgroundPattern)
+    }
+
+    @Test
+    fun corruptedAppearanceValuesFallBackAndClampOnRead() = runTest {
+        val prefsFile = newTempPrefsFile()
+        val dataStore = PreferenceDataStoreFactory.create(scope = backgroundScope) { prefsFile }
+
+        dataStore.edit { prefs ->
+            prefs[stringPreferencesKey("color_theme")] = "NON_EXISTENT_THEME"
+            prefs[stringPreferencesKey("theme_mode")] = "BROKEN_MODE"
+            prefs[intPreferencesKey("message_text_size_sp")] = 99
+            prefs[intPreferencesKey("message_corner_radius_dp")] = -3
+            prefs[stringPreferencesKey("chat_background_pattern")] = "INVALID_PATTERN"
+        }
+
+        val store = SettingsStore(dataStore = dataStore, scope = backgroundScope)
+        val settings = store.getSettings()
+        advanceUntilIdle()
+
+        assertEquals(AppColorTheme.MIDNIGHT_CYBER, settings.colorTheme)
+        assertEquals(ThemeMode.SYSTEM, settings.themeMode)
+        assertEquals(MAX_MESSAGE_TEXT_SIZE_SP, settings.messageTextSizeSp)
+        assertEquals(MIN_MESSAGE_CORNER_DP, settings.messageCornerRadiusDp)
+        assertEquals(ChatBackgroundPattern.NONE, settings.chatBackgroundPattern)
+        assertEquals(settings, store.settings.value)
     }
 }

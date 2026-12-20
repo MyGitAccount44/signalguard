@@ -39,6 +39,7 @@
 | M20: Phase 4B UI — Channel Icons, Real Avatars, Instant Cached Inbox, Multi-Select & Compose FABs | `milestone-20-p4-inbox` | PR Open | Pending Lead | Pending |
 | M21: Phase 4C Final — Rich Chat Actions, Multi-Select, Double-Tap Reaction & Link Previews (v0.6.0) | `milestone-21-p4-chat` | PR Open | Pending Lead | Pending |
 | M22: Phase 5 Fixes & Mentions — Dynamic Reactions, BackHandler/Insets & `@` Mentions/Inline Bots | `milestone-22-p5-fixes-mentions` | PR Open | Pending Lead (`300/300` tests, `0` lint errors) | Pending |
+| M23: Phase 5B Final — Telegram-Style Themes & Chat Appearance, `v0.7.0`, `versionCode = 9` | `milestone-23-themes-appearance` | PR Open | Pending Lead (`313/313` tests, `0` lint errors) | Pending |
 
 ## Ticket Board
 | ID | GH Issue / PR | Milestone | Tier | Role | Summary | Status |
@@ -105,6 +106,10 @@
 | `T-2202` | `#233` / `PR #236` | M22 | `flash` | `dev_worker` | Fix Android Back Button in Telegram Chat + Double-Keyboard Inset Gap | DONE (Merged `PR #236`) |
 | `T-2203` | `#234` / `PR #238` | M22 | `flash` | `dev_worker` | Telegram `@` Mentions & Inline Bots (`@gif`, `@pic`, `@vid`, `@<bot>`) | DONE (Merged `PR #238`) |
 | `T-2204` | `#235` / `Pending` | M22 | `flash` | `qa_worker` | Mandatory QA & Audit: M22 edge-case tests (`+4`), `TICKETS.md`, invariant audit & Gradle QA (`300/300` tests, `0` lint errors, `assembleDebug`/`lintDebug` PASS, all invariants PASS) | DONE |
+| `T-2301` | `#243` / `PR #247` | M23 | `flash` | `dev_worker` | Chat Appearance Domain Models, DataStore Persistence & `v0.7.0` Version Bump (`versionCode = 9`) | DONE (Merged `PR #247`) |
+| `T-2302` | `#244` / `PR #248` | M23 | `flash` | `dev_worker` | Dynamic `TgSpamShieldTheme`, `LocalChatAppearance`, `ChatWallpaperBackground` & Chat Wiring | DONE (Merged `PR #248`) |
+| `T-2303` | `#245` / `PR #249` | M23 | `flash` | `dev_worker` | Telegram-Style `AppearanceSettingsScreen` & Settings Navigation | DONE (Merged `PR #249`) |
+| `T-2304` | `#246` / `Pending` | M23 | `flash` | `qa_worker` | Mandatory QA & Audit: `TICKETS.md`, invariant audit & Gradle QA (`313/313` tests, `0` lint errors, `assembleDebug`/`lintDebug` PASS, all invariants PASS) | DONE |
 
 ## Bug Tracker (`BUG-*` synced with GitHub Issues)
 | Bug ID | GH Issue | Milestone | Found By | Summary | Status |

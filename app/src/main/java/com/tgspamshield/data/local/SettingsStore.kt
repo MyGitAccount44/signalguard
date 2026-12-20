@@ -8,11 +8,19 @@ import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.emptyPreferences
+import androidx.datastore.preferences.core.intPreferencesKey
 import androidx.datastore.preferences.core.longPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.core.stringSetPreferencesKey
+import com.tgspamshield.domain.model.AppColorTheme
+import com.tgspamshield.domain.model.ChatBackgroundPattern
+import com.tgspamshield.domain.model.DEFAULT_MESSAGE_CORNER_DP
+import com.tgspamshield.domain.model.DEFAULT_MESSAGE_TEXT_SIZE_SP
 import com.tgspamshield.domain.model.EnforcementMode
 import com.tgspamshield.domain.model.ShieldSettings
+import com.tgspamshield.domain.model.ThemeMode
+import com.tgspamshield.domain.model.clampMessageCornerRadiusDp
+import com.tgspamshield.domain.model.clampMessageTextSizeSp
 import com.tgspamshield.domain.repository.SettingsRepository
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -171,12 +179,47 @@ class SettingsStore(
         }
     }
 
+    override suspend fun setColorTheme(theme: AppColorTheme) {
+        dataStore.edit { prefs ->
+            prefs[KEY_COLOR_THEME] = theme.name
+            _settings.value = prefs.toShieldSettings()
+        }
+    }
+
+    override suspend fun setThemeMode(mode: ThemeMode) {
+        dataStore.edit { prefs ->
+            prefs[KEY_THEME_MODE] = mode.name
+            _settings.value = prefs.toShieldSettings()
+        }
+    }
+
+    override suspend fun setMessageTextSizeSp(sizeSp: Int) {
+        dataStore.edit { prefs ->
+            prefs[KEY_MESSAGE_TEXT_SIZE_SP] = clampMessageTextSizeSp(sizeSp)
+            _settings.value = prefs.toShieldSettings()
+        }
+    }
+
+    override suspend fun setMessageCornerRadiusDp(radiusDp: Int) {
+        dataStore.edit { prefs ->
+            prefs[KEY_MESSAGE_CORNER_RADIUS_DP] = clampMessageCornerRadiusDp(radiusDp)
+            _settings.value = prefs.toShieldSettings()
+        }
+    }
+
+    override suspend fun setChatBackgroundPattern(pattern: ChatBackgroundPattern) {
+        dataStore.edit { prefs ->
+            prefs[KEY_CHAT_BACKGROUND_PATTERN] = pattern.name
+            _settings.value = prefs.toShieldSettings()
+        }
+    }
+
     override suspend fun updateSettings(transform: (ShieldSettings) -> ShieldSettings) {
         dataStore.edit { prefs ->
             val current = prefs.toShieldSettings()
             val updated = transform(current)
             prefs.writeShieldSettings(updated)
-            _settings.value = updated
+            _settings.value = prefs.toShieldSettings()
         }
     }
 
@@ -200,6 +243,15 @@ class SettingsStore(
             unifiedInboxEnabled = this[KEY_UNIFIED_INBOX_ENABLED] ?: false,
             defaultReactionEmoji = this[KEY_DEFAULT_REACTION_EMOJI]?.takeIf { it.isNotBlank() } ?: "❤️",
             mutedSmsThreadIds = this[KEY_MUTED_SMS_THREAD_IDS]?.mapNotNull { it.toLongOrNull() }?.toSet() ?: emptySet(),
+            colorTheme = AppColorTheme.fromName(this[KEY_COLOR_THEME]),
+            themeMode = ThemeMode.fromName(this[KEY_THEME_MODE]),
+            messageTextSizeSp = clampMessageTextSizeSp(
+                this[KEY_MESSAGE_TEXT_SIZE_SP] ?: DEFAULT_MESSAGE_TEXT_SIZE_SP,
+            ),
+            messageCornerRadiusDp = clampMessageCornerRadiusDp(
+                this[KEY_MESSAGE_CORNER_RADIUS_DP] ?: DEFAULT_MESSAGE_CORNER_DP,
+            ),
+            chatBackgroundPattern = ChatBackgroundPattern.fromName(this[KEY_CHAT_BACKGROUND_PATTERN]),
         )
     }
 
@@ -218,6 +270,11 @@ class SettingsStore(
         this[KEY_UNIFIED_INBOX_ENABLED] = settings.unifiedInboxEnabled
         this[KEY_DEFAULT_REACTION_EMOJI] = settings.defaultReactionEmoji.ifBlank { "❤️" }
         this[KEY_MUTED_SMS_THREAD_IDS] = settings.mutedSmsThreadIds.map { it.toString() }.toSet()
+        this[KEY_COLOR_THEME] = settings.colorTheme.name
+        this[KEY_THEME_MODE] = settings.themeMode.name
+        this[KEY_MESSAGE_TEXT_SIZE_SP] = clampMessageTextSizeSp(settings.messageTextSizeSp)
+        this[KEY_MESSAGE_CORNER_RADIUS_DP] = clampMessageCornerRadiusDp(settings.messageCornerRadiusDp)
+        this[KEY_CHAT_BACKGROUND_PATTERN] = settings.chatBackgroundPattern.name
     }
 
 
@@ -238,6 +295,11 @@ class SettingsStore(
         private val KEY_UNIFIED_INBOX_ENABLED = booleanPreferencesKey("unified_inbox_enabled")
         private val KEY_DEFAULT_REACTION_EMOJI = stringPreferencesKey("default_reaction_emoji")
         private val KEY_MUTED_SMS_THREAD_IDS = stringSetPreferencesKey("muted_sms_thread_ids")
+        private val KEY_COLOR_THEME = stringPreferencesKey("color_theme")
+        private val KEY_THEME_MODE = stringPreferencesKey("theme_mode")
+        private val KEY_MESSAGE_TEXT_SIZE_SP = intPreferencesKey("message_text_size_sp")
+        private val KEY_MESSAGE_CORNER_RADIUS_DP = intPreferencesKey("message_corner_radius_dp")
+        private val KEY_CHAT_BACKGROUND_PATTERN = stringPreferencesKey("chat_background_pattern")
 
         private val dataStoreCache = ConcurrentHashMap<String, DataStore<Preferences>>()
 

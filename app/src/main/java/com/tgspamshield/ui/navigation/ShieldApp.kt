@@ -52,6 +52,8 @@ import com.tgspamshield.ui.inbox.UnifiedInboxRoute
 import com.tgspamshield.ui.inbox.UnifiedInboxViewModel
 import com.tgspamshield.ui.log.BlockedLogRoute
 import com.tgspamshield.ui.log.BlockedLogViewModel
+import com.tgspamshield.ui.settings.AppearanceSettingsRoute
+import com.tgspamshield.ui.settings.AppearanceSettingsViewModel
 import com.tgspamshield.ui.settings.BlockedSmsSendersRoute
 import com.tgspamshield.ui.settings.LocalAllowlistRoute
 import com.tgspamshield.ui.settings.SettingsRoute
@@ -91,6 +93,7 @@ enum class MainTab(val label: String, val testTag: String) {
 private const val LOCAL_ALLOWLIST_ROUTE = "local_allowlist"
 private const val SMS_FILTER_RULES_ROUTE = "sms_filter_rules"
 private const val BLOCKED_SMS_SENDERS_ROUTE = "blocked_sms_senders"
+private const val APPEARANCE_ROUTE = "appearance"
 private const val SMS_THREAD_ROUTE_PATTERN = "sms_thread/{threadId}?address={address}&draft={draft}"
 private const val TELEGRAM_CHAT_ROUTE_PATTERN =
     "telegram_chat/{chatId}?title={title}&kind={kind}&peerUserId={peerUserId}"
@@ -526,6 +529,24 @@ private fun MainShell(
                             launchSingleTop = true
                         }
                     },
+                    onOpenAppearance = {
+                        navController.navigate(APPEARANCE_ROUTE) {
+                            launchSingleTop = true
+                        }
+                    },
+                )
+            }
+
+            composable(APPEARANCE_ROUTE) {
+                val appearanceViewModel: AppearanceSettingsViewModel = viewModel(
+                    key = "appearance_vm_$shellGeneration",
+                    factory = AppearanceSettingsViewModel.factory(
+                        settingsRepository = container.settingsRepository,
+                    ),
+                )
+                AppearanceSettingsRoute(
+                    viewModel = appearanceViewModel,
+                    onBack = { navController.popBackStack() },
                 )
             }
 
