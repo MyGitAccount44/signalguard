@@ -3,16 +3,25 @@ package com.tgspamshield.ui.common
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Send
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -34,14 +43,24 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.text.LinkAnnotation
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.TextLinkStyles
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextDecoration
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.tgspamshield.R
 import com.tgspamshield.domain.messaging.MessageSource
+import com.tgspamshield.domain.messaging.TelegramLinkPreview
 import com.tgspamshield.ui.telegram.LocalBitmapCache
+import java.net.URI
 import java.time.Instant
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
@@ -400,3 +419,196 @@ fun FloatingComposerBar(
         }
     }
 }
+
+private val UrlRegex = Regex("https?://[^\\s<>()]+")
+private val TrailingUrlPunctuation = charArrayOf('.', ',', ')', ';', '!', '?')
+
+internal fun extractLinkRanges(text: String): List<Pair<IntRange, String>> {
+    if (text.isEmpty()) return emptyList()
+    val results = mutableListOf<Pair<IntRange, String>>()
+    for (match in UrlRegex.findAll(text)) {
+        val trimmed = match.value.trimEnd(*TrailingUrlPunctuation)
+        val schemeEnd = trimmed.indexOf("://")
+        if (schemeEnd >= 0 && trimmed.length > schemeEnd + 3) {
+            val start = match.range.first
+            val endInclusive = start + trimmed.length - 1
+            results.add(IntRange(start, endInclusive) to trimmed)
+        }
+    }
+    return results
+}
+
+internal fun extractHostFallback(url: String): String {
+    if (url.isBlank()) return ""
+    return runCatching {
+        URI(url.trim()).host?.removePrefix("www.")?.takeIf { it.isNotBlank() }
+    }.getOrNull() ?: url.trim()
+        .removePrefix("https://")
+        .removePrefix("http://")
+        .substringBefore('/')
+        .substringBefore('?')
+        .substringBefore('#')
+        .removePrefix("www.")
+}
+
+@Composable
+fun LinkifiedMessageText(
+    text: String,
+    color: Color,
+    style: TextStyle,
+    modifier: Modifier = Modifier,
+) {
+    val uriHandler = LocalUriHandler.current
+    val linkColor = MaterialTheme.colorScheme.primary
+    val linkRanges = remember(text) { extractLinkRanges(text) }
+    val annotated = remember(text, linkRanges, linkColor, uriHandler) {
+        buildAnnotatedString {
+            append(text)
+            val linkStyles = TextLinkStyles(
+                style = SpanStyle(
+                    color = linkColor,
+                    textDecoration = TextDecoration.Underline,
+                ),
+            )
+            linkRanges.forEach { (range, matchedUrl) ->
+                addLink(
+                    url = LinkAnnotation.Url(
+                        url = matchedUrl,
+                        styles = linkStyles,
+                        linkInteractionListener = {
+                            runCatching { uriHandler.openUri(matchedUrl) }
+                        },
+                    ),
+                    start = range.first,
+                    end = range.last + 1,
+                )
+            }
+        }
+    }
+    Text(
+        text = annotated,
+        color = color,
+        style = style,
+        modifier = modifier,
+    )
+}
+
+@Composable
+fun TelegramLinkPreviewCard(
+    preview: TelegramLinkPreview,
+    thumbnailPath: String?,
+    onOpenUrl: (String) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val siteLabel = preview.siteName.ifBlank { extractHostFallback(preview.url) }
+    var decodedBitmap by remember(thumbnailPath) {
+        mutableStateOf(
+            if (!thumbnailPath.isNullOrBlank()) {
+                LocalBitmapCache.getCached(thumbnailPath, 600)
+            } else {
+                null
+            },
+        )
+    }
+    if (!thumbnailPath.isNullOrBlank()) {
+        LaunchedEffect(thumbnailPath) {
+            if (decodedBitmap == null) {
+                decodedBitmap = LocalBitmapCache.loadDownsampledBitmap(
+                    path = thumbnailPath,
+                    maxDimensionPx = 600,
+                )
+            }
+        }
+    }
+
+    Surface(
+        onClick = { onOpenUrl(preview.url) },
+        shape = RoundedCornerShape(10.dp),
+        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f),
+        modifier = modifier.testTag("telegram_link_preview_card"),
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(IntrinsicSize.Min),
+        ) {
+            Box(
+                modifier = Modifier
+                    .width(3.dp)
+                    .fillMaxHeight()
+                    .background(MaterialTheme.colorScheme.primary),
+            )
+            Column(
+                modifier = Modifier
+                    .weight(1f)
+                    .padding(horizontal = 10.dp, vertical = 8.dp),
+                verticalArrangement = Arrangement.spacedBy(4.dp),
+            ) {
+                if (siteLabel.isNotBlank()) {
+                    Text(
+                        text = siteLabel,
+                        style = MaterialTheme.typography.labelMedium,
+                        fontWeight = FontWeight.SemiBold,
+                        color = MaterialTheme.colorScheme.primary,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+                if (preview.title.isNotBlank()) {
+                    Text(
+                        text = preview.title,
+                        style = MaterialTheme.typography.bodyMedium,
+                        fontWeight = FontWeight.SemiBold,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+                if (preview.description.isNotBlank()) {
+                    Text(
+                        text = preview.description,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 3,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+                val bitmap = decodedBitmap
+                if (bitmap != null) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(max = 160.dp)
+                            .clip(RoundedCornerShape(8.dp)),
+                    ) {
+                        Image(
+                            bitmap = bitmap,
+                            contentDescription = preview.title.ifBlank { "Link preview" },
+                            contentScale = ContentScale.Crop,
+                            modifier = Modifier.fillMaxSize(),
+                        )
+                        if (preview.isVideo) {
+                            Box(
+                                modifier = Modifier
+                                    .align(Alignment.Center)
+                                    .size(44.dp)
+                                    .clip(CircleShape)
+                                    .background(Color.Black.copy(alpha = 0.55f)),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.PlayArrow,
+                                    contentDescription = "Play video",
+                                    tint = Color.White,
+                                    modifier = Modifier
+                                        .size(28.dp)
+                                        .testTag("link_preview_video_play_icon"),
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+

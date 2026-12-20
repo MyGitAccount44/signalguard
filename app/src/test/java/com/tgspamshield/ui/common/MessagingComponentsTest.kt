@@ -91,4 +91,34 @@ class MessagingComponentsTest {
             formatChatDateDivider(previousYearMs, nowMs = nowMs, zoneId = utc),
         )
     }
+
+    @Test
+    fun extractLinkRangesDetectsUrlsAndTrimsTrailingPunctuation() {
+        val text = "See https://example.com/docs?q=1, also (http://t.me/test)! And https://a.co/x.;?"
+        val ranges = extractLinkRanges(text)
+
+        assertEquals(3, ranges.size)
+        assertEquals("https://example.com/docs?q=1", ranges[0].second)
+        assertEquals("https://example.com/docs?q=1", text.substring(ranges[0].first))
+        assertEquals("http://t.me/test", ranges[1].second)
+        assertEquals("http://t.me/test", text.substring(ranges[1].first))
+        assertEquals("https://a.co/x", ranges[2].second)
+        assertEquals("https://a.co/x", text.substring(ranges[2].first))
+    }
+
+    @Test
+    fun extractLinkRangesIgnoresEmptyOrBareSchemeStrings() {
+        assertEquals(emptyList<Pair<IntRange, String>>(), extractLinkRanges(""))
+        assertEquals(emptyList<Pair<IntRange, String>>(), extractLinkRanges("No links here"))
+        assertEquals(emptyList<Pair<IntRange, String>>(), extractLinkRanges("Broken https://. and http://?"))
+    }
+
+    @Test
+    fun extractHostFallbackStripsSchemePathAndWwwPrefix() {
+        assertEquals("github.com", extractHostFallback("https://www.github.com/org/repo?tab=1"))
+        assertEquals("youtu.be", extractHostFallback("https://youtu.be/abc123"))
+        assertEquals("example.org", extractHostFallback("http://example.org:8080/test"))
+        assertEquals("t.me", extractHostFallback("t.me/some_channel"))
+        assertEquals("", extractHostFallback("   "))
+    }
 }
