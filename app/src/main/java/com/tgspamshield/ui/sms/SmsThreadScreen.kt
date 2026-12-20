@@ -40,6 +40,7 @@ import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
@@ -49,6 +50,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -639,13 +641,10 @@ private fun SmsMessageBubble(
             modifier = Modifier.weight(1f),
             horizontalAlignment = alignment,
         ) {
-            Surface(
-                color = containerColor,
-                contentColor = contentColor,
-                shape = bubbleShape,
+            Box(
                 modifier = Modifier
                     .widthIn(max = 300.dp)
-                    .clip(bubbleShape)
+                    .background(color = containerColor, shape = bubbleShape)
                     .combinedClickable(
                         onClick = {
                             if (isMultiSelectMode) {
@@ -657,23 +656,25 @@ private fun SmsMessageBubble(
                     )
                     .testTag("sms_message_${message.id}"),
             ) {
-                Column(
-                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
-                ) {
-                    LinkifiedMessageText(
-                        text = message.body,
-                        color = contentColor,
-                        style = MaterialTheme.typography.bodyMedium,
-                    )
-                    if (message.dateEpochMs > 0L) {
-                        Spacer(modifier = Modifier.height(4.dp))
-                        Text(
-                            text = formatMessageTimestamp(message.dateEpochMs),
-                            style = MaterialTheme.typography.labelSmall,
-                            fontWeight = FontWeight.Normal,
-                            color = contentColor.copy(alpha = 0.75f),
-                            modifier = Modifier.align(Alignment.End),
+                CompositionLocalProvider(LocalContentColor provides contentColor) {
+                    Column(
+                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
+                    ) {
+                        LinkifiedMessageText(
+                            text = message.body,
+                            color = contentColor,
+                            style = MaterialTheme.typography.bodyMedium,
                         )
+                        if (message.dateEpochMs > 0L) {
+                            Spacer(modifier = Modifier.height(4.dp))
+                            Text(
+                                text = formatMessageTimestamp(message.dateEpochMs),
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = FontWeight.Normal,
+                                color = contentColor.copy(alpha = 0.75f),
+                                modifier = Modifier.align(Alignment.End),
+                            )
+                        }
                     }
                 }
             }
