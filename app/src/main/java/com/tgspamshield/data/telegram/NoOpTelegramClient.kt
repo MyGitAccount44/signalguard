@@ -4,6 +4,8 @@ import com.tgspamshield.domain.messaging.TelegramChatKind
 import com.tgspamshield.domain.messaging.TelegramChatMessage
 import com.tgspamshield.domain.messaging.TelegramChatSummary
 import com.tgspamshield.domain.model.IncomingEvent
+import com.tgspamshield.domain.model.TelegramInlineResult
+import com.tgspamshield.domain.model.TelegramMentionSuggestion
 import com.tgspamshield.domain.model.UserProfile
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -128,6 +130,24 @@ class NoOpTelegramClient : TelegramClient {
             title = title,
             kind = TelegramChatKind.BASIC_GROUP,
         )
+
+    override suspend fun searchChatMembersForMention(
+        chatId: Long,
+        query: String,
+    ): List<TelegramMentionSuggestion> = emptyList()
+
+    override suspend fun queryInlineBot(
+        chatId: Long,
+        botUsername: String,
+        query: String,
+    ): List<TelegramInlineResult> = emptyList()
+
+    override suspend fun sendInlineQueryResult(
+        chatId: Long,
+        queryId: Long,
+        resultId: String,
+        replyToMessageId: Long,
+    ): Boolean = false
 
     override suspend fun blockSender(userId: Long) {}
     override suspend fun unblockSender(userId: Long) {}

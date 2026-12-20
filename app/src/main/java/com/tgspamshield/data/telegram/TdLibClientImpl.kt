@@ -10,6 +10,8 @@ import com.tgspamshield.domain.messaging.TelegramReplyPreview
 import com.tgspamshield.domain.model.GroupAddEvent
 import com.tgspamshield.domain.model.IncomingEvent
 import com.tgspamshield.domain.model.PrivateMessageEvent
+import com.tgspamshield.domain.model.TelegramInlineResult
+import com.tgspamshield.domain.model.TelegramMentionSuggestion
 import com.tgspamshield.domain.model.UserProfile
 import com.tgspamshield.domain.repository.SettingsRepository
 import java.io.File
@@ -568,6 +570,149 @@ class TdLibClientImpl(
             title = title,
             kind = TelegramChatKind.BASIC_GROUP,
         )
+    }
+
+    override suspend fun searchChatMembersForMention(
+        chatId: Long,
+        query: String,
+    ): List<TelegramMentionSuggestion> {
+        val trimmedQuery = query.trim().removePrefix("@")
+        val memberUserIds = try {
+            val chatMembers = sendQuery<TdApi.ChatMembers>(
+                TdApi.SearchChatMembers(chatId, trimmedQuery, 15, null),
+            )
+            chatMembers.members
+                ?.mapNotNull { (it?.memberId as? TdApi.MessageSenderUser)?.userId }
+                ?.distinct()
+                .orEmpty()
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Throwable) {
+            emptyList()
+        }
+
+        val resolvedUserIds = if (memberUserIds.isNotEmpty()) {
+            memberUserIds
+        } else {
+            val chat = try {
+                getOrFetchChat(chatId)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Throwable) {
+                null
+            }
+            val privatePeerId = (chat?.type as? TdApi.ChatTypePrivate)?.userId
+            if (privatePeerId != null && privatePeerId > 0L) listOf(privatePeerId) else emptyList()
+        }
+
+        if (resolvedUserIds.isEmpty()) return emptyList()
+
+        val profiles = coroutineScope {
+            resolvedUserIds.map { userId ->
+                async {
+                    try {
+                        getUser(userId)
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (_: Throwable) {
+                        null
+                    }
+                }
+            }.awaitAll()
+        }
+
+        return profiles.filterNotNull().mapNotNull { profile ->
+            val username = profile.username?.trim()?.takeIf { it.isNotBlank() } ?: return@mapNotNull null
+            val displayName = listOf(profile.firstName.trim(), profile.lastName.trim())
+                .filter { it.isNotEmpty() }
+                .joinToString(" ")
+                .ifBlank { username }
+            if (trimmedQuery.isNotEmpty() &&
+                !username.contains(trimmedQuery, ignoreCase = true) &&
+                !displayName.contains(trimmedQuery, ignoreCase = true)
+            ) {
+                return@mapNotNull null
+            }
+            val avatarPath = userAvatarCache[profile.id]?.second
+            TelegramMentionSuggestion(
+                userId = profile.id,
+                username = username,
+                displayName = displayName,
+                avatarLocalPath = avatarPath,
+            )
+        }
+    }
+
+    override suspend fun queryInlineBot(
+        chatId: Long,
+        botUsername: String,
+        query: String,
+    ): List<TelegramInlineResult> {
+        val cleanBotUsername = botUsername.trim().removePrefix("@")
+        if (cleanBotUsername.isEmpty()) return emptyList()
+
+        val botChat = try {
+            sendQuery<TdApi.Chat>(TdApi.SearchPublicChat(cleanBotUsername))
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Throwable) {
+            return emptyList()
+        }
+
+        val botUserId = (botChat.type as? TdApi.ChatTypePrivate)?.userId ?: return emptyList()
+
+        val inlineResults = try {
+            sendQuery<TdApi.InlineQueryResults>(
+                TdApi.GetInlineQueryResults(
+                    /* botUserId = */ botUserId,
+                    /* chatId = */ chatId,
+                    /* userLocation = */ null,
+                    /* query = */ query,
+                    /* offset = */ "",
+                ),
+            )
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Throwable) {
+            return emptyList()
+        }
+
+        val queryId = inlineResults.inlineQueryId
+        return inlineResults.results
+            ?.filterNotNull()
+            ?.mapNotNull { it.toTelegramInlineResult(queryId) }
+            .orEmpty()
+    }
+
+    override suspend fun sendInlineQueryResult(
+        chatId: Long,
+        queryId: Long,
+        resultId: String,
+        replyToMessageId: Long,
+    ): Boolean {
+        if (resultId.isBlank()) return false
+        val replyTo = replyToMessageId.takeIf { it > 0L }?.let {
+            TdApi.InputMessageReplyToMessage(it, null, 0)
+        }
+        return try {
+            sendQuery<TdApi.Message>(
+                TdApi.SendInlineQueryResultMessage(
+                    /* chatId = */ chatId,
+                    /* topicId = */ null,
+                    /* replyTo = */ replyTo,
+                    /* options = */ null,
+                    /* queryId = */ queryId,
+                    /* resultId = */ resultId,
+                    /* hideViaBot = */ false,
+                ),
+            )
+            _chatUpdates.tryEmit(chatId)
+            true
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Throwable) {
+            false
+        }
     }
 
     override suspend fun blockSender(userId: Long) {

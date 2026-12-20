@@ -36,6 +36,8 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
@@ -95,6 +97,8 @@ import com.tgspamshield.domain.messaging.TelegramChatKind
 import com.tgspamshield.domain.messaging.TelegramChatMessage
 import com.tgspamshield.domain.messaging.TelegramMediaInfo
 import com.tgspamshield.domain.messaging.TelegramMediaKind
+import com.tgspamshield.domain.model.TelegramInlineResult
+import com.tgspamshield.domain.model.TelegramMentionSuggestion
 import com.tgspamshield.ui.common.ChatDateDivider
 import com.tgspamshield.ui.common.ConversationAvatar
 import com.tgspamshield.ui.common.FloatingComposerBar
@@ -180,6 +184,9 @@ fun TelegramChatRoute(
         onRequestDelete = viewModel::requestDelete,
         onConfirmDelete = viewModel::confirmDelete,
         onDismissDeleteDialog = viewModel::dismissDeleteDialog,
+        onSelectMention = viewModel::onSelectMention,
+        onSelectQuickBot = viewModel::onSelectQuickBot,
+        onSelectInlineResult = viewModel::onSelectInlineResult,
         modifier = modifier,
     )
 }
@@ -216,6 +223,9 @@ fun TelegramChatContent(
     onRequestDelete: (List<Long>) -> Unit = {},
     onConfirmDelete: (Boolean) -> Unit = {},
     onDismissDeleteDialog: () -> Unit = {},
+    onSelectMention: (String) -> Unit = {},
+    onSelectQuickBot: (String) -> Unit = {},
+    onSelectInlineResult: (TelegramInlineResult) -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     val listState = rememberLazyListState()
@@ -749,6 +759,28 @@ fun TelegramChatContent(
                         }
                     }
                     HorizontalDivider()
+                }
+
+                val activeInlineBot = uiState.activeInlineBotUsername
+                if (activeInlineBot != null) {
+                    InlineBotResultsBar(
+                        botUsername = activeInlineBot,
+                        results = uiState.inlineResults,
+                        isLoading = uiState.isLoadingInlineResults,
+                        downloadedPaths = uiState.downloadedPaths,
+                        onSelectResult = onSelectInlineResult,
+                    )
+                } else if (uiState.showQuickBotChips || uiState.mentionSuggestions.isNotEmpty()) {
+                    MentionAndQuickBotBar(
+                        quickBotSuggestions = if (uiState.showQuickBotChips) {
+                            uiState.quickBotSuggestions
+                        } else {
+                            emptyList()
+                        },
+                        mentionSuggestions = uiState.mentionSuggestions,
+                        onSelectQuickBot = onSelectQuickBot,
+                        onSelectMention = onSelectMention,
+                    )
                 }
 
                 FloatingComposerBar(
@@ -1587,4 +1619,358 @@ private fun formatTgMessageTimestamp(epochMs: Long): String {
     return TG_MESSAGE_TIMESTAMP_FORMATTER
         .withZone(ZoneId.systemDefault())
         .format(Instant.ofEpochMilli(epochMs))
+}
+
+@Composable
+private fun MentionAndQuickBotBar(
+    quickBotSuggestions: List<String>,
+    mentionSuggestions: List<TelegramMentionSuggestion>,
+    onSelectQuickBot: (String) -> Unit,
+    onSelectMention: (String) -> Unit,
+) {
+    Surface(
+        tonalElevation = 4.dp,
+        shape = RoundedCornerShape(16.dp),
+        color = MaterialTheme.colorScheme.surfaceContainerHigh,
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 12.dp, vertical = 4.dp)
+            .testTag("mention_suggestion_panel"),
+    ) {
+        Column(modifier = Modifier.fillMaxWidth()) {
+            if (quickBotSuggestions.isNotEmpty()) {
+                LazyRow(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 10.dp, vertical = 8.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    items(
+                        items = quickBotSuggestions,
+                        key = { it },
+                    ) { bot ->
+                        Surface(
+                            color = MaterialTheme.colorScheme.primaryContainer,
+                            contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
+                            shape = RoundedCornerShape(16.dp),
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(16.dp))
+                                .clickable { onSelectQuickBot(bot) }
+                                .testTag("quick_bot_chip_$bot"),
+                        ) {
+                            Text(
+                                text = "@$bot",
+                                style = MaterialTheme.typography.labelLarge,
+                                fontWeight = FontWeight.SemiBold,
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+                            )
+                        }
+                    }
+                }
+            }
+
+            if (quickBotSuggestions.isNotEmpty() && mentionSuggestions.isNotEmpty()) {
+                HorizontalDivider()
+            }
+
+            if (mentionSuggestions.isNotEmpty()) {
+                LazyColumn(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(max = 180.dp),
+                ) {
+                    items(
+                        items = mentionSuggestions,
+                        key = { it.userId },
+                    ) { suggestion ->
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clickable { onSelectMention(suggestion.username) }
+                                .padding(horizontal = 12.dp, vertical = 8.dp)
+                                .testTag("mention_row_${suggestion.username}"),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        ) {
+                            ConversationAvatar(
+                                title = suggestion.displayName,
+                                source = null,
+                                avatarLocalPath = suggestion.avatarLocalPath,
+                                size = 32.dp,
+                            )
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = suggestion.displayName,
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    fontWeight = FontWeight.Medium,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                                Text(
+                                    text = "@${suggestion.username}",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.primary,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun InlineBotResultsBar(
+    botUsername: String,
+    results: List<TelegramInlineResult>,
+    isLoading: Boolean,
+    downloadedPaths: Map<Int, String>,
+    onSelectResult: (TelegramInlineResult) -> Unit,
+) {
+    Surface(
+        tonalElevation = 4.dp,
+        shape = RoundedCornerShape(16.dp),
+        color = MaterialTheme.colorScheme.surfaceContainerHigh,
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 12.dp, vertical = 4.dp)
+            .testTag("inline_bot_results_panel"),
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(vertical = 8.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 12.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                Text(
+                    text = "@$botUsername",
+                    style = MaterialTheme.typography.labelLarge,
+                    fontWeight = FontWeight.SemiBold,
+                    color = MaterialTheme.colorScheme.primary,
+                )
+                if (isLoading) {
+                    CircularProgressIndicator(
+                        modifier = Modifier
+                            .size(14.dp)
+                            .testTag("inline_bot_loading"),
+                        strokeWidth = 2.dp,
+                    )
+                }
+            }
+
+            if (!isLoading && results.isEmpty()) {
+                Text(
+                    text = "No results from @$botUsername",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier
+                        .padding(horizontal = 12.dp, vertical = 4.dp)
+                        .testTag("inline_bot_empty"),
+                )
+            } else if (results.isNotEmpty()) {
+                val mediaResults = results.filter { it.type != "article" }
+                val articleResults = results.filter { it.type == "article" }
+
+                if (mediaResults.isNotEmpty()) {
+                    LazyRow(
+                        modifier = Modifier.fillMaxWidth(),
+                        contentPadding = PaddingValues(horizontal = 12.dp),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        items(
+                            items = mediaResults,
+                            key = { "${it.queryId}_${it.id}" },
+                        ) { result ->
+                            InlineMediaResultCard(
+                                result = result,
+                                downloadedPaths = downloadedPaths,
+                                onClick = { onSelectResult(result) },
+                            )
+                        }
+                    }
+                }
+
+                if (articleResults.isNotEmpty()) {
+                    LazyColumn(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(max = 160.dp),
+                    ) {
+                        items(
+                            items = articleResults,
+                            key = { "${it.queryId}_${it.id}" },
+                        ) { result ->
+                            InlineArticleResultRow(
+                                result = result,
+                                downloadedPaths = downloadedPaths,
+                                onClick = { onSelectResult(result) },
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun InlineMediaResultCard(
+    result: TelegramInlineResult,
+    downloadedPaths: Map<Int, String>,
+    onClick: () -> Unit,
+) {
+    val thumbPath = result.thumbnailLocalPath?.takeIf { it.isNotBlank() }
+        ?: result.thumbnailFileId?.let { downloadedPaths[it] }
+
+    var thumbBitmap by remember(thumbPath) {
+        mutableStateOf(
+            if (!thumbPath.isNullOrBlank()) {
+                LocalBitmapCache.getCached(thumbPath, 256)
+            } else {
+                null
+            },
+        )
+    }
+    if (!thumbPath.isNullOrBlank()) {
+        LaunchedEffect(thumbPath) {
+            if (thumbBitmap == null) {
+                thumbBitmap = LocalBitmapCache.loadDownsampledBitmap(
+                    path = thumbPath,
+                    maxDimensionPx = 256,
+                )
+            }
+        }
+    }
+
+    Surface(
+        shape = RoundedCornerShape(10.dp),
+        color = MaterialTheme.colorScheme.surfaceVariant,
+        modifier = Modifier
+            .size(width = 96.dp, height = 84.dp)
+            .clip(RoundedCornerShape(10.dp))
+            .clickable(onClick = onClick)
+            .testTag("inline_result_${result.id}"),
+    ) {
+        Box(modifier = Modifier.fillMaxSize()) {
+            val loaded = thumbBitmap
+            if (loaded != null) {
+                Image(
+                    bitmap = loaded,
+                    contentDescription = result.title.ifBlank { result.type },
+                    contentScale = ContentScale.Crop,
+                    modifier = Modifier.fillMaxSize(),
+                )
+            } else {
+                Column(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .padding(6.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.Center,
+                ) {
+                    Text(
+                        text = when (result.type) {
+                            "animation" -> "GIF"
+                            "video" -> "VIDEO"
+                            "sticker" -> "STICKER"
+                            else -> "PHOTO"
+                        },
+                        style = MaterialTheme.typography.labelSmall,
+                        fontWeight = FontWeight.Bold,
+                        color = MaterialTheme.colorScheme.primary,
+                    )
+                    if (result.title.isNotBlank()) {
+                        Text(
+                            text = result.title,
+                            style = MaterialTheme.typography.bodySmall,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun InlineArticleResultRow(
+    result: TelegramInlineResult,
+    downloadedPaths: Map<Int, String>,
+    onClick: () -> Unit,
+) {
+    val thumbPath = result.thumbnailLocalPath?.takeIf { it.isNotBlank() }
+        ?: result.thumbnailFileId?.let { downloadedPaths[it] }
+
+    var thumbBitmap by remember(thumbPath) {
+        mutableStateOf(
+            if (!thumbPath.isNullOrBlank()) {
+                LocalBitmapCache.getCached(thumbPath, 160)
+            } else {
+                null
+            },
+        )
+    }
+    if (!thumbPath.isNullOrBlank()) {
+        LaunchedEffect(thumbPath) {
+            if (thumbBitmap == null) {
+                thumbBitmap = LocalBitmapCache.loadDownsampledBitmap(
+                    path = thumbPath,
+                    maxDimensionPx = 160,
+                )
+            }
+        }
+    }
+
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clickable(onClick = onClick)
+            .padding(horizontal = 12.dp, vertical = 6.dp)
+            .testTag("inline_result_${result.id}"),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
+        val loaded = thumbBitmap
+        if (loaded != null) {
+            Image(
+                bitmap = loaded,
+                contentDescription = result.title.ifBlank { "Result" },
+                contentScale = ContentScale.Crop,
+                modifier = Modifier
+                    .size(40.dp)
+                    .clip(RoundedCornerShape(8.dp)),
+            )
+        }
+        Column(modifier = Modifier.weight(1f)) {
+            if (result.title.isNotBlank()) {
+                Text(
+                    text = result.title,
+                    style = MaterialTheme.typography.bodyMedium,
+                    fontWeight = FontWeight.Medium,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+            if (result.description.isNotBlank()) {
+                Text(
+                    text = result.description,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+        }
+    }
 }
