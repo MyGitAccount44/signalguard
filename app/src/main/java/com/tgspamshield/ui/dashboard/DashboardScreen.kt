@@ -20,7 +20,6 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Warning
@@ -42,7 +41,6 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
@@ -51,14 +49,11 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.tgspamshield.domain.messaging.MessageSource
 import com.tgspamshield.domain.model.EnforcementMode
 import com.tgspamshield.service.BatteryOptimizationHelper
 import com.tgspamshield.sms.DefaultSmsRoleHelper
-
-private val TELEGRAM_BADGE_BG = Color(0xFF38BDF8)
-private val TELEGRAM_BADGE_TEXT = Color(0xFF0F172A)
-private val SMS_BADGE_BG = Color(0xFF10B981)
-private val SMS_BADGE_TEXT = Color(0xFF052E16)
+import com.tgspamshield.ui.common.ChannelIconBadge
 
 @Composable
 fun DashboardRoute(
@@ -206,15 +201,14 @@ private fun TelegramProtectionCard(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
+                    ChannelIconBadge(
+                        source = MessageSource.TELEGRAM,
+                        size = 22.dp,
+                    )
                     Text(
                         text = "Telegram Protection",
                         style = MaterialTheme.typography.titleMedium,
                         fontWeight = FontWeight.SemiBold,
-                    )
-                    ChannelBadge(
-                        label = "Telegram",
-                        containerColor = TELEGRAM_BADGE_BG,
-                        contentColor = TELEGRAM_BADGE_TEXT,
                     )
                 }
                 ConnectionStatusPill(
@@ -359,15 +353,14 @@ private fun SmsProtectionCard(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
+                    ChannelIconBadge(
+                        source = MessageSource.SMS,
+                        size = 22.dp,
+                    )
                     Text(
                         text = "SMS Protection",
                         style = MaterialTheme.typography.titleMedium,
                         fontWeight = FontWeight.SemiBold,
-                    )
-                    ChannelBadge(
-                        label = "SMS",
-                        containerColor = SMS_BADGE_BG,
-                        contentColor = SMS_BADGE_TEXT,
                     )
                 }
                 DefaultSmsStatusPill(
@@ -447,28 +440,6 @@ private fun SmsProtectionCard(
                 )
             }
         }
-    }
-}
-
-@Composable
-private fun ChannelBadge(
-    label: String,
-    containerColor: Color,
-    contentColor: Color,
-    modifier: Modifier = Modifier,
-) {
-    Surface(
-        modifier = modifier,
-        color = containerColor,
-        contentColor = contentColor,
-        shape = RoundedCornerShape(8.dp),
-    ) {
-        Text(
-            text = label,
-            style = MaterialTheme.typography.labelSmall,
-            fontWeight = FontWeight.SemiBold,
-            modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp),
-        )
     }
 }
 

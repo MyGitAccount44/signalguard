@@ -35,9 +35,11 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.tgspamshield.domain.messaging.MessageSource
 import com.tgspamshield.domain.model.ActionTaken
 import com.tgspamshield.domain.model.BlockedEvent
 import com.tgspamshield.domain.model.EventType
+import com.tgspamshield.ui.common.ChannelIconBadge
 import java.time.Instant
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
@@ -103,10 +105,18 @@ fun BlockedLogContent(
                     BlockedLogFilter.TELEGRAM -> "Telegram" to "chip_blocked_filter_telegram"
                     BlockedLogFilter.SMS -> "SMS" to "chip_blocked_filter_sms"
                 }
+                val leadingSource = when (filter) {
+                    BlockedLogFilter.ALL -> null
+                    BlockedLogFilter.TELEGRAM -> MessageSource.TELEGRAM
+                    BlockedLogFilter.SMS -> MessageSource.SMS
+                }
                 FilterChip(
                     selected = uiState.selectedFilter == filter,
                     onClick = { onSelectFilter(filter) },
                     label = { Text(label) },
+                    leadingIcon = leadingSource?.let { source ->
+                        { ChannelIconBadge(source = source, size = 18.dp) }
+                    },
                     modifier = Modifier.testTag(tag),
                 )
             }
@@ -283,8 +293,13 @@ private fun BlockedEventCard(
                     horizontalArrangement = Arrangement.spacedBy(6.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    SourceBadge(
-                        eventType = event.eventType,
+                    ChannelIconBadge(
+                        source = if (event.eventType == EventType.SMS_SPAM) {
+                            MessageSource.SMS
+                        } else {
+                            MessageSource.TELEGRAM
+                        },
+                        size = 22.dp,
                         modifier = Modifier.testTag("source_badge_${event.id}"),
                     )
                     ActionBadge(actionTaken = event.actionTaken)
@@ -335,40 +350,6 @@ private fun BlockedEventCard(
                 }
             }
         }
-    }
-}
-
-@Composable
-private fun SourceBadge(
-    eventType: EventType,
-    modifier: Modifier = Modifier,
-) {
-    val (label, containerColor, contentColor) = when (eventType) {
-        EventType.STRANGER_DM,
-        EventType.STRANGER_GROUP -> Triple(
-            "Telegram",
-            MaterialTheme.colorScheme.primaryContainer,
-            MaterialTheme.colorScheme.onPrimaryContainer,
-        )
-        EventType.SMS_SPAM -> Triple(
-            "SMS",
-            MaterialTheme.colorScheme.tertiaryContainer,
-            MaterialTheme.colorScheme.onTertiaryContainer,
-        )
-    }
-
-    Surface(
-        modifier = modifier,
-        shape = RoundedCornerShape(8.dp),
-        color = containerColor,
-        contentColor = contentColor,
-    ) {
-        Text(
-            text = label,
-            style = MaterialTheme.typography.labelMedium,
-            fontWeight = FontWeight.Medium,
-            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
-        )
     }
 }
 

@@ -1,5 +1,6 @@
 package com.tgspamshield.ui.common
 
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Box
@@ -23,16 +24,24 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextField
 import androidx.compose.material3.TextFieldDefaults
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import com.tgspamshield.R
 import com.tgspamshield.domain.messaging.MessageSource
-import com.tgspamshield.ui.theme.SmsAccentColor
-import com.tgspamshield.ui.theme.TelegramAccentColor
+import com.tgspamshield.ui.telegram.LocalBitmapCache
 import java.time.Instant
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
@@ -60,43 +69,112 @@ private val MonthDayYearFormatter: DateTimeFormatter =
     DateTimeFormatter.ofPattern("MMM d, yyyy", Locale.US)
 
 @Composable
+fun ChannelIconBadge(
+    source: MessageSource,
+    size: Dp = 20.dp,
+    modifier: Modifier = Modifier,
+) {
+    val (bgColor, iconRes, description) = when (source) {
+        MessageSource.TELEGRAM -> Triple(
+            Color(0xFF2AABEE),
+            R.drawable.ic_channel_telegram,
+            "Telegram",
+        )
+        MessageSource.SMS -> Triple(
+            Color(0xFF10B981),
+            R.drawable.ic_channel_sms,
+            "SMS",
+        )
+    }
+
+    Box(
+        modifier = modifier
+            .size(size)
+            .clip(CircleShape)
+            .background(bgColor),
+        contentAlignment = Alignment.Center,
+    ) {
+        Icon(
+            painter = painterResource(id = iconRes),
+            contentDescription = description,
+            tint = Color.White,
+            modifier = Modifier.size(size * 0.62f),
+        )
+    }
+}
+
+@Composable
 fun ConversationAvatar(
     title: String,
     source: MessageSource?,
     modifier: Modifier = Modifier,
+    avatarLocalPath: String? = null,
+    size: Dp = 46.dp,
 ) {
     val normalized = title.trim().lowercase(Locale.ROOT)
     val paletteIndex = ((normalized.hashCode().toLong() and 0x7FFFFFFFL) % AvatarPalette.size).toInt()
     val avatarColor = AvatarPalette[paletteIndex]
     val initials = extractAvatarInitials(title)
 
-    Box(modifier = modifier.size(46.dp)) {
-        Box(
-            modifier = Modifier
-                .size(46.dp)
-                .clip(CircleShape)
-                .background(avatarColor),
-            contentAlignment = Alignment.Center,
-        ) {
-            Text(
-                text = initials,
-                color = Color.White,
-                style = MaterialTheme.typography.titleMedium,
-                fontWeight = FontWeight.SemiBold,
+    var avatarBitmap by remember(avatarLocalPath) {
+        mutableStateOf(
+            if (!avatarLocalPath.isNullOrBlank()) {
+                LocalBitmapCache.getCached(avatarLocalPath, 256)
+            } else {
+                null
+            },
+        )
+    }
+    if (!avatarLocalPath.isNullOrBlank()) {
+        LaunchedEffect(avatarLocalPath) {
+            if (avatarBitmap == null) {
+                avatarBitmap = LocalBitmapCache.loadDownsampledBitmap(
+                    path = avatarLocalPath,
+                    maxDimensionPx = 256,
+                )
+            }
+        }
+    }
+
+    Box(modifier = modifier.size(size)) {
+        val loadedBitmap = avatarBitmap
+        if (loadedBitmap != null) {
+            Image(
+                bitmap = loadedBitmap,
+                contentDescription = null,
+                contentScale = ContentScale.Crop,
+                modifier = Modifier
+                    .size(size)
+                    .clip(CircleShape),
             )
+        } else {
+            Box(
+                modifier = Modifier
+                    .size(size)
+                    .clip(CircleShape)
+                    .background(avatarColor),
+                contentAlignment = Alignment.Center,
+            ) {
+                Text(
+                    text = initials,
+                    color = Color.White,
+                    style = if (size < 40.dp) {
+                        MaterialTheme.typography.labelMedium
+                    } else {
+                        MaterialTheme.typography.titleMedium
+                    },
+                    fontWeight = FontWeight.SemiBold,
+                )
+            }
         }
 
         if (source != null) {
-            val badgeColor = when (source) {
-                MessageSource.TELEGRAM -> TelegramAccentColor
-                MessageSource.SMS -> SmsAccentColor
-            }
-            Box(
+            ChannelIconBadge(
+                source = source,
+                size = 18.dp,
                 modifier = Modifier
                     .align(Alignment.BottomEnd)
-                    .size(16.dp)
-                    .background(badgeColor, CircleShape)
-                    .border(2.dp, MaterialTheme.colorScheme.surface, CircleShape),
+                    .border(1.5.dp, MaterialTheme.colorScheme.surface, CircleShape),
             )
         }
     }
