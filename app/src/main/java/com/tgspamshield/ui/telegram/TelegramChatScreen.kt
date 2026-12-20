@@ -19,6 +19,7 @@ import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -79,6 +80,7 @@ import com.tgspamshield.domain.messaging.TelegramChatMessage
 import com.tgspamshield.domain.messaging.TelegramMediaInfo
 import com.tgspamshield.domain.messaging.TelegramMediaKind
 import com.tgspamshield.ui.common.ChatDateDivider
+import com.tgspamshield.ui.common.ConversationAvatar
 import com.tgspamshield.ui.common.FloatingComposerBar
 import com.tgspamshield.ui.common.formatChatDateDivider
 import com.tgspamshield.ui.common.modernBubbleShape
@@ -344,6 +346,8 @@ fun TelegramChatContent(
                                     TelegramMessageBubble(
                                         message = message,
                                         showSenderName = showSenderNameInBubbles && !isGroupedWithPrevious,
+                                        showSenderAvatarColumn = showSenderNameInBubbles && !message.isOutgoing,
+                                        showSenderAvatar = showSenderNameInBubbles && !message.isOutgoing && !isGroupedWithPrevious,
                                         downloadedPaths = uiState.downloadedPaths,
                                         onRequestMediaDownload = onRequestMediaDownload,
                                         onOpenLightbox = onOpenLightbox,
@@ -521,6 +525,8 @@ fun TelegramChatContent(
 private fun TelegramMessageBubble(
     message: TelegramChatMessage,
     showSenderName: Boolean,
+    showSenderAvatarColumn: Boolean,
+    showSenderAvatar: Boolean,
     downloadedPaths: Map<Int, String>,
     onRequestMediaDownload: (Int) -> Unit,
     onOpenLightbox: (String) -> Unit,
@@ -542,12 +548,11 @@ private fun TelegramMessageBubble(
         MaterialTheme.colorScheme.onPrimaryContainer
     }
 
-    Column(
-        modifier = modifier
-            .fillMaxWidth()
-            .testTag("tg_message_${message.id}"),
-        horizontalAlignment = alignment,
-    ) {
+    val bubbleColumn: @Composable (Modifier) -> Unit = { columnModifier ->
+        Column(
+            modifier = columnModifier,
+            horizontalAlignment = alignment,
+        ) {
         if (isIncoming && showSenderName && message.senderName.isNotBlank()) {
             Text(
                 text = message.senderName,
@@ -827,6 +832,38 @@ private fun TelegramMessageBubble(
                 }
             }
         }
+        }
+    }
+
+    if (showSenderAvatarColumn) {
+        val resolvedSenderAvatarPath = message.senderAvatarLocalPath?.takeIf { it.isNotBlank() }
+            ?: message.senderAvatarFileId?.let { downloadedPaths[it] }
+        Row(
+            modifier = modifier
+                .fillMaxWidth()
+                .testTag("tg_message_${message.id}"),
+            verticalAlignment = Alignment.Top,
+        ) {
+            if (showSenderAvatar) {
+                ConversationAvatar(
+                    title = message.senderName,
+                    source = null,
+                    avatarLocalPath = resolvedSenderAvatarPath,
+                    size = 32.dp,
+                    modifier = Modifier.testTag("sender_avatar_${message.id}"),
+                )
+            } else {
+                Spacer(modifier = Modifier.width(32.dp))
+            }
+            Spacer(modifier = Modifier.width(8.dp))
+            bubbleColumn(Modifier.weight(1f))
+        }
+    } else {
+        bubbleColumn(
+            modifier
+                .fillMaxWidth()
+                .testTag("tg_message_${message.id}"),
+        )
     }
 }
 
