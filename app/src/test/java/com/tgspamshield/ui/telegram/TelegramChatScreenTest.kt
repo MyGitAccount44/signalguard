@@ -21,6 +21,8 @@ import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.performTextReplacement
 import androidx.compose.ui.test.performTouchInput
+import androidx.lifecycle.ViewModelProvider
+import androidx.lifecycle.ViewModelStore
 import com.tgspamshield.data.repository.InMemorySettingsRepository
 import com.tgspamshield.domain.messaging.TelegramChatKind
 import com.tgspamshield.domain.messaging.TelegramChatMessage
@@ -31,11 +33,14 @@ import com.tgspamshield.domain.messaging.TelegramMediaKind
 import com.tgspamshield.domain.model.ShieldSettings
 import com.tgspamshield.domain.model.TelegramInlineResult
 import com.tgspamshield.domain.model.TelegramMentionSuggestion
+import com.tgspamshield.domain.notifier.AllowedMessageNotification
+import com.tgspamshield.domain.notifier.AllowedMessageNotifier
 import com.tgspamshield.fakes.FakeTelegramClient
 import com.tgspamshield.ui.common.TelegramLinkPreviewCard
 import com.tgspamshield.ui.theme.TgSpamShieldTheme
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Rule
@@ -1562,6 +1567,39 @@ class TelegramChatScreenTest {
         }
         composeRule.onNodeWithText("Sunset Photo").assertIsDisplayed()
         composeRule.onNodeWithText("Golden hour over the bay").assertIsDisplayed()
+    }
+
+    @Test
+    fun telegramChatViewModelCancelsNotificationSetsActiveChatIdAndClearsOnCleared() {
+        val fakeClient = FakeTelegramClient()
+        val recordingNotifier = object : AllowedMessageNotifier {
+            override var activeChatId: Long? = null
+            val cancelledChatIds = mutableListOf<Long>()
+
+            override fun notifyAllowedMessage(notification: AllowedMessageNotification) = Unit
+
+            override fun cancelChatNotification(chatId: Long) {
+                cancelledChatIds.add(chatId)
+            }
+        }
+        val viewModelStore = ViewModelStore()
+        val factory = TelegramChatViewModel.factory(
+            telegramClient = fakeClient,
+            chatId = 701L,
+            title = "Alice TG",
+            kind = TelegramChatKind.PRIVATE,
+            peerUserId = 9001L,
+            allowedMessageNotifier = recordingNotifier,
+        )
+
+        ViewModelProvider(viewModelStore, factory)[TelegramChatViewModel::class.java]
+        composeRule.waitForIdle()
+
+        assertEquals(701L, recordingNotifier.activeChatId)
+        assertTrue(701L in recordingNotifier.cancelledChatIds)
+
+        viewModelStore.clear()
+        assertNull(recordingNotifier.activeChatId)
     }
 
     @Test

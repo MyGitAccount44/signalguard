@@ -237,7 +237,7 @@ class SettingsStore(
             activatedAtEpochSec = this[KEY_ACTIVATED_AT_EPOCH_SEC] ?: 0L,
             lastProcessedMessageEpochSec = this[KEY_LAST_PROCESSED_MESSAGE_EPOCH_SEC] ?: 0L,
             onboardingCompleted = this[KEY_ONBOARDING_COMPLETED] ?: false,
-            notifyAllowedDms = this[KEY_NOTIFY_ALLOWED_DMS] ?: false,
+            notifyAllowedDms = this[KEY_NOTIFY_ALLOWED_DMS] ?: true,
             smsProtectionEnabled = this[KEY_SMS_PROTECTION_ENABLED] ?: true,
             smsSkipSavedContacts = this[KEY_SMS_SKIP_SAVED_CONTACTS] ?: true,
             unifiedInboxEnabled = this[KEY_UNIFIED_INBOX_ENABLED] ?: false,

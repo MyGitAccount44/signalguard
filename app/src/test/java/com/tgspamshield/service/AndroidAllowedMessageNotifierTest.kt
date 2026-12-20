@@ -9,6 +9,7 @@ import androidx.test.core.app.ApplicationProvider
 import com.tgspamshield.MainActivity
 import com.tgspamshield.R
 import com.tgspamshield.ShieldApplication
+import com.tgspamshield.domain.messaging.TelegramChatKind
 import com.tgspamshield.domain.notifier.AllowedMessageNotification
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotEquals
@@ -188,6 +189,126 @@ class AndroidAllowedMessageNotifierTest {
             assertTrue(id >= AndroidAllowedMessageNotifier.NOTIFICATION_ID_BASE)
             assertNotEquals(ShieldForegroundService.NOTIFICATION_ID, id)
         }
+    }
+
+    @Test
+    fun cancelChatNotificationCancelsDeterministicNotificationForChatAndPreservesOthers() {
+        val msg1 = sampleNotification(chatId = 1001L, senderUserId = 1001L, senderDisplayName = "Alice")
+        val msg2 = sampleNotification(chatId = 1002L, senderUserId = 1002L, senderDisplayName = "Bob")
+        notifier.notifyAllowedMessage(msg1)
+        notifier.notifyAllowedMessage(msg2)
+
+        val id1 = AndroidAllowedMessageNotifier.notificationIdForChat(1001L)
+        val id2 = AndroidAllowedMessageNotifier.notificationIdForChat(1002L)
+        assertNotNull(Shadows.shadowOf(notificationManager).getNotification(id1))
+        assertNotNull(Shadows.shadowOf(notificationManager).getNotification(id2))
+
+        notifier.cancelChatNotification(1001L)
+
+        assertNull(Shadows.shadowOf(notificationManager).getNotification(id1))
+        assertNotNull(Shadows.shadowOf(notificationManager).getNotification(id2))
+    }
+
+    @Test
+    fun activeChatIdSuppressesNotificationForOpenChatUntilCleared() {
+        val msg1 = sampleNotification(chatId = 3001L, senderUserId = 3001L, senderDisplayName = "Alice")
+        val msg2 = sampleNotification(chatId = 3002L, senderUserId = 3002L, senderDisplayName = "Bob")
+        val id1 = AndroidAllowedMessageNotifier.notificationIdForChat(3001L)
+        val id2 = AndroidAllowedMessageNotifier.notificationIdForChat(3002L)
+
+        notifier.activeChatId = 3001L
+        notifier.notifyAllowedMessage(msg1)
+        notifier.notifyAllowedMessage(msg2)
+
+        assertNull(Shadows.shadowOf(notificationManager).getNotification(id1))
+        assertNotNull(Shadows.shadowOf(notificationManager).getNotification(id2))
+
+        notifier.activeChatId = null
+        notifier.notifyAllowedMessage(msg1)
+        assertNotNull(Shadows.shadowOf(notificationManager).getNotification(id1))
+    }
+
+    @Test
+    fun groupNotificationFormatsTitleBodyAndDeepLinksDirectlyToGroupChat() {
+        val groupNotification = AllowedMessageNotification(
+            chatId = -100555666L,
+            senderUserId = 777L,
+            senderDisplayName = "Alice",
+            senderUsername = "alice",
+            messageSnippet = "Deploy looks good!",
+            allowReason = "group_message",
+            timestampEpochSec = 1_735_000_200L,
+            chatTitle = "Engineering Team",
+            isGroup = true,
+            isSupergroup = true,
+        )
+
+        notifier.notifyAllowedMessage(groupNotification)
+
+        val expectedId = AndroidAllowedMessageNotifier.notificationIdForChat(-100555666L)
+        val posted = Shadows.shadowOf(notificationManager).getNotification(expectedId)
+        assertNotNull(posted)
+        assertEquals(
+            "Engineering Team",
+            posted!!.extras.getCharSequence(Notification.EXTRA_TITLE)?.toString(),
+        )
+        assertEquals(
+            "Alice: Deploy looks good!",
+            posted.extras.getCharSequence(Notification.EXTRA_TEXT)?.toString(),
+        )
+        assertEquals(
+            "Alice: Deploy looks good!",
+            posted.extras.getCharSequence(Notification.EXTRA_BIG_TEXT)?.toString(),
+        )
+
+        val contentIntent = Shadows.shadowOf(posted.contentIntent).savedIntent
+        assertEquals(
+            -100555666L,
+            contentIntent.getLongExtra(AndroidAllowedMessageNotifier.EXTRA_OPEN_TG_CHAT_ID, 0L),
+        )
+        assertEquals(
+            "Engineering Team",
+            contentIntent.getStringExtra(AndroidAllowedMessageNotifier.EXTRA_OPEN_TG_TITLE),
+        )
+        assertEquals(
+            TelegramChatKind.SUPERGROUP.name,
+            contentIntent.getStringExtra(AndroidAllowedMessageNotifier.EXTRA_OPEN_TG_KIND),
+        )
+    }
+
+    @Test
+    fun groupNotificationWithBlankSenderNameFallsBackToMessageSnippetWithoutColon() {
+        val groupNotification = AllowedMessageNotification(
+            chatId = -100777888L,
+            senderUserId = 0L,
+            senderDisplayName = "   ",
+            senderUsername = null,
+            messageSnippet = "Anonymous announcement",
+            allowReason = "group_message",
+            timestampEpochSec = 1_735_000_300L,
+            chatTitle = "Community",
+            isGroup = true,
+            isSupergroup = false,
+        )
+
+        notifier.notifyAllowedMessage(groupNotification)
+
+        val expectedId = AndroidAllowedMessageNotifier.notificationIdForChat(-100777888L)
+        val posted = Shadows.shadowOf(notificationManager).getNotification(expectedId)
+        assertNotNull(posted)
+        assertEquals(
+            "Community",
+            posted!!.extras.getCharSequence(Notification.EXTRA_TITLE)?.toString(),
+        )
+        assertEquals(
+            "Anonymous announcement",
+            posted.extras.getCharSequence(Notification.EXTRA_TEXT)?.toString(),
+        )
+        val contentIntent = Shadows.shadowOf(posted.contentIntent).savedIntent
+        assertEquals(
+            TelegramChatKind.BASIC_GROUP.name,
+            contentIntent.getStringExtra(AndroidAllowedMessageNotifier.EXTRA_OPEN_TG_KIND),
+        )
     }
 
     private fun sampleNotification(

@@ -436,4 +436,24 @@ class SmsProcessorTest {
             h.notifier.notifications,
         )
     }
+
+    @Test
+    fun activeThreadIdSuppressesIncomingSmsNotification() = runTest {
+        val h = TestHarness(
+            displayNames = mapOf("+15550104242" to "Active Friend"),
+            nextThreadId = 42L,
+        )
+        h.notifier.activeThreadId = 42L
+        val incoming = IncomingSms(
+            address = "+15550104242",
+            body = "Viewing this thread now",
+            timestampEpochMs = 1_700_000_470_000L,
+        )
+
+        val decision = h.processor.process(incoming)
+
+        assertTrue(decision is SmsFilterDecision.Allow)
+        assertEquals(listOf(FakeSmsStore.InsertedCall(incoming, markSeen = false)), h.smsStore.insertedIncoming)
+        assertTrue(h.notifier.notifications.isEmpty())
+    }
 }

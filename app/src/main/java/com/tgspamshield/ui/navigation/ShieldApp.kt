@@ -19,6 +19,7 @@ import androidx.compose.material3.Scaffold
 import androidx.compose.material3.ScaffoldDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
@@ -31,6 +32,9 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.navigation.NavGraph.Companion.findStartDestination
@@ -79,6 +83,7 @@ data class TelegramDeepLink(
     val chatId: Long,
     val title: String = "",
     val peerUserId: Long? = null,
+    val kind: TelegramChatKind = TelegramChatKind.PRIVATE,
 )
 
 enum class MainTab(val label: String, val testTag: String) {
@@ -206,10 +211,13 @@ private fun MainShell(
     onConsumeTelegramDeepLink: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
+    val initialStartTab = remember(shellGeneration) {
+        if (unifiedInboxEnabled) MainTab.MESSAGES else MainTab.TELEGRAM
+    }
     val navController = rememberNavController()
     val navBackStackEntry by navController.currentBackStackEntryAsState()
     val hasNavGraph = navBackStackEntry != null
-    val currentRoute = navBackStackEntry?.destination?.route ?: MainTab.DASHBOARD.navRoute
+    val currentRoute = navBackStackEntry?.destination?.route ?: initialStartTab.navRoute
     val showBottomBar = currentRoute in TOP_LEVEL_ROUTES
 
     val visibleTabs = if (unifiedInboxEnabled) {
@@ -245,7 +253,7 @@ private fun MainShell(
             telegramChatRoute(
                 chatId = link.chatId,
                 title = link.title,
-                kind = TelegramChatKind.PRIVATE,
+                kind = link.kind,
                 peerUserId = link.peerUserId,
             ),
         ) {
@@ -326,7 +334,7 @@ private fun MainShell(
     ) { innerPadding ->
         NavHost(
             navController = navController,
-            startDestination = MainTab.DASHBOARD.navRoute,
+            startDestination = initialStartTab.navRoute,
             modifier = Modifier
                 .fillMaxSize()
                 .padding(innerPadding)
@@ -455,8 +463,34 @@ private fun MainShell(
                         kind = kind,
                         peerUserId = peerUserId,
                         settingsRepository = container.settingsRepository,
+                        allowedMessageNotifier = container.allowedMessageNotifier,
                     ),
                 )
+                val lifecycleOwner = LocalLifecycleOwner.current
+                DisposableEffect(lifecycleOwner, chatId, container.allowedMessageNotifier) {
+                    val observer = LifecycleEventObserver { _, event ->
+                        if (chatId == 0L) return@LifecycleEventObserver
+                        when (event) {
+                            Lifecycle.Event.ON_RESUME -> {
+                                container.allowedMessageNotifier.activeChatId = chatId
+                                container.allowedMessageNotifier.cancelChatNotification(chatId)
+                            }
+                            Lifecycle.Event.ON_PAUSE -> {
+                                if (container.allowedMessageNotifier.activeChatId == chatId) {
+                                    container.allowedMessageNotifier.activeChatId = null
+                                }
+                            }
+                            else -> Unit
+                        }
+                    }
+                    lifecycleOwner.lifecycle.addObserver(observer)
+                    onDispose {
+                        lifecycleOwner.lifecycle.removeObserver(observer)
+                        if (chatId != 0L && container.allowedMessageNotifier.activeChatId == chatId) {
+                            container.allowedMessageNotifier.activeChatId = null
+                        }
+                    }
+                }
                 TelegramChatRoute(
                     viewModel = telegramChatViewModel,
                     onBack = { navController.popBackStack() },
@@ -491,8 +525,36 @@ private fun MainShell(
                         initialAddress = address,
                         initialDraft = draft,
                         settingsRepository = container.settingsRepository,
+                        incomingSmsNotifier = container.incomingSmsNotifier,
                     ),
                 )
+                val lifecycleOwner = LocalLifecycleOwner.current
+                DisposableEffect(lifecycleOwner, threadId, container.incomingSmsNotifier) {
+                    val observer = LifecycleEventObserver { _, event ->
+                        val activeId = smsThreadViewModel.uiState.value.threadId.takeIf { it > 0L }
+                            ?: return@LifecycleEventObserver
+                        when (event) {
+                            Lifecycle.Event.ON_RESUME -> {
+                                container.incomingSmsNotifier.activeThreadId = activeId
+                                container.incomingSmsNotifier.cancelThreadNotification(activeId)
+                            }
+                            Lifecycle.Event.ON_PAUSE -> {
+                                if (container.incomingSmsNotifier.activeThreadId == activeId) {
+                                    container.incomingSmsNotifier.activeThreadId = null
+                                }
+                            }
+                            else -> Unit
+                        }
+                    }
+                    lifecycleOwner.lifecycle.addObserver(observer)
+                    onDispose {
+                        lifecycleOwner.lifecycle.removeObserver(observer)
+                        val activeId = smsThreadViewModel.uiState.value.threadId
+                        if (activeId > 0L && container.incomingSmsNotifier.activeThreadId == activeId) {
+                            container.incomingSmsNotifier.activeThreadId = null
+                        }
+                    }
+                }
                 SmsThreadRoute(
                     viewModel = smsThreadViewModel,
                     onBack = { navController.popBackStack() },

@@ -8,6 +8,7 @@ import com.tgspamshield.domain.messaging.TelegramChatMessage
 import com.tgspamshield.domain.messaging.TelegramChatSummary
 import com.tgspamshield.domain.messaging.TelegramReplyPreview
 import com.tgspamshield.domain.model.GroupAddEvent
+import com.tgspamshield.domain.model.GroupMessageEvent
 import com.tgspamshield.domain.model.IncomingEvent
 import com.tgspamshield.domain.model.PrivateMessageEvent
 import com.tgspamshield.domain.model.TelegramInlineResult
@@ -828,6 +829,20 @@ class TdLibClientImpl(
             is TdApi.UpdateMessageInteractionInfo -> {
                 _chatUpdates.tryEmit(update.chatId)
             }
+            is TdApi.UpdateChatNotificationSettings -> {
+                chatCache.computeIfPresent(update.chatId) { _, existing ->
+                    existing.apply {
+                        notificationSettings = update.notificationSettings
+                    }
+                }
+                val muted = (update.notificationSettings?.muteFor ?: 0) > 0
+                _cachedChats.update { list ->
+                    list.map { summary ->
+                        if (summary.chatId == update.chatId) summary.copy(isMuted = muted) else summary
+                    }
+                }
+                _chatUpdates.tryEmit(update.chatId)
+            }
         }
     }
 
@@ -1058,6 +1073,8 @@ class TdLibClientImpl(
         val chat = getOrFetchChat(message.chatId) ?: return
         if (!isCurrentGeneration(expectedGeneration)) return
 
+        val isChatMuted = (chat.notificationSettings?.muteFor ?: 0) > 0
+
         when (val chatType = chat.type) {
             is TdApi.ChatTypePrivate -> {
                 val senderUserId = (message.senderId as? TdApi.MessageSenderUser)?.userId ?: return
@@ -1069,15 +1086,34 @@ class TdLibClientImpl(
                     isOutgoing = message.isOutgoing,
                     messageText = message.content.extractMessageSnippet(),
                     hasReadOutboxHistory = chat.lastReadOutboxMessageId > 0L,
+                    isMuted = isChatMuted,
                 )
                 _incomingEvents.emit(event)
             }
             is TdApi.ChatTypeBasicGroup -> {
-                emitGroupAddIfApplicable(message = message, chat = chat)
+                if (message.content is TdApi.MessageChatAddMembers) {
+                    emitGroupAddIfApplicable(message = message, chat = chat)
+                } else {
+                    emitGroupMessageIfApplicable(
+                        message = message,
+                        chat = chat,
+                        isMuted = isChatMuted,
+                        isSupergroup = false,
+                    )
+                }
             }
             is TdApi.ChatTypeSupergroup -> {
                 if (chatType.isChannel) return
-                emitGroupAddIfApplicable(message = message, chat = chat)
+                if (message.content is TdApi.MessageChatAddMembers) {
+                    emitGroupAddIfApplicable(message = message, chat = chat)
+                } else {
+                    emitGroupMessageIfApplicable(
+                        message = message,
+                        chat = chat,
+                        isMuted = isChatMuted,
+                        isSupergroup = true,
+                    )
+                }
             }
             else -> Unit
         }
@@ -1101,6 +1137,55 @@ class TdLibClientImpl(
             messageEpochSec = message.date.toLong(),
         )
         _incomingEvents.emit(event)
+    }
+
+    private suspend fun emitGroupMessageIfApplicable(
+        message: TdApi.Message,
+        chat: TdApi.Chat,
+        isMuted: Boolean,
+        isSupergroup: Boolean,
+    ) {
+        if (isGroupServiceMessage(message.content)) return
+        val (senderUserId, senderName) = when (val sender = message.senderId) {
+            is TdApi.MessageSenderUser -> sender.userId to null
+            is TdApi.MessageSenderChat -> 0L to chatCache[sender.chatId]?.title?.takeIf { it.isNotBlank() }
+            else -> 0L to null
+        }
+        val event = GroupMessageEvent(
+            chatId = message.chatId,
+            messageId = message.id,
+            senderUserId = senderUserId,
+            chatTitle = chat.title.orEmpty(),
+            messageEpochSec = message.date.toLong(),
+            isOutgoing = message.isOutgoing,
+            messageText = message.content.extractMessageSnippet(),
+            isMuted = isMuted,
+            isSupergroup = isSupergroup,
+            senderName = senderName,
+        )
+        _incomingEvents.emit(event)
+    }
+
+    private fun isGroupServiceMessage(content: TdApi.MessageContent?): Boolean = when (content) {
+        null,
+        is TdApi.MessageChatAddMembers,
+        is TdApi.MessageChatDeleteMember,
+        is TdApi.MessageChatJoinByLink,
+        is TdApi.MessageChatJoinByRequest,
+        is TdApi.MessageBasicGroupChatCreate,
+        is TdApi.MessageSupergroupChatCreate,
+        is TdApi.MessageChatChangeTitle,
+        is TdApi.MessageChatChangePhoto,
+        is TdApi.MessageChatDeletePhoto,
+        is TdApi.MessagePinMessage,
+        is TdApi.MessageChatUpgradeTo,
+        is TdApi.MessageChatUpgradeFrom,
+        is TdApi.MessageChatSetMessageAutoDeleteTime,
+        is TdApi.MessageChatSetTheme,
+        is TdApi.MessageChatSetBackground,
+        is TdApi.MessageCustomServiceAction,
+        -> true
+        else -> false
     }
 
     private fun cacheUser(user: TdApi.User): UserProfile {

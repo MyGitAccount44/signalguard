@@ -268,7 +268,7 @@ class SettingsScreenTest {
     }
 
     @Test
-    fun smartNotificationsToggleRevealsSetupHintAndFiresChannelSettingsIntent() {
+    fun telegramNotificationsToggleDisplaysUpdatedLabelsAndFiresChannelSettingsIntent() {
         val viewModel = createViewModel()
 
         composeRule.setContent {
@@ -280,21 +280,19 @@ class SettingsScreenTest {
             }
         }
 
-        assertFalse(settingsRepository.settings.value.notifyAllowedDms)
+        assertTrue(settingsRepository.settings.value.notifyAllowedDms)
+        composeRule.onNodeWithText("Telegram Message Notifications")
+            .performScrollTo()
+            .assertIsDisplayed()
+        composeRule.onNodeWithText("Notify on incoming Telegram DMs and group messages (spam stays silent)")
+            .performScrollTo()
+            .assertIsDisplayed()
+        assertEquals(0, composeRule.onAllNodesWithText("Smart Notifications").fetchSemanticsNodes().size)
+        assertEquals(0, composeRule.onAllNodesWithText("Notify for Allowed DMs").fetchSemanticsNodes().size)
+
         composeRule.onNodeWithTag("switch_notify_allowed_dms")
             .performScrollTo()
-            .assertIsOff()
-        assertEquals(
-            0,
-            composeRule.onAllNodesWithTag("btn_allowed_dm_channel_settings")
-                .fetchSemanticsNodes()
-                .size,
-        )
-
-        composeRule.onNodeWithTag("switch_notify_allowed_dms").performClick()
-
-        assertTrue(settingsRepository.settings.value.notifyAllowedDms)
-        composeRule.onNodeWithTag("switch_notify_allowed_dms").assertIsOn()
+            .assertIsOn()
         composeRule.onNodeWithText("1. In Official Telegram: Settings → Notifications and Sounds → Private Chats → Off.")
             .performScrollTo()
             .assertIsDisplayed()
@@ -316,12 +314,29 @@ class SettingsScreenTest {
             ShieldApplication.ALLOWED_DM_CHANNEL_ID,
             startedIntent.getStringExtra(Settings.EXTRA_CHANNEL_ID),
         )
+
+        composeRule.onNodeWithTag("switch_notify_allowed_dms")
+            .performScrollTo()
+            .performClick()
+
+        assertFalse(settingsRepository.settings.value.notifyAllowedDms)
+        composeRule.onNodeWithTag("switch_notify_allowed_dms").assertIsOff()
+        assertEquals(
+            0,
+            composeRule.onAllNodesWithTag("btn_allowed_dm_channel_settings")
+                .fetchSemanticsNodes()
+                .size,
+        )
+
+        composeRule.onNodeWithTag("switch_notify_allowed_dms").performClick()
+        assertTrue(settingsRepository.settings.value.notifyAllowedDms)
+        composeRule.onNodeWithTag("switch_notify_allowed_dms").assertIsOn()
     }
 
     @Test
     fun confirmLogOutPreservesNotifyAllowedDmsWhileResettingOnboarding() {
         runBlocking {
-            settingsRepository.setNotifyAllowedDms(true)
+            settingsRepository.setNotifyAllowedDms(false)
         }
         val viewModel = createViewModel()
 
@@ -339,7 +354,7 @@ class SettingsScreenTest {
             .performClick()
         composeRule.onNodeWithTag("confirm_logout_button").performClick()
 
-        assertTrue(settingsRepository.settings.value.notifyAllowedDms)
+        assertFalse(settingsRepository.settings.value.notifyAllowedDms)
         assertFalse(settingsRepository.settings.value.onboardingCompleted)
         assertEquals(0L, settingsRepository.settings.value.activatedAtEpochSec)
         assertEquals(0L, settingsRepository.settings.value.lastProcessedMessageEpochSec)

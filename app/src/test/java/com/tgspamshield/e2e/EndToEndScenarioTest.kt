@@ -672,7 +672,8 @@ class EndToEndScenarioTest {
         }
         composeRule.waitForIdle()
 
-        composeRule.onNodeWithTag(MainTab.DASHBOARD.testTag).assertIsDisplayed().assertIsSelected()
+        composeRule.onNodeWithTag(MainTab.TELEGRAM.testTag).assertIsDisplayed().assertIsSelected()
+        composeRule.onNodeWithTag(MainTab.DASHBOARD.testTag).assertIsDisplayed()
         assertEquals(0, composeRule.onAllNodesWithTag("welcome_get_started_button").fetchSemanticsNodes().size)
 
         val reloggedSettings = runBlocking { harness.settingsRepository.getSettings() }
