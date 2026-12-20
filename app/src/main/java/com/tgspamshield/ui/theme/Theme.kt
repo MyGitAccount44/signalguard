@@ -675,6 +675,16 @@ fun bubbleColorsFor(theme: AppColorTheme, darkTheme: Boolean): ChatBubbleColors 
     AppColorTheme.DAYLIGHT_BLUE -> if (darkTheme) DaylightBlueDarkBubbles else DaylightBlueLightBubbles
 }
 
+fun isDarkThemeFor(
+    colorTheme: AppColorTheme,
+    themeMode: ThemeMode,
+    systemDark: Boolean,
+): Boolean = when (themeMode) {
+    ThemeMode.DARK -> true
+    ThemeMode.LIGHT -> false
+    ThemeMode.SYSTEM -> if (colorTheme == AppColorTheme.DAYLIGHT_BLUE) false else systemDark
+}
+
 @Composable
 fun TgSpamShieldTheme(
     colorTheme: AppColorTheme = AppColorTheme.MIDNIGHT_CYBER,
@@ -685,11 +695,11 @@ fun TgSpamShieldTheme(
     content: @Composable () -> Unit,
 ) {
     val systemDark = isSystemInDarkTheme()
-    val useDarkTheme = when (themeMode) {
-        ThemeMode.DARK -> true
-        ThemeMode.LIGHT -> false
-        ThemeMode.SYSTEM -> if (colorTheme == AppColorTheme.DAYLIGHT_BLUE) false else systemDark
-    }
+    val useDarkTheme = isDarkThemeFor(
+        colorTheme = colorTheme,
+        themeMode = themeMode,
+        systemDark = systemDark,
+    )
 
     val colorScheme = remember(colorTheme, useDarkTheme) {
         colorSchemeFor(colorTheme, useDarkTheme)

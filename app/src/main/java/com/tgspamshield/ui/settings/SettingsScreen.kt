@@ -5,6 +5,8 @@ import android.content.Intent
 import android.provider.Settings
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.background
+import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -20,9 +22,11 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -62,9 +66,13 @@ import com.tgspamshield.ShieldApplication
 import com.tgspamshield.data.telegram.ConnectionState
 import com.tgspamshield.data.telegram.normalizeTelegramReactionEmoji
 import com.tgspamshield.domain.messaging.MessageSource
+import com.tgspamshield.domain.model.AppColorTheme
+import com.tgspamshield.domain.model.ThemeMode
 import com.tgspamshield.service.BatteryOptimizationHelper
 import com.tgspamshield.sms.DefaultSmsRoleHelper
 import com.tgspamshield.ui.common.ChannelIconBadge
+import com.tgspamshield.ui.theme.bubbleColorsFor
+import com.tgspamshield.ui.theme.isDarkThemeFor
 import java.time.Instant
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
@@ -77,6 +85,7 @@ fun SettingsRoute(
     modifier: Modifier = Modifier,
     onOpenSmsFilterRules: () -> Unit = {},
     onOpenBlockedSmsSenders: () -> Unit = {},
+    onOpenAppearance: () -> Unit = {},
 ) {
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
     val context = LocalContext.current
@@ -162,6 +171,7 @@ fun SettingsRoute(
             BatteryOptimizationHelper.requestExemption(context)
         },
         onDefaultReactionEmojiChange = viewModel::setDefaultReactionEmoji,
+        onOpenAppearance = onOpenAppearance,
     )
 }
 
@@ -193,6 +203,7 @@ fun SettingsContent(
     isBatteryExempt: Boolean = true,
     onRequestBatteryExemption: () -> Unit = {},
     onDefaultReactionEmojiChange: (String) -> Unit = {},
+    onOpenAppearance: () -> Unit = {},
 ) {
     Column(
         modifier = modifier
@@ -241,6 +252,12 @@ fun SettingsContent(
             containerColor = MaterialTheme.colorScheme.primaryContainer,
             contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
             modifier = Modifier.testTag("section_header_global"),
+        )
+
+        AppearanceSettingsRowCard(
+            colorTheme = uiState.settings.colorTheme,
+            themeMode = uiState.settings.themeMode,
+            onClick = onOpenAppearance,
         )
 
         SettingsSectionCard(title = "Inbox Layout") {
@@ -820,6 +837,67 @@ private fun SettingsToggleRow(
             onCheckedChange = onCheckedChange,
             modifier = Modifier.testTag(switchTestTag),
         )
+    }
+}
+
+@Composable
+private fun AppearanceSettingsRowCard(
+    colorTheme: AppColorTheme,
+    themeMode: ThemeMode,
+    onClick: () -> Unit,
+) {
+    val systemDark = isSystemInDarkTheme()
+    val useDark = isDarkThemeFor(
+        colorTheme = colorTheme,
+        themeMode = themeMode,
+        systemDark = systemDark,
+    )
+    val accentColor = bubbleColorsFor(colorTheme, useDark).accent
+
+    OutlinedCard(
+        onClick = onClick,
+        modifier = Modifier
+            .fillMaxWidth()
+            .testTag("row_appearance_settings"),
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 16.dp, vertical = 14.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween,
+        ) {
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = "Appearance & Themes",
+                    style = MaterialTheme.typography.titleMedium,
+                    color = MaterialTheme.colorScheme.primary,
+                    fontWeight = FontWeight.SemiBold,
+                )
+                Spacer(modifier = Modifier.height(4.dp))
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(10.dp)
+                            .background(color = accentColor, shape = CircleShape)
+                            .testTag("appearance_theme_preview_dot"),
+                    )
+                    Text(
+                        text = colorTheme.displayName,
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+            }
+            Icon(
+                imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight,
+                contentDescription = "Open Appearance & Themes",
+                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
     }
 }
 

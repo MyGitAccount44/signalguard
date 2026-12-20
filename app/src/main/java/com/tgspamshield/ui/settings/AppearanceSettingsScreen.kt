@@ -1,0 +1,681 @@
+package com.tgspamshield.ui.settings
+
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.isSystemInDarkTheme
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.IntrinsicSize
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.filled.Check
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedCard
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Slider
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.material3.TopAppBar
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.getValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.lifecycle.ViewModel
+import androidx.lifecycle.ViewModelProvider
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.viewModelScope
+import com.tgspamshield.domain.model.AppColorTheme
+import com.tgspamshield.domain.model.ChatBackgroundPattern
+import com.tgspamshield.domain.model.MAX_MESSAGE_CORNER_DP
+import com.tgspamshield.domain.model.MAX_MESSAGE_TEXT_SIZE_SP
+import com.tgspamshield.domain.model.MIN_MESSAGE_CORNER_DP
+import com.tgspamshield.domain.model.MIN_MESSAGE_TEXT_SIZE_SP
+import com.tgspamshield.domain.model.ShieldSettings
+import com.tgspamshield.domain.model.ThemeMode
+import com.tgspamshield.domain.model.clampMessageCornerRadiusDp
+import com.tgspamshield.domain.model.clampMessageTextSizeSp
+import com.tgspamshield.domain.repository.SettingsRepository
+import com.tgspamshield.ui.common.ChatWallpaperBackground
+import com.tgspamshield.ui.common.modernBubbleShape
+import com.tgspamshield.ui.theme.ChatAppearanceConfig
+import com.tgspamshield.ui.theme.ChatBubbleColors
+import com.tgspamshield.ui.theme.LocalChatAppearance
+import com.tgspamshield.ui.theme.bubbleColorsFor
+import com.tgspamshield.ui.theme.isDarkThemeFor
+import kotlin.math.roundToInt
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.launch
+
+class AppearanceSettingsViewModel(
+    private val settingsRepository: SettingsRepository,
+) : ViewModel() {
+
+    val settings: StateFlow<ShieldSettings> = settingsRepository.settings
+
+    fun setColorTheme(theme: AppColorTheme) {
+        viewModelScope.launch {
+            settingsRepository.setColorTheme(theme)
+        }
+    }
+
+    fun setThemeMode(mode: ThemeMode) {
+        viewModelScope.launch {
+            settingsRepository.setThemeMode(mode)
+        }
+    }
+
+    fun setMessageTextSizeSp(sizeSp: Int) {
+        viewModelScope.launch {
+            settingsRepository.setMessageTextSizeSp(sizeSp)
+        }
+    }
+
+    fun setMessageCornerRadiusDp(radiusDp: Int) {
+        viewModelScope.launch {
+            settingsRepository.setMessageCornerRadiusDp(radiusDp)
+        }
+    }
+
+    fun setChatBackgroundPattern(pattern: ChatBackgroundPattern) {
+        viewModelScope.launch {
+            settingsRepository.setChatBackgroundPattern(pattern)
+        }
+    }
+
+    companion object {
+        fun factory(
+            settingsRepository: SettingsRepository,
+        ): ViewModelProvider.Factory = object : ViewModelProvider.Factory {
+            @Suppress("UNCHECKED_CAST")
+            override fun <T : ViewModel> create(modelClass: Class<T>): T {
+                require(modelClass.isAssignableFrom(AppearanceSettingsViewModel::class.java)) {
+                    "Unknown ViewModel class: ${modelClass.name}"
+                }
+                return AppearanceSettingsViewModel(
+                    settingsRepository = settingsRepository,
+                ) as T
+            }
+        }
+    }
+}
+
+@Composable
+fun AppearanceSettingsRoute(
+    viewModel: AppearanceSettingsViewModel,
+    onBack: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val settings by viewModel.settings.collectAsStateWithLifecycle()
+
+    AppearanceSettingsScreen(
+        settings = settings,
+        onBack = onBack,
+        onMessageTextSizeChange = viewModel::setMessageTextSizeSp,
+        onColorThemeChange = viewModel::setColorTheme,
+        onThemeModeChange = viewModel::setThemeMode,
+        onChatBackgroundPatternChange = viewModel::setChatBackgroundPattern,
+        onMessageCornerRadiusChange = viewModel::setMessageCornerRadiusDp,
+        modifier = modifier,
+    )
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun AppearanceSettingsScreen(
+    settings: ShieldSettings,
+    onBack: () -> Unit,
+    onMessageTextSizeChange: (Int) -> Unit,
+    onColorThemeChange: (AppColorTheme) -> Unit,
+    onThemeModeChange: (ThemeMode) -> Unit,
+    onChatBackgroundPatternChange: (ChatBackgroundPattern) -> Unit,
+    onMessageCornerRadiusChange: (Int) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val systemDark = isSystemInDarkTheme()
+    val clampedTextSize = clampMessageTextSizeSp(settings.messageTextSizeSp)
+    val clampedCornerRadius = clampMessageCornerRadiusDp(settings.messageCornerRadiusDp)
+    val previewDark = isDarkThemeFor(
+        colorTheme = settings.colorTheme,
+        themeMode = settings.themeMode,
+        systemDark = systemDark,
+    )
+    val previewBubbleColors = bubbleColorsFor(settings.colorTheme, previewDark)
+    val previewAppearance = ChatAppearanceConfig(
+        colorTheme = settings.colorTheme,
+        bubbleColors = previewBubbleColors,
+        messageTextSizeSp = clampedTextSize,
+        messageCornerRadiusDp = clampedCornerRadius,
+        chatBackgroundPattern = settings.chatBackgroundPattern,
+    )
+
+    Scaffold(
+        modifier = modifier.fillMaxSize(),
+        topBar = {
+            TopAppBar(
+                title = { Text(text = "Appearance & Themes") },
+                navigationIcon = {
+                    IconButton(
+                        onClick = onBack,
+                        modifier = Modifier.testTag("appearance_back_button"),
+                    ) {
+                        Icon(
+                            imageVector = Icons.AutoMirrored.Filled.ArrowBack,
+                            contentDescription = "Back",
+                        )
+                    }
+                },
+            )
+        },
+    ) { innerPadding ->
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(innerPadding)
+                .verticalScroll(rememberScrollState())
+                .padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(16.dp),
+        ) {
+            // Section 1 — Message Text Size
+            OutlinedCard(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("section_message_text_size"),
+            ) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(16.dp),
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text(
+                            text = "Message Text Size",
+                            style = MaterialTheme.typography.titleMedium,
+                            color = MaterialTheme.colorScheme.primary,
+                            fontWeight = FontWeight.SemiBold,
+                        )
+                        Text(
+                            text = "$clampedTextSize sp",
+                            style = MaterialTheme.typography.labelLarge,
+                            fontWeight = FontWeight.SemiBold,
+                            color = MaterialTheme.colorScheme.onSurface,
+                            modifier = Modifier.testTag("text_message_text_size"),
+                        )
+                    }
+                    Spacer(modifier = Modifier.height(6.dp))
+                    Slider(
+                        value = clampedTextSize.toFloat(),
+                        onValueChange = { value ->
+                            onMessageTextSizeChange(value.roundToInt())
+                        },
+                        valueRange = MIN_MESSAGE_TEXT_SIZE_SP.toFloat()..MAX_MESSAGE_TEXT_SIZE_SP.toFloat(),
+                        steps = (MAX_MESSAGE_TEXT_SIZE_SP - MIN_MESSAGE_TEXT_SIZE_SP - 1).coerceAtLeast(0),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("slider_message_text_size"),
+                    )
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                    ) {
+                        Text(
+                            text = "$MIN_MESSAGE_TEXT_SIZE_SP sp",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                        Text(
+                            text = "$MAX_MESSAGE_TEXT_SIZE_SP sp",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                }
+            }
+
+            // Section 2 — Live Chat Preview Card
+            CompositionLocalProvider(LocalChatAppearance provides previewAppearance) {
+                LiveChatPreviewCard(
+                    pattern = settings.chatBackgroundPattern,
+                    bubbleColors = previewBubbleColors,
+                    textSizeSp = clampedTextSize,
+                    cornerRadiusDp = clampedCornerRadius,
+                )
+            }
+
+            // Section 3 — Color Theme
+            OutlinedCard(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("section_color_theme"),
+            ) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(vertical = 16.dp),
+                ) {
+                    Text(
+                        text = "Color Theme",
+                        style = MaterialTheme.typography.titleMedium,
+                        color = MaterialTheme.colorScheme.primary,
+                        fontWeight = FontWeight.SemiBold,
+                        modifier = Modifier.padding(horizontal = 16.dp),
+                    )
+                    Spacer(modifier = Modifier.height(12.dp))
+                    LazyRow(
+                        contentPadding = PaddingValues(horizontal = 16.dp),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("color_theme_carousel"),
+                    ) {
+                        items(
+                            items = AppColorTheme.entries,
+                            key = { it.name },
+                        ) { theme ->
+                            val cardDark = isDarkThemeFor(
+                                colorTheme = theme,
+                                themeMode = settings.themeMode,
+                                systemDark = systemDark,
+                            )
+                            val themeBubbles = bubbleColorsFor(theme, cardDark)
+                            ThemePreviewCard(
+                                theme = theme,
+                                bubbleColors = themeBubbles,
+                                selected = settings.colorTheme == theme,
+                                onClick = { onColorThemeChange(theme) },
+                            )
+                        }
+                    }
+                }
+            }
+
+            // Section 4 — Display Mode
+            OutlinedCard(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("section_display_mode"),
+            ) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(16.dp),
+                ) {
+                    Text(
+                        text = "Display Mode",
+                        style = MaterialTheme.typography.titleMedium,
+                        color = MaterialTheme.colorScheme.primary,
+                        fontWeight = FontWeight.SemiBold,
+                    )
+                    Spacer(modifier = Modifier.height(12.dp))
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("display_mode_segmented_row"),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        ThemeMode.entries.forEach { mode ->
+                            FilterChip(
+                                selected = settings.themeMode == mode,
+                                onClick = { onThemeModeChange(mode) },
+                                label = {
+                                    Text(
+                                        text = mode.displayName,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                },
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .testTag("theme_mode_chip_${mode.name}"),
+                            )
+                        }
+                    }
+                }
+            }
+
+            // Section 5 — Chat Wallpaper Pattern
+            OutlinedCard(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("section_chat_wallpaper"),
+            ) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(16.dp),
+                ) {
+                    Text(
+                        text = "Chat Wallpaper Pattern",
+                        style = MaterialTheme.typography.titleMedium,
+                        color = MaterialTheme.colorScheme.primary,
+                        fontWeight = FontWeight.SemiBold,
+                    )
+                    Spacer(modifier = Modifier.height(10.dp))
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .horizontalScroll(rememberScrollState())
+                            .testTag("wallpaper_pattern_row"),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        ChatBackgroundPattern.entries.forEach { pattern ->
+                            FilterChip(
+                                selected = settings.chatBackgroundPattern == pattern,
+                                onClick = { onChatBackgroundPatternChange(pattern) },
+                                label = { Text(text = pattern.displayName) },
+                                modifier = Modifier.testTag("wallpaper_chip_${pattern.name}"),
+                            )
+                        }
+                    }
+                }
+            }
+
+            // Section 6 — Message Corners
+            OutlinedCard(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("section_message_corners"),
+            ) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(16.dp),
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text(
+                            text = "Message Corners",
+                            style = MaterialTheme.typography.titleMedium,
+                            color = MaterialTheme.colorScheme.primary,
+                            fontWeight = FontWeight.SemiBold,
+                        )
+                        Text(
+                            text = "$clampedCornerRadius dp",
+                            style = MaterialTheme.typography.labelLarge,
+                            fontWeight = FontWeight.SemiBold,
+                            color = MaterialTheme.colorScheme.onSurface,
+                            modifier = Modifier.testTag("text_message_corner_radius"),
+                        )
+                    }
+                    Spacer(modifier = Modifier.height(6.dp))
+                    Slider(
+                        value = clampedCornerRadius.toFloat(),
+                        onValueChange = { value ->
+                            onMessageCornerRadiusChange(value.roundToInt())
+                        },
+                        valueRange = MIN_MESSAGE_CORNER_DP.toFloat()..MAX_MESSAGE_CORNER_DP.toFloat(),
+                        steps = (MAX_MESSAGE_CORNER_DP - MIN_MESSAGE_CORNER_DP - 1).coerceAtLeast(0),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("slider_message_corners"),
+                    )
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                    ) {
+                        Text(
+                            text = "$MIN_MESSAGE_CORNER_DP dp",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                        Text(
+                            text = "$MAX_MESSAGE_CORNER_DP dp",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun LiveChatPreviewCard(
+    pattern: ChatBackgroundPattern,
+    bubbleColors: ChatBubbleColors,
+    textSizeSp: Int,
+    cornerRadiusDp: Int,
+) {
+    val bodyStyle = MaterialTheme.typography.bodyMedium.copy(
+        fontSize = textSizeSp.sp,
+        lineHeight = (textSizeSp * 1.32f).sp,
+    )
+
+    OutlinedCard(
+        shape = RoundedCornerShape(18.dp),
+        modifier = Modifier
+            .fillMaxWidth()
+            .testTag("live_chat_preview_card"),
+    ) {
+        ChatWallpaperBackground(
+            pattern = pattern,
+            modifier = Modifier.fillMaxWidth(),
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(14.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                Box(
+                    modifier = Modifier.fillMaxWidth(),
+                    contentAlignment = Alignment.CenterStart,
+                ) {
+                    Surface(
+                        shape = modernBubbleShape(
+                            isOutgoing = false,
+                            cornerRadiusDp = cornerRadiusDp,
+                        ),
+                        color = bubbleColors.incomingContainer,
+                        contentColor = bubbleColors.incomingContent,
+                        tonalElevation = 1.dp,
+                        modifier = Modifier.widthIn(max = 290.dp),
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 9.dp),
+                            verticalArrangement = Arrangement.spacedBy(6.dp),
+                        ) {
+                            Surface(
+                                color = bubbleColors.incomingContent.copy(alpha = 0.08f),
+                                shape = RoundedCornerShape(8.dp),
+                            ) {
+                                Row(modifier = Modifier.height(IntrinsicSize.Min)) {
+                                    Box(
+                                        modifier = Modifier
+                                            .width(3.dp)
+                                            .fillMaxHeight()
+                                            .background(bubbleColors.accent),
+                                    )
+                                    Column(
+                                        modifier = Modifier.padding(
+                                            horizontal = 8.dp,
+                                            vertical = 4.dp,
+                                        ),
+                                    ) {
+                                        Text(
+                                            text = "You",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            fontWeight = FontWeight.Bold,
+                                            color = bubbleColors.accent,
+                                        )
+                                        Text(
+                                            text = "Good morning! 👋",
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = bubbleColors.incomingContent.copy(alpha = 0.85f),
+                                        )
+                                    }
+                                }
+                            }
+                            Text(
+                                text = "Do you know what time it is?",
+                                style = bodyStyle,
+                                color = bubbleColors.incomingContent,
+                            )
+                            Text(
+                                text = "09:41",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = bubbleColors.incomingContent.copy(alpha = 0.7f),
+                                modifier = Modifier.align(Alignment.End),
+                            )
+                        }
+                    }
+                }
+
+                Box(
+                    modifier = Modifier.fillMaxWidth(),
+                    contentAlignment = Alignment.CenterEnd,
+                ) {
+                    Surface(
+                        shape = modernBubbleShape(
+                            isOutgoing = true,
+                            cornerRadiusDp = cornerRadiusDp,
+                        ),
+                        color = bubbleColors.outgoingContainer,
+                        contentColor = bubbleColors.outgoingContent,
+                        tonalElevation = 1.dp,
+                        modifier = Modifier.widthIn(max = 290.dp),
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 9.dp),
+                            verticalArrangement = Arrangement.spacedBy(4.dp),
+                        ) {
+                            Text(
+                                text = "It's morning in Tokyo 😎",
+                                style = bodyStyle,
+                                color = bubbleColors.outgoingContent,
+                            )
+                            Text(
+                                text = "09:42",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = bubbleColors.outgoingContent.copy(alpha = 0.75f),
+                                modifier = Modifier.align(Alignment.End),
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun ThemePreviewCard(
+    theme: AppColorTheme,
+    bubbleColors: ChatBubbleColors,
+    selected: Boolean,
+    onClick: () -> Unit,
+) {
+    val borderStroke = if (selected) {
+        BorderStroke(2.dp, bubbleColors.accent)
+    } else {
+        BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
+    }
+
+    OutlinedCard(
+        shape = RoundedCornerShape(14.dp),
+        border = borderStroke,
+        modifier = Modifier
+            .width(108.dp)
+            .clip(RoundedCornerShape(14.dp))
+            .clickable(onClick = onClick)
+            .testTag("theme_card_${theme.name}"),
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(8.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+        ) {
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(68.dp)
+                    .clip(RoundedCornerShape(10.dp))
+                    .background(bubbleColors.wallpaperBase)
+                    .padding(8.dp),
+            ) {
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.TopStart)
+                        .width(50.dp)
+                        .height(14.dp)
+                        .clip(RoundedCornerShape(6.dp))
+                        .background(bubbleColors.incomingContainer),
+                )
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.BottomEnd)
+                        .width(56.dp)
+                        .height(14.dp)
+                        .clip(RoundedCornerShape(6.dp))
+                        .background(bubbleColors.outgoingContainer),
+                )
+                if (selected) {
+                    Box(
+                        modifier = Modifier
+                            .align(Alignment.TopEnd)
+                            .size(20.dp)
+                            .clip(CircleShape)
+                            .background(bubbleColors.accent)
+                            .testTag("theme_card_check_${theme.name}"),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.Check,
+                            contentDescription = "Selected",
+                            tint = Color.White,
+                            modifier = Modifier.size(13.dp),
+                        )
+                    }
+                }
+            }
+            Text(
+                text = theme.displayName,
+                style = MaterialTheme.typography.labelMedium,
+                fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
+    }
+}
