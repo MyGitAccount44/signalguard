@@ -1,9 +1,14 @@
 package com.tgspamshield.data.repository
 
 import com.tgspamshield.domain.model.AllowedUser
+import com.tgspamshield.domain.model.AppColorTheme
 import com.tgspamshield.domain.model.BlockedEvent
+import com.tgspamshield.domain.model.ChatBackgroundPattern
 import com.tgspamshield.domain.model.EnforcementMode
 import com.tgspamshield.domain.model.ShieldSettings
+import com.tgspamshield.domain.model.ThemeMode
+import com.tgspamshield.domain.model.clampMessageCornerRadiusDp
+import com.tgspamshield.domain.model.clampMessageTextSizeSp
 import com.tgspamshield.domain.repository.AllowlistRepository
 import com.tgspamshield.domain.repository.BlockedEventRepository
 import com.tgspamshield.domain.repository.SettingsRepository
@@ -95,8 +100,34 @@ class InMemorySettingsRepository(initial: ShieldSettings = ShieldSettings()) : S
         }
     }
 
+    override suspend fun setColorTheme(theme: AppColorTheme) {
+        stateFlow.update { it.copy(colorTheme = theme) }
+    }
+
+    override suspend fun setThemeMode(mode: ThemeMode) {
+        stateFlow.update { it.copy(themeMode = mode) }
+    }
+
+    override suspend fun setMessageTextSizeSp(sizeSp: Int) {
+        stateFlow.update { it.copy(messageTextSizeSp = clampMessageTextSizeSp(sizeSp)) }
+    }
+
+    override suspend fun setMessageCornerRadiusDp(radiusDp: Int) {
+        stateFlow.update { it.copy(messageCornerRadiusDp = clampMessageCornerRadiusDp(radiusDp)) }
+    }
+
+    override suspend fun setChatBackgroundPattern(pattern: ChatBackgroundPattern) {
+        stateFlow.update { it.copy(chatBackgroundPattern = pattern) }
+    }
+
     override suspend fun updateSettings(transform: (ShieldSettings) -> ShieldSettings) {
-        stateFlow.update(transform)
+        stateFlow.update { current ->
+            val updated = transform(current)
+            updated.copy(
+                messageTextSizeSp = clampMessageTextSizeSp(updated.messageTextSizeSp),
+                messageCornerRadiusDp = clampMessageCornerRadiusDp(updated.messageCornerRadiusDp),
+            )
+        }
     }
 }
 

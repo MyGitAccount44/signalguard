@@ -21,5 +21,10 @@ data class ShieldSettings(
     val unifiedInboxEnabled: Boolean = false,
     val defaultReactionEmoji: String = "❤️",
     val mutedSmsThreadIds: Set<Long> = emptySet(),
+    val colorTheme: AppColorTheme = AppColorTheme.MIDNIGHT_CYBER,
+    val themeMode: ThemeMode = ThemeMode.SYSTEM,
+    val messageTextSizeSp: Int = DEFAULT_MESSAGE_TEXT_SIZE_SP,
+    val messageCornerRadiusDp: Int = DEFAULT_MESSAGE_CORNER_DP,
+    val chatBackgroundPattern: ChatBackgroundPattern = ChatBackgroundPattern.NONE,
 )
 
