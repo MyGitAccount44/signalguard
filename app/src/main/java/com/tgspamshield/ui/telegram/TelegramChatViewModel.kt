@@ -8,6 +8,7 @@ import com.tgspamshield.data.telegram.normalizeTelegramReactionEmoji
 import com.tgspamshield.domain.messaging.TelegramChatKind
 import com.tgspamshield.domain.messaging.TelegramChatMessage
 import com.tgspamshield.domain.messaging.TelegramChatSummary
+import com.tgspamshield.domain.messaging.TelegramMediaKind
 import com.tgspamshield.domain.model.TelegramInlineResult
 import com.tgspamshield.domain.model.TelegramMentionQuery
 import com.tgspamshield.domain.model.TelegramMentionSuggestion
@@ -41,6 +42,7 @@ data class TelegramChatUiState(
     val replyingTo: TelegramChatMessage? = null,
     val pendingPhotoPath: String? = null,
     val lightboxPhotoPath: String? = null,
+    val lightboxIsAnimation: Boolean = false,
     val actionMenuMessage: TelegramChatMessage? = null,
     val defaultReactionEmoji: String = "❤️",
     val availableReactions: List<String> = TelegramClient.DEFAULT_TELEGRAM_REACTIONS,
@@ -122,9 +124,10 @@ class TelegramChatViewModel(
             try {
                 val loaded = telegramClient.getChatMessages(chatId, 50)
                     .sortedWith(compareBy<TelegramChatMessage> { it.timestampEpochMs }.thenBy { it.id })
-                _uiState.update {
-                    it.copy(
-                        messages = loaded,
+                _uiState.update { state ->
+                    val downloaded = state.downloadedPaths
+                    state.copy(
+                        messages = loaded.map { it.withDownloadedPaths(downloaded) },
                         isLoading = false,
                         errorMessage = null,
                     )
@@ -138,6 +141,16 @@ class TelegramChatViewModel(
                     val thumbnailFileId = preview?.thumbnailFileId
                     if (preview != null && preview.thumbnailLocalPath.isNullOrBlank() && thumbnailFileId != null && thumbnailFileId > 0) {
                         requestMediaDownload(thumbnailFileId)
+                    }
+                    val media = message.media
+                    if (media != null && media.kind == TelegramMediaKind.ANIMATION) {
+                        val animThumbFileId = media.thumbnailFileId
+                        if (media.thumbnailLocalPath.isNullOrBlank() && animThumbFileId != null && animThumbFileId > 0) {
+                            requestMediaDownload(animThumbFileId)
+                        }
+                        if (media.localPath.isNullOrBlank() && media.fileId > 0) {
+                            requestMediaDownload(media.fileId)
+                        }
                     }
                 }
                 val unreadIncomingIds = loaded
@@ -254,8 +267,9 @@ class TelegramChatViewModel(
                         )
                         _uiState.update { state ->
                             if (parseTelegramAtQuery(state.draft) == parsed) {
+                                val downloaded = state.downloadedPaths
                                 state.copy(
-                                    inlineResults = results,
+                                    inlineResults = results.map { it.withDownloadedPaths(downloaded) },
                                     isLoadingInlineResults = false,
                                 )
                             } else {
@@ -266,6 +280,16 @@ class TelegramChatViewModel(
                             val thumbFileId = result.thumbnailFileId
                             if (result.thumbnailLocalPath.isNullOrBlank() && thumbFileId != null && thumbFileId > 0) {
                                 requestMediaDownload(thumbFileId)
+                            }
+                            if (result.type == "animation") {
+                                val mediaFileId = result.mediaFileId
+                                val shouldDownloadMedia = (thumbFileId == null || !result.thumbnailIsMpeg4) &&
+                                    result.mediaLocalPath.isNullOrBlank() &&
+                                    mediaFileId != null &&
+                                    mediaFileId > 0
+                                if (shouldDownloadMedia && mediaFileId != null) {
+                                    requestMediaDownload(mediaFileId)
+                                }
                             }
                         }
                     } catch (e: CancellationException) {
@@ -392,6 +416,8 @@ class TelegramChatViewModel(
                         state.copy(
                             downloadedPaths = state.downloadedPaths + (fileId to path),
                             downloadingFileIds = state.downloadingFileIds - fileId,
+                            messages = state.messages.map { it.withDownloadedFile(fileId, path) },
+                            inlineResults = state.inlineResults.map { it.withDownloadedFile(fileId, path) },
                         )
                     }
                 } else {
@@ -613,14 +639,24 @@ class TelegramChatViewModel(
         _uiState.update { it.copy(pendingPhotoPath = null) }
     }
 
-    fun openLightbox(localPath: String) {
+    fun openLightbox(localPath: String, isAnimation: Boolean = false) {
         if (localPath.isNotBlank()) {
-            _uiState.update { it.copy(lightboxPhotoPath = localPath) }
+            _uiState.update {
+                it.copy(
+                    lightboxPhotoPath = localPath,
+                    lightboxIsAnimation = isAnimation,
+                )
+            }
         }
     }
 
     fun closeLightbox() {
-        _uiState.update { it.copy(lightboxPhotoPath = null) }
+        _uiState.update {
+            it.copy(
+                lightboxPhotoPath = null,
+                lightboxIsAnimation = false,
+            )
+        }
     }
 
     fun openMessageActions(message: TelegramChatMessage) {
@@ -903,5 +939,98 @@ class TelegramChatViewModel(
                 ) as T
             }
         }
+    }
+}
+
+private fun TelegramChatMessage.withDownloadedFile(fileId: Int, path: String): TelegramChatMessage {
+    val updatedAvatar = if (senderAvatarFileId == fileId && senderAvatarLocalPath.isNullOrBlank()) {
+        path
+    } else {
+        senderAvatarLocalPath
+    }
+    val updatedMedia = media?.let { info ->
+        val newLocal = if (info.fileId == fileId && info.localPath.isNullOrBlank()) path else info.localPath
+        val newThumb = if (info.thumbnailFileId == fileId && info.thumbnailLocalPath.isNullOrBlank()) {
+            path
+        } else {
+            info.thumbnailLocalPath
+        }
+        if (newLocal != info.localPath || newThumb != info.thumbnailLocalPath) {
+            info.copy(localPath = newLocal, thumbnailLocalPath = newThumb, isDownloading = false)
+        } else {
+            info
+        }
+    }
+    val updatedPreview = linkPreview?.let { preview ->
+        if (preview.thumbnailFileId == fileId && preview.thumbnailLocalPath.isNullOrBlank()) {
+            preview.copy(thumbnailLocalPath = path)
+        } else {
+            preview
+        }
+    }
+    return if (updatedAvatar != senderAvatarLocalPath || updatedMedia != media || updatedPreview != linkPreview) {
+        copy(
+            senderAvatarLocalPath = updatedAvatar,
+            media = updatedMedia,
+            linkPreview = updatedPreview,
+        )
+    } else {
+        this
+    }
+}
+
+private fun TelegramChatMessage.withDownloadedPaths(downloadedPaths: Map<Int, String>): TelegramChatMessage {
+    if (downloadedPaths.isEmpty()) return this
+    val updatedAvatar = senderAvatarLocalPath?.takeIf { it.isNotBlank() }
+        ?: senderAvatarFileId?.let { downloadedPaths[it] }
+        ?: senderAvatarLocalPath
+    val updatedMedia = media?.let { info ->
+        val newLocal = info.localPath?.takeIf { it.isNotBlank() } ?: downloadedPaths[info.fileId]
+        val newThumb = info.thumbnailLocalPath?.takeIf { it.isNotBlank() }
+            ?: info.thumbnailFileId?.let { downloadedPaths[it] }
+        if (newLocal != info.localPath || newThumb != info.thumbnailLocalPath) {
+            info.copy(localPath = newLocal, thumbnailLocalPath = newThumb, isDownloading = false)
+        } else {
+            info
+        }
+    }
+    val updatedPreview = linkPreview?.let { preview ->
+        val newThumb = preview.thumbnailLocalPath?.takeIf { it.isNotBlank() }
+            ?: preview.thumbnailFileId?.let { downloadedPaths[it] }
+        if (newThumb != preview.thumbnailLocalPath) preview.copy(thumbnailLocalPath = newThumb) else preview
+    }
+    return if (updatedAvatar != senderAvatarLocalPath || updatedMedia != media || updatedPreview != linkPreview) {
+        copy(
+            senderAvatarLocalPath = updatedAvatar,
+            media = updatedMedia,
+            linkPreview = updatedPreview,
+        )
+    } else {
+        this
+    }
+}
+
+private fun TelegramInlineResult.withDownloadedFile(fileId: Int, path: String): TelegramInlineResult {
+    val newThumb = if (thumbnailFileId == fileId && thumbnailLocalPath.isNullOrBlank()) path else thumbnailLocalPath
+    val newMedia = if (mediaFileId == fileId && mediaLocalPath.isNullOrBlank()) path else mediaLocalPath
+    return if (newThumb != thumbnailLocalPath || newMedia != mediaLocalPath) {
+        copy(thumbnailLocalPath = newThumb, mediaLocalPath = newMedia)
+    } else {
+        this
+    }
+}
+
+private fun TelegramInlineResult.withDownloadedPaths(downloadedPaths: Map<Int, String>): TelegramInlineResult {
+    if (downloadedPaths.isEmpty()) return this
+    val newThumb = thumbnailLocalPath?.takeIf { it.isNotBlank() }
+        ?: thumbnailFileId?.let { downloadedPaths[it] }
+        ?: thumbnailLocalPath
+    val newMedia = mediaLocalPath?.takeIf { it.isNotBlank() }
+        ?: mediaFileId?.let { downloadedPaths[it] }
+        ?: mediaLocalPath
+    return if (newThumb != thumbnailLocalPath || newMedia != mediaLocalPath) {
+        copy(thumbnailLocalPath = newThumb, mediaLocalPath = newMedia)
+    } else {
+        this
     }
 }

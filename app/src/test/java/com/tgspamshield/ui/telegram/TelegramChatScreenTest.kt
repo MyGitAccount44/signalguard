@@ -1830,4 +1830,182 @@ class TelegramChatScreenTest {
         composeRule.onNodeWithText("Select").assertIsDisplayed()
         composeRule.onNodeWithText("Delete").assertIsDisplayed()
     }
+
+    @Test
+    fun animationMessageAutoDownloadsThumbnailAndVideoRendersBadgeAndOpensGifLightbox() {
+        val thumbFile = createTempPngFile()
+        val mp4File = File.createTempFile("tg_gif_", ".mp4").apply {
+            deleteOnExit()
+            writeBytes(byteArrayOf(0, 0, 0, 24))
+        }
+        try {
+            val animFileId = 601
+            val thumbFileId = 602
+            val chatId = 701L
+            val fakeClient = FakeTelegramClient().apply {
+                downloadableFiles[animFileId] = mp4File.absolutePath
+                downloadableFiles[thumbFileId] = thumbFile.absolutePath
+                messagesByChat[chatId] = mutableListOf(
+                    TelegramChatMessage(
+                        id = 1L,
+                        chatId = chatId,
+                        senderName = "Alice TG",
+                        senderUserId = 9001L,
+                        text = "Check this GIF",
+                        timestampEpochMs = 1_735_000_100_000L,
+                        isOutgoing = false,
+                        isMediaPlaceholder = true,
+                        media = TelegramMediaInfo(
+                            kind = TelegramMediaKind.ANIMATION,
+                            fileId = animFileId,
+                            localPath = null,
+                            width = 320,
+                            height = 240,
+                            thumbnailFileId = thumbFileId,
+                            thumbnailLocalPath = null,
+                        ),
+                    ),
+                )
+            }
+            val viewModel = TelegramChatViewModel(
+                telegramClient = fakeClient,
+                chatId = chatId,
+                title = "Alice TG",
+                kind = TelegramChatKind.PRIVATE,
+                peerUserId = 9001L,
+            )
+
+            composeRule.setContent {
+                TgSpamShieldTheme {
+                    TelegramChatRoute(
+                        viewModel = viewModel,
+                        onBack = {},
+                    )
+                }
+            }
+
+            composeRule.waitUntil(timeoutMillis = 5_000) {
+                val media = viewModel.uiState.value.messages.firstOrNull()?.media
+                media?.localPath == mp4File.absolutePath &&
+                    media.thumbnailLocalPath == thumbFile.absolutePath
+            }
+
+            assertTrue(fakeClient.downloadedFileIds.contains(animFileId))
+            assertTrue(fakeClient.downloadedFileIds.contains(thumbFileId))
+
+            composeRule.onNodeWithTag("media_animation_1").assertIsDisplayed()
+            composeRule.onNodeWithTag("media_animation_badge_1", useUnmergedTree = true).assertIsDisplayed()
+            composeRule.onNodeWithText("Check this GIF").assertIsDisplayed()
+
+            composeRule.onNodeWithTag("media_animation_1").performClick()
+
+            composeRule.onNodeWithTag("btn_close_lightbox").assertIsDisplayed()
+            composeRule.onNodeWithTag("lightbox_animation").assertIsDisplayed()
+
+            composeRule.onNodeWithTag("btn_close_lightbox").performClick()
+            assertEquals(0, composeRule.onAllNodesWithTag("lightbox_animation").fetchSemanticsNodes().size)
+        } finally {
+            thumbFile.delete()
+            mp4File.delete()
+        }
+    }
+
+    @Test
+    fun inlineGifResultsAutoDownloadMpeg4StaticAndNullThumbFallbackAndRenderPreviews() {
+        val staticThumb = createTempPngFile()
+        val mpeg4Thumb = File.createTempFile("tg_inline_thumb_", ".mp4").apply {
+            deleteOnExit()
+            writeBytes(byteArrayOf(0, 0, 0, 24))
+        }
+        val mediaMp4A = File.createTempFile("tg_inline_media_a_", ".mp4").apply {
+            deleteOnExit()
+            writeBytes(byteArrayOf(0, 0, 0, 24))
+        }
+        val mediaMp4B = File.createTempFile("tg_inline_media_b_", ".mp4").apply {
+            deleteOnExit()
+            writeBytes(byteArrayOf(0, 0, 0, 24))
+        }
+        try {
+            val chatId = 701L
+            val fakeClient = FakeTelegramClient().apply {
+                downloadableFiles[701] = mpeg4Thumb.absolutePath
+                downloadableFiles[702] = staticThumb.absolutePath
+                downloadableFiles[703] = mediaMp4A.absolutePath
+                downloadableFiles[704] = mediaMp4B.absolutePath
+                inlineResultsByBot["gif"] = listOf(
+                    TelegramInlineResult(
+                        queryId = 5100L,
+                        id = "gif_mpeg4",
+                        type = "animation",
+                        title = "MP4 Thumb",
+                        thumbnailFileId = 701,
+                        thumbnailIsMpeg4 = true,
+                        mediaFileId = 705,
+                    ),
+                    TelegramInlineResult(
+                        queryId = 5100L,
+                        id = "gif_static",
+                        type = "animation",
+                        title = "Static Thumb",
+                        thumbnailFileId = 702,
+                        thumbnailIsMpeg4 = false,
+                        mediaFileId = 703,
+                    ),
+                    TelegramInlineResult(
+                        queryId = 5100L,
+                        id = "gif_no_thumb",
+                        type = "animation",
+                        title = "No Thumb",
+                        thumbnailFileId = null,
+                        thumbnailIsMpeg4 = false,
+                        mediaFileId = 704,
+                    ),
+                )
+            }
+            val viewModel = TelegramChatViewModel(
+                telegramClient = fakeClient,
+                chatId = chatId,
+                title = "Alice TG",
+                kind = TelegramChatKind.PRIVATE,
+                peerUserId = 9001L,
+            )
+
+            composeRule.setContent {
+                TgSpamShieldTheme {
+                    TelegramChatRoute(
+                        viewModel = viewModel,
+                        onBack = {},
+                    )
+                }
+            }
+
+            composeRule.onNodeWithTag("input_tg_message").performTextInput("@gif dance")
+            composeRule.runOnIdle {
+                ShadowLooper.idleMainLooper(400, TimeUnit.MILLISECONDS)
+            }
+
+            composeRule.waitUntil(timeoutMillis = 5_000) {
+                val results = viewModel.uiState.value.inlineResults
+                results.size == 3 &&
+                    results[0].thumbnailLocalPath == mpeg4Thumb.absolutePath &&
+                    results[1].thumbnailLocalPath == staticThumb.absolutePath &&
+                    results[1].mediaLocalPath == mediaMp4A.absolutePath &&
+                    results[2].mediaLocalPath == mediaMp4B.absolutePath
+            }
+
+            assertTrue(fakeClient.downloadedFileIds.contains(701))
+            assertTrue(fakeClient.downloadedFileIds.contains(702))
+            assertTrue(fakeClient.downloadedFileIds.contains(703))
+            assertTrue(fakeClient.downloadedFileIds.contains(704))
+
+            composeRule.onNodeWithTag("inline_gif_preview_gif_mpeg4", useUnmergedTree = true).assertIsDisplayed()
+            composeRule.onNodeWithTag("inline_gif_preview_gif_static", useUnmergedTree = true).assertIsDisplayed()
+            composeRule.onNodeWithTag("inline_gif_preview_gif_no_thumb", useUnmergedTree = true).assertIsDisplayed()
+        } finally {
+            staticThumb.delete()
+            mpeg4Thumb.delete()
+            mediaMp4A.delete()
+            mediaMp4B.delete()
+        }
+    }
 }

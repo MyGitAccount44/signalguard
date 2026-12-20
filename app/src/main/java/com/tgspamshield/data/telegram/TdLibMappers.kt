@@ -232,6 +232,7 @@ fun TdApi.MessageContent?.extractMediaInfo(): TelegramMediaInfo? = when (this) {
         if (animData == null || file == null) {
             null
         } else {
+            val thumbFile = animData.thumbnail?.file?.takeIf { it.id > 0 }
             TelegramMediaInfo(
                 kind = TelegramMediaKind.ANIMATION,
                 fileId = file.id,
@@ -242,6 +243,8 @@ fun TdApi.MessageContent?.extractMediaInfo(): TelegramMediaInfo? = when (this) {
                 durationSec = animData.duration.takeIf { it > 0 },
                 width = animData.width.takeIf { it > 0 },
                 height = animData.height.takeIf { it > 0 },
+                thumbnailFileId = thumbFile?.id,
+                thumbnailLocalPath = thumbFile?.toLocalPathOrNull(),
             )
         }
     }
@@ -295,7 +298,10 @@ fun TdApi.InlineQueryResult.toTelegramInlineResult(queryId: Long): TelegramInlin
     return when (this) {
         is TdApi.InlineQueryResultAnimation -> {
             val resultId = id?.takeIf { it.isNotBlank() } ?: return null
-            val thumbFile = animation?.thumbnail?.file?.takeIf { it.id > 0 }
+            val anim = animation
+            val thumb = anim?.thumbnail
+            val thumbFile = thumb?.file?.takeIf { it.id > 0 }
+            val mediaFile = anim?.animation?.takeIf { it.id > 0 }
             TelegramInlineResult(
                 queryId = queryId,
                 id = resultId,
@@ -304,6 +310,9 @@ fun TdApi.InlineQueryResult.toTelegramInlineResult(queryId: Long): TelegramInlin
                 description = "",
                 thumbnailLocalPath = thumbFile?.toLocalPathOrNull(),
                 thumbnailFileId = thumbFile?.id?.takeIf { it > 0 },
+                thumbnailIsMpeg4 = thumb?.format is TdApi.ThumbnailFormatMpeg4,
+                mediaFileId = mediaFile?.id,
+                mediaLocalPath = mediaFile?.toLocalPathOrNull(),
             )
         }
         is TdApi.InlineQueryResultPhoto -> {

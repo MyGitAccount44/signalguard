@@ -948,6 +948,7 @@ class ShieldAppTest {
                 displayName = "Alex Neighbor",
                 snippet = "Ping",
                 dateEpochMs = 1_735_000_000_000L,
+                unreadCount = 0,
             ),
         )
         val recordingTgNotifier = object : AllowedMessageNotifier {
