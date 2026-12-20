@@ -6,6 +6,7 @@ import android.provider.Settings
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
@@ -20,8 +21,6 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.Send
-import androidx.compose.material.icons.filled.Email
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -58,8 +57,10 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.tgspamshield.ShieldApplication
 import com.tgspamshield.data.telegram.ConnectionState
+import com.tgspamshield.domain.messaging.MessageSource
 import com.tgspamshield.service.BatteryOptimizationHelper
 import com.tgspamshield.sms.DefaultSmsRoleHelper
+import com.tgspamshield.ui.common.ChannelIconBadge
 import java.time.Instant
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
@@ -270,7 +271,12 @@ fun SettingsContent(
         SettingsSectionHeader(
             title = "Telegram",
             subtitle = "DM & group spam rules, notifications & account",
-            icon = Icons.AutoMirrored.Filled.Send,
+            badgeContent = {
+                ChannelIconBadge(
+                    source = MessageSource.TELEGRAM,
+                    size = 22.dp,
+                )
+            },
             containerColor = MaterialTheme.colorScheme.secondaryContainer,
             contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
             modifier = Modifier.testTag("section_header_telegram"),
@@ -459,7 +465,12 @@ fun SettingsContent(
         SettingsSectionHeader(
             title = "SMS",
             subtitle = "Default SMS handler, keyword rules & blocked senders",
-            icon = Icons.Default.Email,
+            badgeContent = {
+                ChannelIconBadge(
+                    source = MessageSource.SMS,
+                    size = 22.dp,
+                )
+            },
             containerColor = MaterialTheme.colorScheme.tertiaryContainer,
             contentColor = MaterialTheme.colorScheme.onTertiaryContainer,
             modifier = Modifier.testTag("section_header_sms"),
@@ -611,10 +622,11 @@ fun SettingsContent(
 private fun SettingsSectionHeader(
     title: String,
     subtitle: String,
-    icon: ImageVector,
     containerColor: Color,
     contentColor: Color,
     modifier: Modifier = Modifier,
+    icon: ImageVector? = null,
+    badgeContent: (@Composable () -> Unit)? = null,
 ) {
     Surface(
         modifier = modifier.fillMaxWidth(),
@@ -628,18 +640,33 @@ private fun SettingsSectionHeader(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(12.dp),
         ) {
-            Surface(
-                shape = RoundedCornerShape(10.dp),
-                color = containerColor,
-                contentColor = contentColor,
-            ) {
-                Icon(
-                    imageVector = icon,
-                    contentDescription = null,
-                    modifier = Modifier
-                        .padding(8.dp)
-                        .size(20.dp),
-                )
+            if (badgeContent != null) {
+                Surface(
+                    shape = RoundedCornerShape(10.dp),
+                    color = containerColor,
+                    contentColor = contentColor,
+                ) {
+                    Box(
+                        modifier = Modifier.padding(7.dp),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        badgeContent()
+                    }
+                }
+            } else if (icon != null) {
+                Surface(
+                    shape = RoundedCornerShape(10.dp),
+                    color = containerColor,
+                    contentColor = contentColor,
+                ) {
+                    Icon(
+                        imageVector = icon,
+                        contentDescription = null,
+                        modifier = Modifier
+                            .padding(8.dp)
+                            .size(20.dp),
+                    )
+                }
             }
             Column(modifier = Modifier.weight(1f)) {
                 Text(

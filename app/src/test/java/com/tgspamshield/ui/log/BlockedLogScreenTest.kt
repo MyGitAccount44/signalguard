@@ -1,5 +1,6 @@
 package com.tgspamshield.ui.log
 
+import androidx.compose.ui.test.assertContentDescriptionEquals
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
@@ -416,14 +417,14 @@ class BlockedLogScreenTest {
         composeRule.onNodeWithTag("source_badge_$tgDmId")
             .assertIsDisplayed()
             .onChild()
-            .assertTextEquals("Telegram")
+            .assertContentDescriptionEquals("Telegram")
         composeRule.onNodeWithText("Blocked & Deleted").assertIsDisplayed()
 
         composeRule.onNodeWithText("Unknown Inviter").assertIsDisplayed()
         composeRule.onNodeWithTag("source_badge_$tgGroupId")
             .assertIsDisplayed()
             .onChild()
-            .assertTextEquals("Telegram")
+            .assertContentDescriptionEquals("Telegram")
         composeRule.onNodeWithText("Left Group").assertIsDisplayed()
 
         composeRule.onNode(hasScrollAction()).performScrollToNode(hasText("+15550100"))
@@ -431,7 +432,7 @@ class BlockedLogScreenTest {
         composeRule.onNodeWithTag("source_badge_$smsId")
             .assertIsDisplayed()
             .onChild()
-            .assertTextEquals("SMS")
+            .assertContentDescriptionEquals("SMS")
         composeRule.onNodeWithText("SMS Deleted & Muted").assertIsDisplayed()
 
         // Telegram filter hides SMS events
@@ -451,7 +452,7 @@ class BlockedLogScreenTest {
         composeRule.onNodeWithTag("source_badge_$smsId")
             .assertIsDisplayed()
             .onChild()
-            .assertTextEquals("SMS")
+            .assertContentDescriptionEquals("SMS")
         assertEquals(0, composeRule.onAllNodesWithText("Crypto Shiller").fetchSemanticsNodes().size)
         assertEquals(0, composeRule.onAllNodesWithText("Unknown Inviter").fetchSemanticsNodes().size)
 
@@ -530,7 +531,7 @@ class BlockedLogScreenTest {
         composeRule.onNodeWithTag("source_badge_$smsId")
             .assertIsDisplayed()
             .onChild()
-            .assertTextEquals("SMS")
+            .assertContentDescriptionEquals("SMS")
         composeRule.onNodeWithText("SMS Deleted").assertIsDisplayed()
 
         composeRule.onNodeWithTag("chip_blocked_filter_telegram").performClick()

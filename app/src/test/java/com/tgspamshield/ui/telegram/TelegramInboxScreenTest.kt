@@ -1,23 +1,33 @@
 package com.tgspamshield.ui.telegram
 
+import android.graphics.Bitmap
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.longClick
 import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTextInput
+import androidx.compose.ui.test.performTouchInput
 import com.tgspamshield.domain.messaging.TelegramChatKind
 import com.tgspamshield.domain.messaging.TelegramChatSummary
+import com.tgspamshield.domain.model.UserProfile
 import com.tgspamshield.fakes.FakeTelegramClient
 import com.tgspamshield.ui.theme.TgSpamShieldTheme
+import kotlinx.coroutines.CompletableDeferred
+import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
+import org.junit.Before
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
+import java.io.File
 
 @RunWith(RobolectricTestRunner::class)
 @Config(qualifiers = "w411dp-h891dp")
@@ -25,6 +35,30 @@ class TelegramInboxScreenTest {
 
     @get:Rule
     val composeRule = createComposeRule()
+
+    @Before
+    fun setUp() {
+        LocalBitmapCache.clear()
+    }
+
+    @After
+    fun tearDown() {
+        LocalBitmapCache.clear()
+    }
+
+    private fun createTempPngFile(): File {
+        val file = File.createTempFile("tg_avatar_", ".png")
+        file.deleteOnExit()
+        val bitmap = Bitmap.createBitmap(16, 16, Bitmap.Config.ARGB_8888)
+        try {
+            file.outputStream().use { out ->
+                assertTrue(bitmap.compress(Bitmap.CompressFormat.PNG, 100, out))
+            }
+        } finally {
+            bitmap.recycle()
+        }
+        return file
+    }
 
     @Test
     fun filterChipsFilterChatsAcrossAllDmsGroupsAndChannels() {
@@ -248,5 +282,199 @@ class TelegramInboxScreenTest {
         composeRule.onNodeWithTag("btn_clear_inbox_search").performClick()
         composeRule.onNodeWithTag("tg_chat_row_101").assertIsDisplayed()
         composeRule.onNodeWithTag("tg_chat_row_-201").assertIsDisplayed()
+    }
+
+    @Test
+    fun instantCachedInboxDisplaysCachedChatsImmediatelyAndDownloadsAvatar() {
+        val avatarFile = createTempPngFile()
+        try {
+            val gate = CompletableDeferred<Unit>()
+            val avatarFileId = 777
+            val cachedChat = TelegramChatSummary(
+                chatId = 101L,
+                title = "Cached Alice",
+                kind = TelegramChatKind.PRIVATE,
+                peerUserId = 5001L,
+                lastMessageText = "Instant cached message",
+                lastMessageEpochMs = 1_735_000_400_000L,
+                unreadCount = 1,
+                avatarFileId = avatarFileId,
+            )
+            val fakeClient = FakeTelegramClient().apply {
+                downloadableFiles[avatarFileId] = avatarFile.absolutePath
+                chats.add(cachedChat)
+                cachedChatsFlow.value = listOf(cachedChat)
+                getChatsGate = gate
+            }
+            val viewModel = TelegramInboxViewModel(telegramClient = fakeClient)
+
+            composeRule.setContent {
+                TgSpamShieldTheme {
+                    TelegramInboxRoute(
+                        viewModel = viewModel,
+                        onOpenChat = {},
+                    )
+                }
+            }
+
+            composeRule.onNodeWithTag("tg_chat_row_101").assertIsDisplayed()
+            composeRule.onNodeWithText("Cached Alice").assertIsDisplayed()
+            composeRule.onNodeWithText("Instant cached message").assertIsDisplayed()
+
+            composeRule.waitUntil(timeoutMillis = 5_000) {
+                viewModel.uiState.value.downloadedAvatarPaths[avatarFileId] == avatarFile.absolutePath
+            }
+            assertTrue(fakeClient.downloadedFileIds.contains(avatarFileId))
+
+            gate.complete(Unit)
+            composeRule.waitForIdle()
+        } finally {
+            avatarFile.delete()
+        }
+    }
+
+    @Test
+    fun longPressMultiSelectMutesArchivesAndDeletesViaConfirmationDialog() {
+        val fakeClient = FakeTelegramClient().apply {
+            chats.addAll(
+                listOf(
+                    TelegramChatSummary(
+                        chatId = 101L,
+                        title = "Alice DM",
+                        kind = TelegramChatKind.PRIVATE,
+                        peerUserId = 5001L,
+                        lastMessageText = "Hey there!",
+                        lastMessageEpochMs = 1_735_000_400_000L,
+                    ),
+                    TelegramChatSummary(
+                        chatId = 102L,
+                        title = "Bob DM",
+                        kind = TelegramChatKind.PRIVATE,
+                        peerUserId = 5002L,
+                        lastMessageText = "See you soon",
+                        lastMessageEpochMs = 1_735_000_300_000L,
+                    ),
+                ),
+            )
+        }
+        val viewModel = TelegramInboxViewModel(telegramClient = fakeClient)
+
+        composeRule.setContent {
+            TgSpamShieldTheme {
+                TelegramInboxRoute(
+                    viewModel = viewModel,
+                    onOpenChat = {},
+                )
+            }
+        }
+
+        // Long press 101 -> enters multi-select mode
+        composeRule.onNodeWithTag("tg_chat_row_101").performTouchInput { longClick() }
+        composeRule.onNodeWithTag("inbox_multiselect_bar").assertIsDisplayed()
+        composeRule.onNodeWithText("1 Selected").assertIsDisplayed()
+        composeRule.onNodeWithTag("btn_multiselect_mute").assertIsDisplayed()
+        composeRule.onNodeWithTag("btn_multiselect_archive").assertIsDisplayed()
+        composeRule.onNodeWithTag("btn_multiselect_delete").assertIsDisplayed()
+
+        // Mute 101
+        composeRule.onNodeWithTag("btn_multiselect_mute").performClick()
+        composeRule.waitForIdle()
+        assertEquals(listOf(101L to true), fakeClient.chatMutedCalls)
+        assertEquals(0, composeRule.onAllNodesWithTag("inbox_multiselect_bar").fetchSemanticsNodes().size)
+
+        // Long press 101 -> Archive 101
+        composeRule.onNodeWithTag("tg_chat_row_101").performTouchInput { longClick() }
+        composeRule.onNodeWithTag("btn_multiselect_archive").performClick()
+        composeRule.waitForIdle()
+        assertEquals(listOf(101L to true), fakeClient.chatArchivedCalls)
+        assertEquals(0, composeRule.onAllNodesWithTag("tg_chat_row_101").fetchSemanticsNodes().size)
+
+        // Long press 102 -> Delete via confirmation dialog
+        composeRule.onNodeWithTag("tg_chat_row_102").performTouchInput { longClick() }
+        composeRule.onNodeWithTag("btn_multiselect_delete").performClick()
+        composeRule.onNodeWithText("Delete selected chats?").assertIsDisplayed()
+        composeRule.onNodeWithTag("btn_confirm_multiselect_delete").performClick()
+        composeRule.waitForIdle()
+        assertEquals(listOf(102L), fakeClient.deletedChatIds)
+        assertEquals(0, composeRule.onAllNodesWithTag("tg_chat_row_102").fetchSemanticsNodes().size)
+    }
+
+    @Test
+    @Config(qualifiers = "w320dp-h891dp")
+    fun composeFabCreatesNewDmAndInvokesOnOpenChat() {
+        val fakeClient = FakeTelegramClient().apply {
+            users[5001L] = UserProfile(
+                id = 5001L,
+                firstName = "Bob",
+                lastName = "Contact",
+                username = "bob_tg",
+                isContact = true,
+            )
+        }
+        val viewModel = TelegramInboxViewModel(telegramClient = fakeClient)
+        val openedChats = mutableListOf<TelegramChatSummary>()
+
+        composeRule.setContent {
+            TgSpamShieldTheme {
+                TelegramInboxRoute(
+                    viewModel = viewModel,
+                    onOpenChat = { openedChats += it },
+                )
+            }
+        }
+
+        composeRule.onNodeWithTag("fab_new_telegram_chat").performClick()
+        composeRule.onNodeWithText("New Telegram Chat").assertIsDisplayed()
+        composeRule.waitUntil(timeoutMillis = 5_000) {
+            composeRule.onAllNodesWithTag("tg_contact_row_5001").fetchSemanticsNodes().isNotEmpty()
+        }
+        composeRule.onNodeWithTag("tg_contact_row_5001").performClick()
+        composeRule.waitForIdle()
+
+        assertEquals(listOf(5001L), fakeClient.createdPrivateChatUserIds)
+        assertEquals(1, openedChats.size)
+        assertEquals(TelegramChatKind.PRIVATE, openedChats.first().kind)
+        assertEquals(5001L, openedChats.first().peerUserId)
+    }
+
+    @Test
+    @Config(qualifiers = "w320dp-h891dp")
+    fun composeFabCreatesNewGroupAndInvokesOnOpenChat() {
+        val fakeClient = FakeTelegramClient().apply {
+            users[5002L] = UserProfile(
+                id = 5002L,
+                firstName = "Carol",
+                lastName = "Contact",
+                username = "carol_tg",
+                isContact = true,
+            )
+        }
+        val viewModel = TelegramInboxViewModel(telegramClient = fakeClient)
+        val openedChats = mutableListOf<TelegramChatSummary>()
+
+        composeRule.setContent {
+            TgSpamShieldTheme {
+                TelegramInboxRoute(
+                    viewModel = viewModel,
+                    onOpenChat = { openedChats += it },
+                )
+            }
+        }
+
+        composeRule.onNodeWithTag("fab_new_telegram_chat").performClick()
+        composeRule.onNodeWithTag("tab_new_tg_group").performClick()
+        composeRule.onNodeWithText("New Telegram Group").assertIsDisplayed()
+        composeRule.onNodeWithTag("input_tg_group_title").performTextInput("Project Squad")
+        composeRule.waitUntil(timeoutMillis = 5_000) {
+            composeRule.onAllNodesWithTag("tg_group_contact_5002").fetchSemanticsNodes().isNotEmpty()
+        }
+        composeRule.onNodeWithTag("tg_group_contact_5002").performClick()
+        composeRule.onNodeWithTag("btn_create_tg_group").assertIsEnabled().performClick()
+        composeRule.waitForIdle()
+
+        assertEquals(listOf(listOf(5002L) to "Project Squad"), fakeClient.createdBasicGroupChats)
+        assertEquals(1, openedChats.size)
+        assertEquals("Project Squad", openedChats.single().title)
+        assertEquals(TelegramChatKind.BASIC_GROUP, openedChats.single().kind)
     }
 }

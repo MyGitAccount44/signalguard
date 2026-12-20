@@ -82,6 +82,12 @@ class TelegramChatViewModel(
                         errorMessage = null,
                     )
                 }
+                loaded.forEach { message ->
+                    val avatarFileId = message.senderAvatarFileId
+                    if (message.senderAvatarLocalPath.isNullOrBlank() && avatarFileId != null && avatarFileId > 0) {
+                        requestMediaDownload(avatarFileId)
+                    }
+                }
                 val unreadIncomingIds = loaded
                     .filter { !it.isOutgoing && it.id !in markedReadMessageIds }
                     .map { it.id }

@@ -4,6 +4,7 @@ import android.net.Uri
 import androidx.compose.foundation.layout.consumeWindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.List
 import androidx.compose.material.icons.automirrored.filled.Send
@@ -26,6 +27,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.navigation.NavGraph.Companion.findStartDestination
@@ -35,6 +38,7 @@ import androidx.navigation.compose.composable
 import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
 import androidx.navigation.navArgument
+import com.tgspamshield.R
 import com.tgspamshield.data.telegram.AuthState
 import com.tgspamshield.di.AppContainer
 import com.tgspamshield.domain.messaging.TelegramChatKind
@@ -285,10 +289,22 @@ private fun MainShell(
                                 }
                             },
                             icon = {
-                                Icon(
-                                    imageVector = tab.icon,
-                                    contentDescription = tab.label,
-                                )
+                                when (tab) {
+                                    MainTab.TELEGRAM -> Icon(
+                                        painter = painterResource(R.drawable.ic_channel_telegram),
+                                        contentDescription = tab.label,
+                                        modifier = Modifier.size(24.dp),
+                                    )
+                                    MainTab.SMS -> Icon(
+                                        painter = painterResource(R.drawable.ic_channel_sms),
+                                        contentDescription = tab.label,
+                                        modifier = Modifier.size(24.dp),
+                                    )
+                                    else -> Icon(
+                                        imageVector = tab.icon,
+                                        contentDescription = tab.label,
+                                    )
+                                }
                             },
                             label = { Text(text = tab.label, maxLines = 1) },
                             modifier = Modifier.testTag(tab.testTag),
@@ -346,7 +362,10 @@ private fun MainShell(
             composable(MainTab.SMS.navRoute) {
                 val smsInboxViewModel: SmsInboxViewModel = viewModel(
                     key = "sms_inbox_vm_$shellGeneration",
-                    factory = SmsInboxViewModel.factory(smsStore = container.smsStore),
+                    factory = SmsInboxViewModel.factory(
+                        smsStore = container.smsStore,
+                        settingsRepository = container.settingsRepository,
+                    ),
                 )
                 SmsInboxRoute(
                     viewModel = smsInboxViewModel,
@@ -364,6 +383,7 @@ private fun MainShell(
                     factory = UnifiedInboxViewModel.factory(
                         telegramClient = container.telegramClient,
                         smsStore = container.smsStore,
+                        settingsRepository = container.settingsRepository,
                     ),
                 )
                 UnifiedInboxRoute(
