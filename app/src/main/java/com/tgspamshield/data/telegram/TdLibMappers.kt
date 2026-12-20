@@ -6,6 +6,7 @@ import com.tgspamshield.domain.messaging.TelegramLinkPreview
 import com.tgspamshield.domain.messaging.TelegramMediaInfo
 import com.tgspamshield.domain.messaging.TelegramMediaKind
 import com.tgspamshield.domain.messaging.TelegramReactionCount
+import com.tgspamshield.domain.messaging.TelegramStickerFormat
 import com.tgspamshield.domain.model.TelegramInlineResult
 import com.tgspamshield.domain.model.UserProfile
 import com.tgspamshield.domain.model.UserType
@@ -250,19 +251,51 @@ fun TdApi.MessageContent?.extractMediaInfo(): TelegramMediaInfo? = when (this) {
         }
     }
     is TdApi.MessageSticker -> {
-        val stickerData = sticker
-        val file = stickerData?.sticker?.takeIf { it.id > 0 }
-        if (stickerData == null || file == null) {
-            null
+        val stickerData = sticker ?: return null
+        val format = when (stickerData.format) {
+            is TdApi.StickerFormatWebp -> TelegramStickerFormat.WEBP
+            is TdApi.StickerFormatWebm -> TelegramStickerFormat.WEBM
+            is TdApi.StickerFormatTgs -> TelegramStickerFormat.TGS
+            else -> TelegramStickerFormat.WEBP
+        }
+        val stickerEmoji = stickerData.emoji?.takeIf { it.isNotBlank() }
+        val thumbFile = stickerData.thumbnail?.file?.takeIf { it.id > 0 }
+        val stickerFile = stickerData.sticker?.takeIf { it.id > 0 }
+        if (format == TelegramStickerFormat.TGS) {
+            if (thumbFile == null && stickerFile == null) {
+                null
+            } else {
+                val thumbPath = thumbFile?.toLocalPathOrNull()
+                TelegramMediaInfo(
+                    kind = TelegramMediaKind.STICKER,
+                    fileId = thumbFile?.id ?: 0,
+                    localPath = thumbPath,
+                    isDownloading = thumbFile?.isDownloadingNow() ?: false,
+                    width = stickerData.width.takeIf { it > 0 },
+                    height = stickerData.height.takeIf { it > 0 },
+                    thumbnailFileId = thumbFile?.id,
+                    thumbnailLocalPath = thumbPath,
+                    stickerFormat = format,
+                    stickerEmoji = stickerEmoji,
+                )
+            }
         } else {
-            TelegramMediaInfo(
-                kind = TelegramMediaKind.STICKER,
-                fileId = file.id,
-                localPath = file.toLocalPathOrNull(),
-                isDownloading = file.isDownloadingNow(),
-                width = stickerData.width.takeIf { it > 0 },
-                height = stickerData.height.takeIf { it > 0 },
-            )
+            if (stickerFile == null && thumbFile == null) {
+                null
+            } else {
+                TelegramMediaInfo(
+                    kind = TelegramMediaKind.STICKER,
+                    fileId = stickerFile?.id ?: 0,
+                    localPath = stickerFile?.toLocalPathOrNull(),
+                    isDownloading = stickerFile?.isDownloadingNow() ?: false,
+                    width = stickerData.width.takeIf { it > 0 },
+                    height = stickerData.height.takeIf { it > 0 },
+                    thumbnailFileId = thumbFile?.id,
+                    thumbnailLocalPath = thumbFile?.toLocalPathOrNull(),
+                    stickerFormat = format,
+                    stickerEmoji = stickerEmoji,
+                )
+            }
         }
     }
     else -> null

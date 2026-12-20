@@ -187,10 +187,10 @@ class TelegramChatViewModel(
                         requestMediaDownload(thumbnailFileId)
                     }
                     val media = message.media
-                    if (media != null && media.kind == TelegramMediaKind.ANIMATION) {
-                        val animThumbFileId = media.thumbnailFileId
-                        if (media.thumbnailLocalPath.isNullOrBlank() && animThumbFileId != null && animThumbFileId > 0) {
-                            requestMediaDownload(animThumbFileId)
+                    if (media != null && (media.kind == TelegramMediaKind.ANIMATION || media.kind == TelegramMediaKind.STICKER)) {
+                        val mediaThumbFileId = media.thumbnailFileId
+                        if (media.thumbnailLocalPath.isNullOrBlank() && mediaThumbFileId != null && mediaThumbFileId > 0) {
+                            requestMediaDownload(mediaThumbFileId)
                         }
                         if (media.localPath.isNullOrBlank() && media.fileId > 0) {
                             requestMediaDownload(media.fileId)
