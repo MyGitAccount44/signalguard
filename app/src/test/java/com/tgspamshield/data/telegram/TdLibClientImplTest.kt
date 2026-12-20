@@ -3103,4 +3103,157 @@ class TdLibClientImplTest {
         assertEquals(4005, results[2].mediaFileId)
         assertEquals("/cache/no_thumb.mp4", results[2].mediaLocalPath)
     }
+
+    @Test
+    fun mappersExtractLastReadOutboxMessageIdAndPendingSendingState() = runTest {
+        val summary = tdChat(
+            id = 910L,
+            type = TdApi.ChatTypePrivate(910L),
+            title = "Bob",
+            lastReadOutboxMessageId = 4321L,
+        ).toTelegramChatSummary()
+        assertEquals(4321L, summary.lastReadOutboxMessageId)
+
+        val pendingTdMsg = tdMessage(
+            id = 10L,
+            chatId = 910L,
+            senderUserId = 1001L,
+            isOutgoing = true,
+        ).apply {
+            sendingState = TdApi.MessageSendingStatePending(1)
+        }
+        val failedTdMsg = tdMessage(
+            id = 11L,
+            chatId = 910L,
+            senderUserId = 1001L,
+            isOutgoing = true,
+        ).apply {
+            sendingState = TdApi.MessageSendingStateFailed()
+        }
+        val sentTdMsg = tdMessage(
+            id = 12L,
+            chatId = 910L,
+            senderUserId = 1001L,
+            isOutgoing = true,
+        )
+
+        assertTrue(pendingTdMsg.isSendingPending())
+        assertFalse(failedTdMsg.isSendingPending())
+        assertFalse(sentTdMsg.isSendingPending())
+
+        val fakeRaw = FakeTdRawClient()
+        val client = createClient(fakeRaw = fakeRaw)
+        bringClientToReady(client = client, fakeRaw = fakeRaw)
+        fakeRaw.pushUpdate(
+            TdApi.UpdateNewChat(
+                tdChat(id = 910L, type = TdApi.ChatTypePrivate(910L), lastReadOutboxMessageId = 11L),
+            ),
+        )
+        fakeRaw.registerHandler<TdApi.GetChatHistory> { query ->
+            if (query.fromMessageId == 0L) {
+                TdApi.Messages(3, arrayOf(sentTdMsg, failedTdMsg, pendingTdMsg))
+            } else {
+                TdApi.Messages(0, emptyArray())
+            }
+        }
+
+        val mapped = client.getChatMessages(chatId = 910L, limit = 10)
+        assertEquals(listOf(10L, 11L, 12L), mapped.map { it.id })
+        assertTrue(mapped[0].isPending)
+        assertFalse(mapped[1].isPending)
+        assertFalse(mapped[2].isPending)
+    }
+
+    @Test
+    fun updateChatReadOutboxUpdatesCacheCachedChatsAndEmitsReadOutboxUpdates() = runTest {
+        val fakeRaw = FakeTdRawClient()
+        val client = createClient(fakeRaw = fakeRaw)
+        bringClientToReady(client = client, fakeRaw = fakeRaw)
+
+        val chatId = 712L
+        val chat = tdChat(
+            id = chatId,
+            type = TdApi.ChatTypePrivate(chatId),
+            title = "Recipient",
+            lastReadOutboxMessageId = 100L,
+        )
+        fakeRaw.registerHandler<TdApi.GetChats> { TdApi.Chats(1, longArrayOf(chatId)) }
+        fakeRaw.registerHandler<TdApi.GetChat> { chat }
+
+        val initialChats = client.getChats()
+        assertEquals(100L, initialChats.single().lastReadOutboxMessageId)
+        assertEquals(100L, client.getChatLastReadOutboxMessageId(chatId))
+
+        val outboxUpdates = mutableListOf<Pair<Long, Long>>()
+        val collectOutboxJob = backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) {
+            client.chatReadOutboxUpdates.toList(outboxUpdates)
+        }
+        val chatUpdates = mutableListOf<Long>()
+        val collectChatJob = backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) {
+            client.chatUpdates.toList(chatUpdates)
+        }
+
+        fakeRaw.pushUpdate(TdApi.UpdateChatReadOutbox(chatId, 250L))
+        advanceUntilIdle()
+
+        assertEquals(listOf(chatId to 250L), outboxUpdates)
+        assertEquals(250L, client.getChatLastReadOutboxMessageId(chatId))
+        assertEquals(250L, client.cachedChats.value.single().lastReadOutboxMessageId)
+
+        fakeRaw.pushUpdate(
+            TdApi.UpdateMessageSendSucceeded(
+                tdMessage(id = 251L, chatId = chatId, senderUserId = 1001L, isOutgoing = true),
+                999L,
+            ),
+        )
+        advanceUntilIdle()
+        assertTrue(chatId in chatUpdates)
+
+        collectOutboxJob.cancel()
+        collectChatJob.cancel()
+    }
+
+    @Test
+    fun getChatSummaryReturnsMappedSummaryAndCachesChat() = runTest {
+        val fakeRaw = FakeTdRawClient()
+        val client = createClient(fakeRaw = fakeRaw)
+        bringClientToReady(client = client, fakeRaw = fakeRaw)
+
+        val chatId = 815L
+        val avatarFile = TdApi.File().apply {
+            id = 505
+            local = TdApi.LocalFile().apply {
+                path = "/tmp/chat_815.jpg"
+                isDownloadingCompleted = true
+            }
+        }
+        val chat = tdChat(
+            id = chatId,
+            type = TdApi.ChatTypePrivate(9002L),
+            title = "Bob Builder",
+        ).apply {
+            photo = TdApi.ChatPhotoInfo().apply {
+                small = avatarFile
+            }
+        }
+        var getChatCalls = 0
+        fakeRaw.registerHandler<TdApi.GetChat> { query ->
+            getChatCalls++
+            assertEquals(chatId, query.chatId)
+            chat
+        }
+
+        val summary = client.getChatSummary(chatId)
+        assertEquals("Bob Builder", summary?.title)
+        assertEquals(TelegramChatKind.PRIVATE, summary?.kind)
+        assertEquals(9002L, summary?.peerUserId)
+        assertEquals(505, summary?.avatarFileId)
+        assertEquals("/tmp/chat_815.jpg", summary?.avatarLocalPath)
+        assertEquals(1, getChatCalls)
+
+        // Second call uses cached TdApi.Chat without issuing another GetChat query.
+        val cached = client.getChatSummary(chatId)
+        assertEquals(summary, cached)
+        assertEquals(1, getChatCalls)
+    }
 }

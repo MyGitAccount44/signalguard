@@ -26,6 +26,7 @@ import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
@@ -85,11 +86,15 @@ import com.tgspamshield.domain.sms.SmsMessageRecord
 import com.tgspamshield.sms.DefaultSmsRoleHelper
 import com.tgspamshield.ui.common.ChatDateDivider
 import com.tgspamshield.ui.common.ChatWallpaperBackground
+import com.tgspamshield.ui.common.ConversationAvatar
 import com.tgspamshield.ui.common.FloatingComposerBar
 import com.tgspamshield.ui.common.LinkifiedMessageText
+import com.tgspamshield.ui.common.MessageDeliveryStatusIcon
+import com.tgspamshield.ui.common.ChatBubbleBox
 import com.tgspamshield.ui.common.formatChatDateDivider
 import com.tgspamshield.ui.common.modernBubbleShape
 import com.tgspamshield.ui.theme.LocalChatAppearance
+import com.tgspamshield.ui.theme.effectiveOutgoingGradient
 import java.time.Instant
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
@@ -290,20 +295,28 @@ fun SmsThreadContent(
             } else {
                 TopAppBar(
                     title = {
-                        Column {
-                            Text(
-                                text = headerTitle,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            ConversationAvatar(
+                                title = headerTitle,
+                                size = 36.dp,
+                                modifier = Modifier.testTag("sms_topbar_avatar"),
                             )
-                            if (hasDisplayName && uiState.address.isNotBlank()) {
+                            Spacer(modifier = Modifier.width(10.dp))
+                            Column {
                                 Text(
-                                    text = uiState.address,
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    text = headerTitle,
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis,
                                 )
+                                if (hasDisplayName && uiState.address.isNotBlank()) {
+                                    Text(
+                                        text = uiState.address,
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                }
                             }
                         }
                     },
@@ -609,6 +622,11 @@ private fun SmsMessageBubble(
     } else {
         appearance.bubbleColors.outgoingContainer
     }
+    val outgoingGradient = if (message.isIncoming) {
+        null
+    } else {
+        effectiveOutgoingGradient(appearance)
+    }
     val contentColor = if (message.isIncoming) {
         appearance.bubbleColors.incomingContent
     } else {
@@ -679,10 +697,12 @@ private fun SmsMessageBubble(
             modifier = Modifier.weight(1f),
             horizontalAlignment = alignment,
         ) {
-            Box(
-                modifier = Modifier
-                    .widthIn(max = 300.dp)
-                    .background(color = containerColor, shape = bubbleShape)
+            ChatBubbleBox(
+                solidColor = containerColor,
+                gradientColors = outgoingGradient,
+                shape = bubbleShape,
+                modifier = Modifier.widthIn(max = 300.dp),
+                afterBackgroundModifier = Modifier
                     .combinedClickable(
                         onClick = {
                             if (isMultiSelectMode) {
@@ -703,15 +723,29 @@ private fun SmsMessageBubble(
                             color = contentColor,
                             style = messageBodyStyle,
                         )
-                        if (message.dateEpochMs > 0L) {
+                        if (message.dateEpochMs > 0L || !message.isIncoming) {
                             Spacer(modifier = Modifier.height(4.dp))
-                            Text(
-                                text = formatMessageTimestamp(message.dateEpochMs),
-                                style = MaterialTheme.typography.labelSmall,
-                                fontWeight = FontWeight.Normal,
-                                color = contentColor.copy(alpha = 0.75f),
+                            Row(
                                 modifier = Modifier.align(Alignment.End),
-                            )
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(4.dp),
+                            ) {
+                                if (message.dateEpochMs > 0L) {
+                                    Text(
+                                        text = formatMessageTimestamp(message.dateEpochMs),
+                                        style = MaterialTheme.typography.labelSmall,
+                                        fontWeight = FontWeight.Normal,
+                                        color = contentColor.copy(alpha = 0.75f),
+                                    )
+                                }
+                                if (!message.isIncoming) {
+                                    MessageDeliveryStatusIcon(
+                                        status = message.deliveryStatus,
+                                        messageId = message.id,
+                                        tint = contentColor.copy(alpha = 0.78f),
+                                    )
+                                }
+                            }
                         }
                     }
                 }

@@ -28,6 +28,22 @@ data class TelegramLinkPreview(
     val isVideo: Boolean = false,
 )
 
+enum class MessageDeliveryStatus {
+    SENDING,
+    SENT,
+    READ,
+}
+
+fun resolveTelegramDeliveryStatus(
+    isPending: Boolean,
+    messageId: Long,
+    lastReadOutboxMessageId: Long,
+): MessageDeliveryStatus = when {
+    isPending -> MessageDeliveryStatus.SENDING
+    lastReadOutboxMessageId > 0L && messageId <= lastReadOutboxMessageId -> MessageDeliveryStatus.READ
+    else -> MessageDeliveryStatus.SENT
+}
+
 data class TelegramChatSummary(
     val chatId: Long,
     val title: String,
@@ -40,6 +56,7 @@ data class TelegramChatSummary(
     val isMuted: Boolean = false,
     val avatarFileId: Int? = null,
     val avatarLocalPath: String? = null,
+    val lastReadOutboxMessageId: Long = 0L,
 )
 
 data class TelegramChatMessage(
@@ -60,6 +77,7 @@ data class TelegramChatMessage(
     val linkPreview: TelegramLinkPreview? = null,
     val canBeEdited: Boolean = false,
     val canBeDeletedForAll: Boolean = false,
+    val isPending: Boolean = false,
 )
 
 enum class TelegramMediaKind {

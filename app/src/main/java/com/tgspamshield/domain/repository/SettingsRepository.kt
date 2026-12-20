@@ -29,6 +29,7 @@ interface SettingsRepository {
     suspend fun setMessageTextSizeSp(sizeSp: Int)
     suspend fun setMessageCornerRadiusDp(radiusDp: Int)
     suspend fun setChatBackgroundPattern(pattern: ChatBackgroundPattern)
+    suspend fun setGradientBubblesEnabled(enabled: Boolean)
     suspend fun updateSettings(transform: (ShieldSettings) -> ShieldSettings)
 }
 

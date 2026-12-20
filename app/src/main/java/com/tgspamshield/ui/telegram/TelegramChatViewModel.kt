@@ -59,6 +59,9 @@ data class TelegramChatUiState(
     val activeInlineBotUsername: String? = null,
     val inlineResults: List<TelegramInlineResult> = emptyList(),
     val isLoadingInlineResults: Boolean = false,
+    val lastReadOutboxMessageId: Long = 0L,
+    val chatAvatarLocalPath: String? = null,
+    val chatSubtitle: String? = null,
 )
 
 class TelegramChatViewModel(
@@ -71,14 +74,19 @@ class TelegramChatViewModel(
     private val allowedMessageNotifier: AllowedMessageNotifier? = null,
 ) : ViewModel() {
 
+    private val initialCachedSummary: TelegramChatSummary? =
+        telegramClient.cachedChats.value.firstOrNull { it.chatId == chatId }
+
     private val _uiState = MutableStateFlow(
         TelegramChatUiState(
             chatId = chatId,
-            title = title,
-            kind = kind,
-            peerUserId = peerUserId,
+            title = title.ifBlank { initialCachedSummary?.title.orEmpty() },
+            kind = initialCachedSummary?.kind ?: kind,
+            peerUserId = peerUserId ?: initialCachedSummary?.peerUserId,
             defaultReactionEmoji = settingsRepository?.settings?.value?.defaultReactionEmoji
                 ?.ifBlank { "❤️" } ?: "❤️",
+            chatAvatarLocalPath = initialCachedSummary?.avatarLocalPath?.takeIf { it.isNotBlank() },
+            chatSubtitle = defaultSubtitleForKind(initialCachedSummary?.kind ?: kind),
         ),
     )
     val uiState: StateFlow<TelegramChatUiState> = _uiState.asStateFlow()
@@ -87,6 +95,7 @@ class TelegramChatViewModel(
     private var reactionsLoadJob: Job? = null
     private var mentionSearchJob: Job? = null
     private var inlineQueryJob: Job? = null
+    private var chatAvatarFileId: Int? = null
     private val markedReadMessageIds = mutableSetOf<Long>()
     private val failedDownloadFileIds = mutableSetOf<Int>()
 
@@ -95,6 +104,13 @@ class TelegramChatViewModel(
             allowedMessageNotifier?.activeChatId = chatId
             allowedMessageNotifier?.cancelChatNotification(chatId)
         }
+        initialCachedSummary?.let { cached ->
+            val fileId = cached.avatarFileId?.takeIf { it > 0 }
+            chatAvatarFileId = fileId
+            if (cached.avatarLocalPath.isNullOrBlank() && fileId != null) {
+                requestMediaDownload(fileId)
+            }
+        }
         refresh()
         viewModelScope.launch {
             telegramClient.chatUpdates
@@ -102,6 +118,15 @@ class TelegramChatViewModel(
                 .conflate()
                 .collect {
                     refresh()
+                }
+        }
+        viewModelScope.launch {
+            telegramClient.chatReadOutboxUpdates
+                .filter { (updatedChatId, _) -> updatedChatId == chatId }
+                .collect { (_, readOutboxId) ->
+                    _uiState.update { state ->
+                        state.copy(lastReadOutboxMessageId = readOutboxId)
+                    }
                 }
         }
         if (settingsRepository != null) {
@@ -122,12 +147,31 @@ class TelegramChatViewModel(
         _uiState.update { it.copy(isLoading = true, errorMessage = null) }
         refreshJob = viewModelScope.launch {
             try {
+                val summary = try {
+                    telegramClient.getChatSummary(chatId)
+                        ?: telegramClient.cachedChats.value.firstOrNull { it.chatId == chatId }
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (_: Exception) {
+                    telegramClient.cachedChats.value.firstOrNull { it.chatId == chatId }
+                }
+                if (summary != null) {
+                    applyChatSummary(summary)
+                }
                 val loaded = telegramClient.getChatMessages(chatId, 50)
                     .sortedWith(compareBy<TelegramChatMessage> { it.timestampEpochMs }.thenBy { it.id })
+                val readOutboxId = try {
+                    telegramClient.getChatLastReadOutboxMessageId(chatId)
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (_: Exception) {
+                    _uiState.value.lastReadOutboxMessageId
+                }
                 _uiState.update { state ->
                     val downloaded = state.downloadedPaths
                     state.copy(
                         messages = loaded.map { it.withDownloadedPaths(downloaded) },
+                        lastReadOutboxMessageId = readOutboxId,
                         isLoading = false,
                         errorMessage = null,
                     )
@@ -398,6 +442,29 @@ class TelegramChatViewModel(
         }
     }
 
+    private fun applyChatSummary(summary: TelegramChatSummary) {
+        val fileId = summary.avatarFileId?.takeIf { it > 0 }
+        chatAvatarFileId = fileId
+        _uiState.update { state ->
+            val resolvedAvatar = summary.avatarLocalPath?.takeIf { it.isNotBlank() }
+                ?: fileId?.let { state.downloadedPaths[it] }?.takeIf { it.isNotBlank() }
+                ?: state.chatAvatarLocalPath
+            state.copy(
+                title = state.title.ifBlank { summary.title },
+                kind = summary.kind,
+                peerUserId = state.peerUserId ?: summary.peerUserId,
+                chatAvatarLocalPath = resolvedAvatar,
+                chatSubtitle = defaultSubtitleForKind(summary.kind),
+            )
+        }
+        val currentState = _uiState.value
+        val hasPathForCurrentFile = !summary.avatarLocalPath.isNullOrBlank() ||
+            (fileId != null && !currentState.downloadedPaths[fileId].isNullOrBlank())
+        if (!hasPathForCurrentFile && fileId != null) {
+            requestMediaDownload(fileId)
+        }
+    }
+
     fun requestMediaDownload(fileId: Int) {
         val current = _uiState.value
         if (fileId <= 0 ||
@@ -413,9 +480,15 @@ class TelegramChatViewModel(
                 val path = telegramClient.downloadFile(fileId)
                 if (!path.isNullOrBlank()) {
                     _uiState.update { state ->
+                        val updatedChatAvatar = if (chatAvatarFileId == fileId) {
+                            path
+                        } else {
+                            state.chatAvatarLocalPath
+                        }
                         state.copy(
                             downloadedPaths = state.downloadedPaths + (fileId to path),
                             downloadingFileIds = state.downloadingFileIds - fileId,
+                            chatAvatarLocalPath = updatedChatAvatar,
                             messages = state.messages.map { it.withDownloadedFile(fileId, path) },
                             inlineResults = state.inlineResults.map { it.withDownloadedFile(fileId, path) },
                         )
@@ -940,6 +1013,12 @@ class TelegramChatViewModel(
             }
         }
     }
+}
+
+private fun defaultSubtitleForKind(kind: TelegramChatKind): String = when (kind) {
+    TelegramChatKind.PRIVATE -> "Direct Message"
+    TelegramChatKind.BASIC_GROUP, TelegramChatKind.SUPERGROUP -> "Group"
+    TelegramChatKind.CHANNEL -> "Channel"
 }
 
 private fun TelegramChatMessage.withDownloadedFile(fileId: Int, path: String): TelegramChatMessage {

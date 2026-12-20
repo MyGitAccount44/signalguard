@@ -84,6 +84,7 @@ class SettingsStoreTest {
         assertEquals(DEFAULT_MESSAGE_TEXT_SIZE_SP, settings.messageTextSizeSp)
         assertEquals(DEFAULT_MESSAGE_CORNER_DP, settings.messageCornerRadiusDp)
         assertEquals(ChatBackgroundPattern.NONE, settings.chatBackgroundPattern)
+        assertFalse(settings.gradientBubblesEnabled)
         assertEquals(settings, store.settings.value)
         assertEquals(ShieldSettings(), settings)
     }
@@ -502,6 +503,56 @@ class SettingsStoreTest {
         assertEquals(MAX_MESSAGE_TEXT_SIZE_SP, settings.messageTextSizeSp)
         assertEquals(MIN_MESSAGE_CORNER_DP, settings.messageCornerRadiusDp)
         assertEquals(ChatBackgroundPattern.NONE, settings.chatBackgroundPattern)
+        assertFalse(settings.gradientBubblesEnabled)
         assertEquals(settings, store.settings.value)
+    }
+
+    @Test
+    fun gradientBubblesEnabledAndGradientThemesPersistRoundTrip() = runTest {
+        val prefsFile = newTempPrefsFile()
+        val scope1 = CoroutineScope(
+            backgroundScope.coroutineContext + SupervisorJob(backgroundScope.coroutineContext.job),
+        )
+        val dataStore1 = PreferenceDataStoreFactory.create(scope = scope1) { prefsFile }
+        val store1 = SettingsStore(dataStore = dataStore1, scope = scope1)
+
+        assertFalse(store1.getSettings().gradientBubblesEnabled)
+
+        store1.setGradientBubblesEnabled(true)
+        store1.setColorTheme(AppColorTheme.NEON_VAPOR)
+        assertTrue(store1.getSettings().gradientBubblesEnabled)
+        assertEquals(AppColorTheme.NEON_VAPOR, store1.getSettings().colorTheme)
+        assertTrue(store1.settings.value.gradientBubblesEnabled)
+
+        scope1.coroutineContext.job.cancelAndJoin()
+
+        val scope2 = CoroutineScope(
+            backgroundScope.coroutineContext + SupervisorJob(backgroundScope.coroutineContext.job),
+        )
+        val dataStore2 = PreferenceDataStoreFactory.create(scope = scope2) { prefsFile }
+        val store2 = SettingsStore(dataStore = dataStore2, scope = scope2)
+        val reopened = store2.getSettings()
+        assertTrue(reopened.gradientBubblesEnabled)
+        assertEquals(AppColorTheme.NEON_VAPOR, reopened.colorTheme)
+
+        store2.updateSettings { current ->
+            current.copy(
+                gradientBubblesEnabled = false,
+                colorTheme = AppColorTheme.CYBER_PULSE,
+            )
+        }
+        assertFalse(store2.settings.value.gradientBubblesEnabled)
+        assertEquals(AppColorTheme.CYBER_PULSE, store2.settings.value.colorTheme)
+
+        scope2.coroutineContext.job.cancelAndJoin()
+
+        val scope3 = CoroutineScope(
+            backgroundScope.coroutineContext + SupervisorJob(backgroundScope.coroutineContext.job),
+        )
+        val dataStore3 = PreferenceDataStoreFactory.create(scope = scope3) { prefsFile }
+        val store3 = SettingsStore(dataStore = dataStore3, scope = scope3)
+        val reopened3 = store3.getSettings()
+        assertFalse(reopened3.gradientBubblesEnabled)
+        assertEquals(AppColorTheme.CYBER_PULSE, reopened3.colorTheme)
     }
 }

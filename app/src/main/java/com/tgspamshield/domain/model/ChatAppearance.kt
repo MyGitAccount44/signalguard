@@ -14,7 +14,10 @@ fun clampMessageTextSizeSp(value: Int): Int =
 fun clampMessageCornerRadiusDp(value: Int): Int =
     value.coerceIn(MIN_MESSAGE_CORNER_DP, MAX_MESSAGE_CORNER_DP)
 
-enum class AppColorTheme(val displayName: String) {
+enum class AppColorTheme(
+    val displayName: String,
+    val isGradientByDefault: Boolean = false,
+) {
     MIDNIGHT_CYBER("Midnight Cyber"),
     CLASSIC_TELEGRAM("Classic Blue"),
     SUNSET_VIOLET("Sunset Violet"),
@@ -22,6 +25,9 @@ enum class AppColorTheme(val displayName: String) {
     AMBER_GOLD("Amber Gold"),
     AMOLED_BLACK("AMOLED Black"),
     DAYLIGHT_BLUE("Daylight"),
+    NEON_VAPOR("Neon Vapor", isGradientByDefault = true),
+    CYBER_PULSE("Cyber Pulse", isGradientByDefault = true),
+    SUNSET_GLOW("Sunset Glow", isGradientByDefault = true),
     ;
 
     companion object {

@@ -43,12 +43,14 @@ class FakeTelegramClient(
     val connectionStateFlow = MutableStateFlow(ConnectionState.CONNECTED)
     val incomingEventsFlow = MutableSharedFlow<IncomingEvent>(extraBufferCapacity = 64)
     val chatUpdatesFlow = MutableSharedFlow<Long>(extraBufferCapacity = 64)
+    val chatReadOutboxUpdatesFlow = MutableSharedFlow<Pair<Long, Long>>(extraBufferCapacity = 64)
     val cachedChatsFlow = MutableStateFlow<List<TelegramChatSummary>>(emptyList())
 
     override val authState: StateFlow<AuthState> get() = authStateFlow
     override val connectionState: StateFlow<ConnectionState> get() = connectionStateFlow
     override val incomingEvents: Flow<IncomingEvent> get() = incomingEventsFlow
     override val chatUpdates: Flow<Long> get() = chatUpdatesFlow
+    override val chatReadOutboxUpdates: Flow<Pair<Long, Long>> get() = chatReadOutboxUpdatesFlow
     override val cachedChats: StateFlow<List<TelegramChatSummary>> get() = cachedChatsFlow
 
     val callRecords: MutableList<CallRecord> = mutableListOf()
@@ -87,6 +89,7 @@ class FakeTelegramClient(
     )
 
     val chats: MutableList<TelegramChatSummary> = mutableListOf()
+    val lastReadOutboxMessageIds: MutableMap<Long, Long> = mutableMapOf()
     val messagesByChat: MutableMap<Long, MutableList<TelegramChatMessage>> = mutableMapOf()
     val sentMessages: MutableList<Pair<Long, String>> = mutableListOf()
     val sentReplies: MutableList<Triple<Long, String, Long?>> = mutableListOf()
@@ -251,6 +254,29 @@ class FakeTelegramClient(
             .filter { it.isNotBlank() }
             .joinToString(" ")
             .ifBlank { currentUser.username?.let { "@$it" } ?: "User ${currentUser.id}" }
+
+    fun emitChatReadOutboxUpdate(chatId: Long, lastReadOutboxMessageId: Long) {
+        lastReadOutboxMessageIds[chatId] = lastReadOutboxMessageId
+        val idx = chats.indexOfFirst { it.chatId == chatId }
+        if (idx >= 0) {
+            chats[idx] = chats[idx].copy(lastReadOutboxMessageId = lastReadOutboxMessageId)
+            syncCachedChats()
+        }
+        chatReadOutboxUpdatesFlow.tryEmit(chatId to lastReadOutboxMessageId)
+    }
+
+    override suspend fun getChatSummary(chatId: Long): TelegramChatSummary? {
+        record("getChatSummary", chatId)
+        return chats.firstOrNull { it.chatId == chatId }
+            ?: cachedChatsFlow.value.firstOrNull { it.chatId == chatId }
+    }
+
+    override suspend fun getChatLastReadOutboxMessageId(chatId: Long): Long {
+        record("getChatLastReadOutboxMessageId", chatId)
+        return lastReadOutboxMessageIds[chatId]
+            ?: chats.firstOrNull { it.chatId == chatId }?.lastReadOutboxMessageId
+            ?: 0L
+    }
 
     override suspend fun getChatMessages(chatId: Long, limit: Int): List<TelegramChatMessage> {
         record("getChatMessages", chatId)

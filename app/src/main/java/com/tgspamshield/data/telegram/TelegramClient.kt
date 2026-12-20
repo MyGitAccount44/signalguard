@@ -14,6 +14,7 @@ interface TelegramClient {
     val connectionState: StateFlow<ConnectionState>
     val incomingEvents: Flow<IncomingEvent>
     val chatUpdates: Flow<Long>
+    val chatReadOutboxUpdates: Flow<Pair<Long, Long>>
     val cachedChats: StateFlow<List<TelegramChatSummary>>
 
     suspend fun initialize()
@@ -31,6 +32,9 @@ interface TelegramClient {
     suspend fun getInvitePrivacyContactsOnly(): Boolean
 
     suspend fun getChats(limit: Int = 50): List<TelegramChatSummary>
+    suspend fun getChatSummary(chatId: Long): TelegramChatSummary? =
+        cachedChats.value.firstOrNull { it.chatId == chatId }
+    suspend fun getChatLastReadOutboxMessageId(chatId: Long): Long
     suspend fun getChatMessages(chatId: Long, limit: Int = 50): List<TelegramChatMessage>
     suspend fun sendTextMessage(chatId: Long, text: String, replyToMessageId: Long? = null): TelegramChatMessage
     suspend fun sendPhotoMessage(
