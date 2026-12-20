@@ -9,6 +9,7 @@ import com.tgspamshield.domain.messaging.TelegramChatMessage
 import com.tgspamshield.domain.messaging.TelegramChatSummary
 import com.tgspamshield.domain.messaging.TelegramMediaInfo
 import com.tgspamshield.domain.messaging.TelegramMediaKind
+import com.tgspamshield.domain.messaging.TelegramMessageReactor
 import com.tgspamshield.domain.messaging.TelegramReactionCount
 import com.tgspamshield.domain.messaging.TelegramReplyPreview
 import com.tgspamshield.domain.model.IncomingEvent
@@ -137,11 +138,14 @@ class FakeTelegramClient(
 
     val availableReactionsByMessage: MutableMap<Pair<Long, Long>, List<String>> = mutableMapOf()
     var defaultAvailableReactions: List<String> = TelegramClient.DEFAULT_TELEGRAM_REACTIONS
+    val addedReactionsByMessage: MutableMap<Pair<Long, Long>, List<TelegramMessageReactor>> = mutableMapOf()
+    val getMessageAddedReactionsCalls: MutableList<Triple<Long, Long, String?>> = mutableListOf()
 
     var failNextSubmitPhoneNumber: Throwable? = null
     var failNextSubmitAuthCode: Throwable? = null
     var failNextSubmitPassword: Throwable? = null
     var failNextGetAvailableReactions: Throwable? = null
+    var failNextGetMessageAddedReactions: Throwable? = null
     var failNextToggleReaction: Throwable? = null
     var failNextBlockSender: Throwable? = null
     var failNextUnblockSender: Throwable? = null
@@ -401,6 +405,31 @@ class FakeTelegramClient(
             throw error
         }
         return availableReactionsByMessage[chatId to messageId] ?: defaultAvailableReactions
+    }
+
+    override suspend fun getMessageAddedReactions(
+        chatId: Long,
+        messageId: Long,
+        emoji: String?,
+        limit: Int,
+    ): List<TelegramMessageReactor> {
+        record("getMessageAddedReactions", messageId)
+        getMessageAddedReactionsCalls.add(Triple(chatId, messageId, emoji))
+        failNextGetMessageAddedReactions?.let { error ->
+            failNextGetMessageAddedReactions = null
+            throw error
+        }
+        val normalizedFilter = emoji
+            ?.let(::normalizeTelegramReactionEmoji)
+            ?.takeIf { it.isNotEmpty() }
+        return addedReactionsByMessage[chatId to messageId]
+            .orEmpty()
+            .filter { reactor ->
+                normalizedFilter == null ||
+                    normalizeTelegramReactionEmoji(reactor.emoji) == normalizedFilter
+            }
+            .sortedByDescending { it.reactedAtEpochSec }
+            .take(limit)
     }
 
     override suspend fun toggleReaction(

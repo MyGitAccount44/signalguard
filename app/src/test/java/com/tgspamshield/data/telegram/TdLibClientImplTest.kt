@@ -8,6 +8,7 @@ import com.tgspamshield.data.repository.InMemorySettingsRepository
 import com.tgspamshield.domain.filter.FilterPipeline
 import com.tgspamshield.domain.messaging.TelegramChatKind
 import com.tgspamshield.domain.messaging.TelegramMediaKind
+import com.tgspamshield.domain.messaging.TelegramMessageReactor
 import com.tgspamshield.domain.messaging.TelegramReactionCount
 import com.tgspamshield.domain.messaging.TelegramReplyPreview
 import com.tgspamshield.domain.messaging.TelegramStickerFormat
@@ -2372,6 +2373,174 @@ class TdLibClientImplTest {
 
         assertEquals(listOf(777L), emittedChatIds)
         collectJob.cancel()
+    }
+
+    @Test
+    fun getMessageAddedReactionsResolvesUsersChatsDownloadsAvatarsAndSortsMostRecent() = runTest {
+        val fakeRaw = FakeTdRawClient()
+        val alice = tdUser(
+            id = 201L,
+            firstName = "Alice",
+            lastName = "Smith",
+            editableUsername = "alice_s",
+        ).apply {
+            profilePhoto = TdApi.ProfilePhoto().apply {
+                small = tdFile(id = 701, localPath = "/cache/alice.jpg", isDownloadingCompleted = true)
+            }
+        }
+        val bob = tdUser(
+            id = 202L,
+            firstName = "Bob",
+            lastName = "",
+            editableUsername = "bob_b",
+        ).apply {
+            profilePhoto = TdApi.ProfilePhoto().apply {
+                small = tdFile(id = 702, localPath = "", isDownloadingCompleted = false)
+            }
+        }
+        val channelChat = tdChat(
+            id = -100999L,
+            type = TdApi.ChatTypeSupergroup(999L, true),
+            title = "News Channel",
+        ).apply {
+            photo = TdApi.ChatPhotoInfo().apply {
+                small = tdFile(id = 703, localPath = "/cache/news.jpg", isDownloadingCompleted = true)
+            }
+        }
+
+        val client = createClient(fakeRaw = fakeRaw)
+        bringClientToReady(client = client, fakeRaw = fakeRaw, contacts = listOf(alice))
+
+        fakeRaw.registerHandler<TdApi.GetUser> { query ->
+            when (query.userId) {
+                201L -> alice
+                202L -> bob
+                else -> TdApi.Error(404, "Not found")
+            }
+        }
+        fakeRaw.registerHandler<TdApi.GetChat> { query ->
+            if (query.chatId == -100999L) channelChat else TdApi.Error(404, "Not found")
+        }
+        fakeRaw.registerHandler<TdApi.DownloadFile> { query ->
+            if (query.fileId == 702) {
+                tdFile(id = 702, localPath = "/cache/bob_downloaded.jpg", isDownloadingCompleted = true)
+            } else {
+                TdApi.Error(404, "File not found")
+            }
+        }
+        fakeRaw.registerHandler<TdApi.GetMessageAddedReactions> { query ->
+            assertEquals(-100555L, query.chatId)
+            assertEquals(42L, query.messageId)
+            assertNull(query.reactionType)
+            assertEquals("", query.offset)
+            assertEquals(50, query.limit)
+            TdApi.AddedReactions(
+                4,
+                arrayOf(
+                    TdApi.AddedReaction(
+                        TdApi.ReactionTypeEmoji("👍"),
+                        TdApi.MessageSenderUser(201L),
+                        false,
+                        1_700_000_100,
+                    ),
+                    TdApi.AddedReaction(
+                        TdApi.ReactionTypeEmoji("🔥"),
+                        TdApi.MessageSenderUser(202L),
+                        false,
+                        1_700_000_300,
+                    ),
+                    TdApi.AddedReaction(
+                        TdApi.ReactionTypeEmoji("❤"),
+                        TdApi.MessageSenderChat(-100999L),
+                        false,
+                        1_700_000_200,
+                    ),
+                    TdApi.AddedReaction(
+                        TdApi.ReactionTypeCustomEmoji(99999L),
+                        TdApi.MessageSenderUser(201L),
+                        false,
+                        1_700_000_400,
+                    ),
+                    TdApi.AddedReaction(
+                        TdApi.ReactionTypeEmoji("  "),
+                        TdApi.MessageSenderUser(201L),
+                        false,
+                        1_700_000_500,
+                    ),
+                ),
+                "",
+            )
+        }
+
+        val reactors = client.getMessageAddedReactions(chatId = -100555L, messageId = 42L)
+        assertEquals(
+            listOf(
+                TelegramMessageReactor(
+                    userId = 202L,
+                    displayName = "Bob",
+                    username = "bob_b",
+                    avatarLocalPath = "/cache/bob_downloaded.jpg",
+                    emoji = "🔥",
+                    reactedAtEpochSec = 1_700_000_300L,
+                ),
+                TelegramMessageReactor(
+                    userId = -100999L,
+                    displayName = "News Channel",
+                    username = null,
+                    avatarLocalPath = "/cache/news.jpg",
+                    emoji = "❤",
+                    reactedAtEpochSec = 1_700_000_200L,
+                ),
+                TelegramMessageReactor(
+                    userId = 201L,
+                    displayName = "Alice Smith",
+                    username = "alice_s",
+                    avatarLocalPath = "/cache/alice.jpg",
+                    emoji = "👍",
+                    reactedAtEpochSec = 1_700_000_100L,
+                ),
+            ),
+            reactors,
+        )
+        assertEquals(listOf(702), fakeRaw.queriesOfType<TdApi.DownloadFile>().map { it.fileId })
+    }
+
+    @Test
+    fun getMessageAddedReactionsNormalizesEmojiFilterAndPassesLimit() = runTest {
+        val fakeRaw = FakeTdRawClient()
+        val alice = tdUser(id = 201L, firstName = "Alice")
+        val client = createClient(fakeRaw = fakeRaw)
+        bringClientToReady(client = client, fakeRaw = fakeRaw, contacts = listOf(alice))
+
+        fakeRaw.registerHandler<TdApi.GetMessageAddedReactions> { query ->
+            assertEquals(555L, query.chatId)
+            assertEquals(99L, query.messageId)
+            assertEquals("❤", (query.reactionType as TdApi.ReactionTypeEmoji).emoji)
+            assertEquals("", query.offset)
+            assertEquals(20, query.limit)
+            TdApi.AddedReactions(
+                1,
+                arrayOf(
+                    TdApi.AddedReaction(
+                        TdApi.ReactionTypeEmoji("❤"),
+                        TdApi.MessageSenderUser(201L),
+                        false,
+                        1_700_000_999,
+                    ),
+                ),
+                "",
+            )
+        }
+
+        val reactors = client.getMessageAddedReactions(
+            chatId = 555L,
+            messageId = 99L,
+            emoji = "❤️",
+            limit = 20,
+        )
+        assertEquals(1, reactors.size)
+        assertEquals("Alice", reactors.single().displayName)
+        assertEquals("❤", reactors.single().emoji)
     }
 
     // -------------------------------------------------------------------------

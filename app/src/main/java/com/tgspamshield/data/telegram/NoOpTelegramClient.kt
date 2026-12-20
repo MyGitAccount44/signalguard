@@ -3,6 +3,7 @@ package com.tgspamshield.data.telegram
 import com.tgspamshield.domain.messaging.TelegramChatKind
 import com.tgspamshield.domain.messaging.TelegramChatMessage
 import com.tgspamshield.domain.messaging.TelegramChatSummary
+import com.tgspamshield.domain.messaging.TelegramMessageReactor
 import com.tgspamshield.domain.model.IncomingEvent
 import com.tgspamshield.domain.model.TelegramInlineResult
 import com.tgspamshield.domain.model.TelegramMentionSuggestion
@@ -91,6 +92,13 @@ class NoOpTelegramClient : TelegramClient {
 
     override suspend fun getAvailableReactions(chatId: Long, messageId: Long): List<String> =
         TelegramClient.DEFAULT_TELEGRAM_REACTIONS
+
+    override suspend fun getMessageAddedReactions(
+        chatId: Long,
+        messageId: Long,
+        emoji: String?,
+        limit: Int,
+    ): List<TelegramMessageReactor> = emptyList()
 
     override suspend fun markChatRead(chatId: Long, messageIds: List<Long>) {}
 

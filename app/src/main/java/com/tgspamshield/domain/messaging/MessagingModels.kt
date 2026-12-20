@@ -125,6 +125,15 @@ data class TelegramReactionCount(
     val isChosen: Boolean = false,
 )
 
+data class TelegramMessageReactor(
+    val userId: Long,
+    val displayName: String,
+    val username: String? = null,
+    val avatarLocalPath: String? = null,
+    val emoji: String,
+    val reactedAtEpochSec: Long = 0L,
+)
+
 data class UnifiedConversation(
     val key: String,
     val source: MessageSource,
