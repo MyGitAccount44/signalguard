@@ -41,6 +41,7 @@
 | M22: Phase 5 Fixes & Mentions — Dynamic Reactions, BackHandler/Insets & `@` Mentions/Inline Bots | `milestone-22-p5-fixes-mentions` | PR Open | Pending Lead (`300/300` tests, `0` lint errors) | Pending |
 | M23: Phase 5B Final — Telegram-Style Themes & Chat Appearance, `v0.7.0`, `versionCode = 9` | `milestone-23-themes-appearance` | PR Open | Pending Lead (`313/313` tests, `0` lint errors) | Pending |
 | M24: Phase 6 — GIF Playback, Compact Reaction Picker, Full Telegram Notifications & Messages-First Launch (`v0.8.0`, `versionCode = 10`) | `milestone-24-p6-gifs-ux` | PR Open | Pending Lead (`334/334` tests, `0` lint errors) | Pending |
+| M25: Phase 7 — Gradient Bubble Themes, Read Receipts & Chat TopAppBar Avatars (`v0.9.0`, `versionCode = 11`) | `milestone-25-p7-gradients-receipts` | PR Open | Pending Lead (`359/359` tests, `0` lint errors) | Pending |
 
 ## Ticket Board
 | ID | GH Issue / PR | Milestone | Tier | Role | Summary | Status |
@@ -116,6 +117,10 @@
 | `T-2403` | `#254` / `PR #258` | M24 | `flash` | `dev_worker` | Animated GIF Playback in Telegram Messages + Animated `@gif` Inline Previews & `v0.8.0` Bump | DONE (Merged `PR #258`) |
 | `BUG-2401` | `#259` / `PR #260` | M24 | `flash_lite` | `dev_worker` | Override `activeThreadId` in `FakeIncomingSmsNotifier` | DONE (Merged `PR #260`) |
 | `T-2404` | `#255` / `Pending` | M24 | `flash` | `qa_worker` | Mandatory QA & Audit: `TICKETS.md`, invariant audit & Gradle QA (`334/334` tests, `0` lint errors, `assembleDebug`/`lintDebug` PASS, all invariants PASS) | DONE |
+| `T-2501` | `#263` / `PR #268` | M25 | `flash` | `dev_worker` | Gradient Bubble Themes (`NEON_VAPOR`, `CYBER_PULSE`, `SUNSET_GLOW`), `gradientBubblesEnabled`, Viewport-Interpolated Outgoing Bubbles & Appearance UI | DONE (Merged `PR #268`) |
+| `T-2502` | `#264` / `PR #267` | M25 | `flash` | `dev_worker` | Sent (`✓`) & Read (`✓✓`) Delivery Checkmarks for Telegram (`lastReadOutboxMessageId` + `UpdateChatReadOutbox`) and SMS + Appearance Preview | DONE (Merged `PR #267`) |
+| `T-2503` | `#265` / `PR #269` | M25 | `flash` | `dev_worker` | Chat `TopAppBar` Avatars (`chat_topbar_avatar` 38.dp + subtitle, `sms_topbar_avatar` 36.dp), `cachedChats` Seeding + `downloadFile` Fallback & `v0.9.0` (`versionCode = 11`) Bump | DONE (Merged `PR #269`) |
+| `T-2504` | `#266` / `Pending` | M25 | `flash` | `qa_worker` | Mandatory QA & Audit: `BUG-2501` fix (`ChatBubbleBox`), `TICKETS.md`, invariant audit & Gradle QA (`359/359` tests, `0` lint errors, `assembleDebug`/`lintDebug` PASS, all invariants PASS) | DONE |
 
 ## Bug Tracker (`BUG-*` synced with GitHub Issues)
 | Bug ID | GH Issue | Milestone | Found By | Summary | Status |
@@ -139,3 +144,4 @@
 | `BUG-2101` | `—` | M21 | `qa_worker` (`T-2104`) | `Surface(shape=bubbleShape)+clip` in `SmsMessageBubble` (`SmsThreadScreen.kt`) dropped `combinedClickable` long-press hit-testing; replaced with `Box+background+CompositionLocalProvider` | Fixed in `T-2104` |
 | `BUG-2201` | `#239` | M22 | `qa_worker` (`T-2204`) | `SmsScreensTest.smsThreadBackHandlerDismissesActionDialogForwardDialogAndMultiSelectBeforeNavigatingBack` hangs with `AppNotIdleException` at `SmsScreensTest.kt:760` (`AlertDialog` missing `usePlatformDefaultWidth = false` in `SmsThreadScreen.kt`) | Closed (`PR #240`) |
 | `BUG-2401` | `#259` | M24 | `dev_worker` | `FakeIncomingSmsNotifier` in `SmsProcessorTest.kt` missing `override val activeThreadId` after `IncomingSmsNotifier` interface update | Closed (`PR #260`) |
+| `BUG-2501` | `—` | M25 | `qa_worker` (`T-2504`) | `@Composable fun Modifier.chatBubbleBackground` in `MessagingComponents.kt` triggered `ModifierDeclarationDetector` `NoClassDefFoundError: androidx/compose/lint/Names$Ui$Layout` crash in `:app:lintAnalyzeDebug`; refactored to `ChatBubbleBox` composable | Fixed in `T-2504` |

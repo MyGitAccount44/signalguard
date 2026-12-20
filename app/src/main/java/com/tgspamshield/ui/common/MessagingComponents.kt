@@ -411,44 +411,54 @@ fun interpolateGradientSlice(
 }
 
 @Composable
-fun Modifier.chatBubbleBackground(
+fun ChatBubbleBox(
     solidColor: Color,
     gradientColors: List<Color>?,
     shape: Shape,
-): Modifier {
-    if (gradientColors == null || gradientColors.size < 2) {
-        return this.background(color = solidColor, shape = shape)
-    }
-    val density = LocalDensity.current
-    val configuration = LocalConfiguration.current
-    val screenHeightPx = remember(configuration.screenHeightDp, density) {
-        with(density) { configuration.screenHeightDp.dp.toPx() }.coerceAtLeast(1f)
-    }
-    var topFraction by remember { mutableFloatStateOf(0f) }
-    var bottomFraction by remember { mutableFloatStateOf(1f) }
-    val sliceColors = remember(gradientColors, topFraction, bottomFraction) {
-        interpolateGradientSlice(
-            palette = gradientColors,
-            topFraction = topFraction,
-            bottomFraction = bottomFraction,
-        )
-    }
-    val brush = remember(sliceColors) {
-        Brush.verticalGradient(colors = sliceColors)
-    }
-    return this
-        .onGloballyPositioned { coords ->
-            if (!coords.isAttached) return@onGloballyPositioned
-            val windowY = coords.positionInWindow().y
-            val height = coords.size.height.toFloat().coerceAtLeast(0f)
-            val newTop = (windowY / screenHeightPx).coerceIn(0f, 1f)
-            val newBottom = ((windowY + height) / screenHeightPx).coerceIn(newTop, 1f)
-            if (abs(newTop - topFraction) > 0.002f || abs(newBottom - bottomFraction) > 0.002f) {
-                topFraction = newTop
-                bottomFraction = newBottom
-            }
+    modifier: Modifier = Modifier,
+    afterBackgroundModifier: Modifier = Modifier,
+    content: @Composable BoxScope.() -> Unit,
+) {
+    val backgroundModifier = if (gradientColors == null || gradientColors.size < 2) {
+        Modifier.background(color = solidColor, shape = shape)
+    } else {
+        val density = LocalDensity.current
+        val configuration = LocalConfiguration.current
+        val screenHeightPx = remember(configuration.screenHeightDp, density) {
+            with(density) { configuration.screenHeightDp.dp.toPx() }.coerceAtLeast(1f)
         }
-        .background(brush = brush, shape = shape)
+        var topFraction by remember { mutableFloatStateOf(0f) }
+        var bottomFraction by remember { mutableFloatStateOf(1f) }
+        val sliceColors = remember(gradientColors, topFraction, bottomFraction) {
+            interpolateGradientSlice(
+                palette = gradientColors,
+                topFraction = topFraction,
+                bottomFraction = bottomFraction,
+            )
+        }
+        val brush = remember(sliceColors) {
+            Brush.verticalGradient(colors = sliceColors)
+        }
+        Modifier
+            .onGloballyPositioned { coords ->
+                if (!coords.isAttached) return@onGloballyPositioned
+                val windowY = coords.positionInWindow().y
+                val height = coords.size.height.toFloat().coerceAtLeast(0f)
+                val newTop = (windowY / screenHeightPx).coerceIn(0f, 1f)
+                val newBottom = ((windowY + height) / screenHeightPx).coerceIn(newTop, 1f)
+                if (abs(newTop - topFraction) > 0.002f || abs(newBottom - bottomFraction) > 0.002f) {
+                    topFraction = newTop
+                    bottomFraction = newBottom
+                }
+            }
+            .background(brush = brush, shape = shape)
+    }
+    Box(
+        modifier = modifier
+            .then(backgroundModifier)
+            .then(afterBackgroundModifier),
+        content = content,
+    )
 }
 
 @Composable

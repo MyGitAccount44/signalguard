@@ -112,7 +112,7 @@ import com.tgspamshield.ui.common.LinkifiedMessageText
 import com.tgspamshield.ui.common.LoopingGifVideoView
 import com.tgspamshield.ui.common.MessageDeliveryStatusIcon
 import com.tgspamshield.ui.common.TelegramLinkPreviewCard
-import com.tgspamshield.ui.common.chatBubbleBackground
+import com.tgspamshield.ui.common.ChatBubbleBox
 import com.tgspamshield.ui.common.formatChatDateDivider
 import com.tgspamshield.ui.common.modernBubbleShape
 import com.tgspamshield.ui.theme.LocalChatAppearance
@@ -906,35 +906,32 @@ private fun TelegramMessageBubble(
             )
         }
 
-        Box(
-            modifier = Modifier
-                .widthIn(max = 300.dp)
-                .chatBubbleBackground(
-                    solidColor = containerColor,
-                    gradientColors = outgoingGradient,
-                    shape = bubbleShape,
-                )
-                .combinedClickable(
-                    onClick = {
-                        if (isMultiSelectMode) {
-                            onToggleSelection(message.id)
-                        } else {
-                            onOpenMessageActions(message)
-                        }
-                    },
-                    onDoubleClick = if (isMultiSelectMode) {
-                        null
+        ChatBubbleBox(
+            solidColor = containerColor,
+            gradientColors = outgoingGradient,
+            shape = bubbleShape,
+            modifier = Modifier.widthIn(max = 300.dp),
+            afterBackgroundModifier = Modifier.combinedClickable(
+                onClick = {
+                    if (isMultiSelectMode) {
+                        onToggleSelection(message.id)
                     } else {
-                        { onDoubleTapMessage(message) }
-                    },
-                    onLongClick = {
-                        if (isMultiSelectMode) {
-                            onToggleSelection(message.id)
-                        } else {
-                            onEnterSelectionMode(message.id)
-                        }
-                    },
-                ),
+                        onOpenMessageActions(message)
+                    }
+                },
+                onDoubleClick = if (isMultiSelectMode) {
+                    null
+                } else {
+                    { onDoubleTapMessage(message) }
+                },
+                onLongClick = {
+                    if (isMultiSelectMode) {
+                        onToggleSelection(message.id)
+                    } else {
+                        onEnterSelectionMode(message.id)
+                    }
+                },
+            ),
         ) {
             CompositionLocalProvider(LocalContentColor provides contentColor) {
                 Column(
