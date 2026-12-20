@@ -88,4 +88,29 @@ class TelegramMentionModelsTest {
         assertEquals("Line 1\n@bob ", applyMentionSuggestion("Line 1\n@b", "bob"))
         assertEquals("unchanged text", applyMentionSuggestion("unchanged text", "alice"))
     }
+
+    @Test
+    fun parseTelegramAtQuery_inlineBotWithAtInQueryAndMalformedAtTokens() {
+        assertEquals(
+            TelegramMentionQuery.InlineBotQuery(botUsername = "gif", query = "@alice"),
+            parseTelegramAtQuery("@gif @alice"),
+        )
+        assertEquals(
+            TelegramMentionQuery.None,
+            parseTelegramAtQuery("@bad!bot query"),
+        )
+        assertEquals(
+            TelegramMentionQuery.None,
+            parseTelegramAtQuery("hi,@bob"),
+        )
+    }
+
+    @Test
+    fun applyMentionSuggestion_handlesEmptyUsernameAndEmptyDraft() {
+        assertEquals("@al", applyMentionSuggestion("@al", ""))
+        assertEquals("@al", applyMentionSuggestion("@al", "@"))
+        assertEquals("@al", applyMentionSuggestion("@al", "   "))
+        assertEquals("@alice ", applyMentionSuggestion("", "alice"))
+    }
 }
+

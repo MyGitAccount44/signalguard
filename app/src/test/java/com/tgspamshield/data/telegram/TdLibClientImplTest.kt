@@ -16,6 +16,7 @@ import com.tgspamshield.domain.model.GroupAddEvent
 import com.tgspamshield.domain.model.IncomingEvent
 import com.tgspamshield.domain.model.PrivateMessageEvent
 import com.tgspamshield.domain.model.ShieldSettings
+import com.tgspamshield.domain.model.TelegramMentionSuggestion
 import com.tgspamshield.domain.model.UserProfile
 import com.tgspamshield.domain.model.UserType
 import com.tgspamshield.domain.processor.ActionThrottler
@@ -2663,5 +2664,137 @@ class TdLibClientImplTest {
         assertFalse(preview.isVideo)
 
         assertNull(messages[1].linkPreview)
+    }
+
+    @Test
+    fun searchChatMembersForMentionResolvesMembersFiltersByQueryAndFallsBackToPrivatePeer() = runTest {
+        val fakeRaw = FakeTdRawClient()
+        val alice = tdUser(id = 301L, firstName = "Alice", lastName = "Smith", editableUsername = "alice_tg")
+        val noUsername = tdUser(id = 302L, firstName = "Bob", lastName = "NoHandle")
+        val carol = tdUser(id = 303L, firstName = "Carol", lastName = "Dev", editableUsername = "carol_dev")
+        val client = createClient(fakeRaw = fakeRaw)
+        bringClientToReady(client = client, fakeRaw = fakeRaw, contacts = listOf(alice, noUsername, carol))
+
+        fakeRaw.registerHandler<TdApi.SearchChatMembers> { query ->
+            if (query.chatId == -100900L) {
+                TdApi.ChatMembers(
+                    3,
+                    arrayOf(
+                        TdApi.ChatMember().apply { memberId = TdApi.MessageSenderUser(301L) },
+                        TdApi.ChatMember().apply { memberId = TdApi.MessageSenderUser(302L) },
+                        TdApi.ChatMember().apply { memberId = TdApi.MessageSenderUser(303L) },
+                    ),
+                )
+            } else {
+                TdApi.Error(400, "CHAT_NOT_GROUP")
+            }
+        }
+
+        val filtered = client.searchChatMembersForMention(chatId = -100900L, query = "@ali")
+        assertEquals(
+            listOf(
+                TelegramMentionSuggestion(
+                    userId = 301L,
+                    username = "alice_tg",
+                    displayName = "Alice Smith",
+                    avatarLocalPath = null,
+                ),
+            ),
+            filtered,
+        )
+
+        // Private chat fallback when SearchChatMembers returns error
+        val privateChatId = 301L
+        fakeRaw.pushUpdate(
+            TdApi.UpdateNewChat(tdChat(id = privateChatId, type = TdApi.ChatTypePrivate(301L), title = "Alice Smith")),
+        )
+        val fallback = client.searchChatMembersForMention(chatId = privateChatId, query = "")
+        assertEquals(1, fallback.size)
+        assertEquals("alice_tg", fallback.single().username)
+    }
+
+    @Test
+    fun queryInlineBotAndSendInlineQueryResultMapResultsAndHandleErrors() = runTest {
+        val fakeRaw = FakeTdRawClient()
+        val client = createClient(fakeRaw = fakeRaw)
+        bringClientToReady(client = client, fakeRaw = fakeRaw)
+
+        fakeRaw.registerHandler<TdApi.SearchPublicChat> { query ->
+            when (query.username) {
+                "gif" -> tdChat(id = 888L, type = TdApi.ChatTypePrivate(888L), title = "GIF Bot")
+                "channel_only" -> tdChat(id = -100889L, type = TdApi.ChatTypeSupergroup(889L, true), title = "Chan")
+                else -> TdApi.Error(400, "USERNAME_NOT_OCCUPIED")
+            }
+        }
+        fakeRaw.registerHandler<TdApi.GetInlineQueryResults> { query ->
+            assertEquals(888L, query.botUserId)
+            assertEquals(701L, query.chatId)
+            assertEquals("cats", query.query)
+            TdApi.InlineQueryResults(
+                /* inlineQueryId = */ 55501L,
+                /* button = */ null,
+                /* results = */ arrayOf(
+                    TdApi.InlineQueryResultAnimation().apply {
+                        id = "anim_1"
+                        title = "Happy Cat"
+                        animation = TdApi.Animation().apply {
+                            thumbnail = TdApi.Thumbnail().apply {
+                                file = tdFile(id = 901, localPath = "/cache/cat.jpg", isDownloadingCompleted = true)
+                            }
+                        }
+                    },
+                    TdApi.InlineQueryResultArticle().apply {
+                        id = "art_1"
+                        title = "Cat Facts"
+                        description = "Daily facts"
+                    },
+                    TdApi.InlineQueryResultArticle().apply {
+                        id = "" // blank id ignored
+                        title = "Ignored"
+                    },
+                ),
+                /* nextOffset = */ "",
+            )
+        }
+
+        val results = client.queryInlineBot(chatId = 701L, botUsername = "@gif", query = "cats")
+        assertEquals(2, results.size)
+        assertEquals("anim_1", results[0].id)
+        assertEquals("animation", results[0].type)
+        assertEquals(55501L, results[0].queryId)
+        assertEquals(901, results[0].thumbnailFileId)
+        assertEquals("/cache/cat.jpg", results[0].thumbnailLocalPath)
+        assertEquals("art_1", results[1].id)
+        assertEquals("article", results[1].type)
+        assertEquals("Daily facts", results[1].description)
+
+        // Blank username or non-private chat returns emptyList
+        assertTrue(client.queryInlineBot(chatId = 701L, botUsername = "   ", query = "cats").isEmpty())
+        assertTrue(client.queryInlineBot(chatId = 701L, botUsername = "channel_only", query = "cats").isEmpty())
+        assertTrue(client.queryInlineBot(chatId = 701L, botUsername = "missing", query = "cats").isEmpty())
+
+        // sendInlineQueryResult short-circuits blank resultId, sends query, and handles TDLib error
+        assertFalse(client.sendInlineQueryResult(chatId = 701L, queryId = 55501L, resultId = " "))
+
+        fakeRaw.registerHandler<TdApi.SendInlineQueryResultMessage> { query ->
+            assertEquals(701L, query.chatId)
+            assertEquals(55501L, query.queryId)
+            assertEquals("anim_1", query.resultId)
+            assertEquals(42L, (query.replyTo as TdApi.InputMessageReplyToMessage).messageId)
+            tdMessage(id = 999L, chatId = 701L, senderUserId = 1001L, isOutgoing = true)
+        }
+        assertTrue(
+            client.sendInlineQueryResult(
+                chatId = 701L,
+                queryId = 55501L,
+                resultId = "anim_1",
+                replyToMessageId = 42L,
+            ),
+        )
+
+        fakeRaw.registerHandler<TdApi.SendInlineQueryResultMessage> {
+            TdApi.Error(400, "QUERY_ID_INVALID")
+        }
+        assertFalse(client.sendInlineQueryResult(chatId = 701L, queryId = 55501L, resultId = "anim_1"))
     }
 }
