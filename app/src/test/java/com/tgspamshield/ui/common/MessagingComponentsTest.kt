@@ -1,6 +1,9 @@
 package com.tgspamshield.ui.common
 
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.lerp
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.time.Instant
 import java.time.ZoneId
@@ -120,5 +123,57 @@ class MessagingComponentsTest {
         assertEquals("example.org", extractHostFallback("http://example.org:8080/test"))
         assertEquals("t.me", extractHostFallback("t.me/some_channel"))
         assertEquals("", extractHostFallback("   "))
+    }
+
+    @Test
+    fun interpolateGradientSliceReturnsFullPaletteForZeroToOne() {
+        val magenta = Color(0xFFE040B0)
+        val violet = Color(0xFF9C51E0)
+        val blue = Color(0xFF4B84E8)
+        val palette = listOf(magenta, violet, blue)
+
+        val slice = interpolateGradientSlice(palette, topFraction = 0f, bottomFraction = 1f)
+        assertEquals(listOf(magenta, violet, blue), slice)
+    }
+
+    @Test
+    fun interpolateGradientSliceSamplesTopMiddleAndBottomViewportSlices() {
+        val c0 = Color(0xFFE040B0)
+        val c1 = Color(0xFF9C51E0)
+        val c2 = Color(0xFF4B84E8)
+        val palette = listOf(c0, c1, c2)
+
+        val topHalf = interpolateGradientSlice(palette, topFraction = 0f, bottomFraction = 0.5f)
+        assertEquals(listOf(c0, lerp(c0, c1, 0.5f), c1), topHalf)
+
+        val bottomHalf = interpolateGradientSlice(palette, topFraction = 0.5f, bottomFraction = 1f)
+        assertEquals(listOf(c1, lerp(c1, c2, 0.5f), c2), bottomHalf)
+
+        val topEdge = interpolateGradientSlice(palette, topFraction = 0f, bottomFraction = 0f)
+        assertEquals(listOf(c0, c0, c0), topEdge)
+
+        val bottomEdge = interpolateGradientSlice(palette, topFraction = 1f, bottomFraction = 1f)
+        assertEquals(listOf(c2, c2, c2), bottomEdge)
+    }
+
+    @Test
+    fun interpolateGradientSliceClampsOutOfRangeAndInvertedBounds() {
+        val c0 = Color(0xFF00B8D9)
+        val c1 = Color(0xFF5B5BFF)
+        val c2 = Color(0xFF9D4EDD)
+        val palette = listOf(c0, c1, c2)
+
+        val clamped = interpolateGradientSlice(palette, topFraction = -0.5f, bottomFraction = 1.8f)
+        assertEquals(listOf(c0, c1, c2), clamped)
+
+        val inverted = interpolateGradientSlice(palette, topFraction = 0.75f, bottomFraction = 0.25f)
+        val expectedPoint = lerp(c1, c2, 0.5f)
+        assertEquals(listOf(expectedPoint, expectedPoint, expectedPoint), inverted)
+
+        val twoStop = interpolateGradientSlice(listOf(c0, c2), topFraction = 0.25f, bottomFraction = 0.75f)
+        assertEquals(listOf(lerp(c0, c2, 0.25f), lerp(c0, c2, 0.75f)), twoStop)
+
+        assertTrue(interpolateGradientSlice(emptyList(), 0f, 1f).isEmpty())
+        assertEquals(listOf(c0, c0), interpolateGradientSlice(listOf(c0), 0.2f, 0.8f))
     }
 }

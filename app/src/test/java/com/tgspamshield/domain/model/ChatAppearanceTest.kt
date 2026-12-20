@@ -1,6 +1,8 @@
 package com.tgspamshield.domain.model
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class ChatAppearanceTest {
@@ -26,6 +28,25 @@ class ChatAppearanceTest {
         assertEquals("Amber Gold", AppColorTheme.AMBER_GOLD.displayName)
         assertEquals("AMOLED Black", AppColorTheme.AMOLED_BLACK.displayName)
         assertEquals("Daylight", AppColorTheme.DAYLIGHT_BLUE.displayName)
+        assertEquals("Neon Vapor", AppColorTheme.NEON_VAPOR.displayName)
+        assertEquals("Cyber Pulse", AppColorTheme.CYBER_PULSE.displayName)
+        assertEquals("Sunset Glow", AppColorTheme.SUNSET_GLOW.displayName)
+    }
+
+    @Test
+    fun appColorThemeIsGradientByDefaultOnlyForCuratedGradientPresets() {
+        val gradientThemes = setOf(
+            AppColorTheme.NEON_VAPOR,
+            AppColorTheme.CYBER_PULSE,
+            AppColorTheme.SUNSET_GLOW,
+        )
+        for (theme in AppColorTheme.entries) {
+            if (theme in gradientThemes) {
+                assertTrue("${theme.name} should be gradient by default", theme.isGradientByDefault)
+            } else {
+                assertFalse("${theme.name} should not be gradient by default", theme.isGradientByDefault)
+            }
+        }
     }
 
     @Test
@@ -88,5 +109,6 @@ class ChatAppearanceTest {
         assertEquals(DEFAULT_MESSAGE_CORNER_DP, defaults.messageCornerRadiusDp)
         assertEquals(18, defaults.messageCornerRadiusDp)
         assertEquals(ChatBackgroundPattern.NONE, defaults.chatBackgroundPattern)
+        assertFalse(defaults.gradientBubblesEnabled)
     }
 }

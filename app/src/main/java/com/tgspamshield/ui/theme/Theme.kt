@@ -33,6 +33,8 @@ data class ChatBubbleColors(
     val wallpaperBase: Color,
     val patternTint: Color,
     val accent: Color,
+    val outgoingGradientColors: List<Color> = listOf(outgoingContainer, outgoingContainer),
+    val isGradientByDefault: Boolean = false,
 )
 
 data class ChatAppearanceConfig(
@@ -41,7 +43,22 @@ data class ChatAppearanceConfig(
     val messageTextSizeSp: Int,
     val messageCornerRadiusDp: Int,
     val chatBackgroundPattern: ChatBackgroundPattern,
+    val gradientBubblesEnabled: Boolean = false,
 )
+
+typealias ChatAppearance = ChatAppearanceConfig
+
+fun effectiveOutgoingGradient(appearance: ChatAppearanceConfig): List<Color>? {
+    val isGradientTheme = appearance.colorTheme.isGradientByDefault ||
+        appearance.bubbleColors.isGradientByDefault
+    return if ((isGradientTheme || appearance.gradientBubblesEnabled) &&
+        appearance.bubbleColors.outgoingGradientColors.size >= 2
+    ) {
+        appearance.bubbleColors.outgoingGradientColors
+    } else {
+        null
+    }
+}
 
 private fun defaultChatAppearanceConfig(): ChatAppearanceConfig = ChatAppearanceConfig(
     colorTheme = AppColorTheme.MIDNIGHT_CYBER,
@@ -49,6 +66,7 @@ private fun defaultChatAppearanceConfig(): ChatAppearanceConfig = ChatAppearance
     messageTextSizeSp = DEFAULT_MESSAGE_TEXT_SIZE_SP,
     messageCornerRadiusDp = DEFAULT_MESSAGE_CORNER_DP,
     chatBackgroundPattern = ChatBackgroundPattern.NONE,
+    gradientBubblesEnabled = false,
 )
 
 val LocalChatAppearance = staticCompositionLocalOf { defaultChatAppearanceConfig() }
@@ -127,6 +145,7 @@ private val MidnightCyberLightBubbles = ChatBubbleColors(
     wallpaperBase = Color(0xFFF1F5F9),
     patternTint = Color(0xFF0284C7),
     accent = Color(0xFF0284C7),
+    outgoingGradientColors = listOf(Color(0xFFE0F2FE), Color(0xFFBAE6FD), Color(0xFFC7D2FE)),
 )
 
 private val MidnightCyberDarkBubbles = ChatBubbleColors(
@@ -137,6 +156,7 @@ private val MidnightCyberDarkBubbles = ChatBubbleColors(
     wallpaperBase = Color(0xFF0B1120),
     patternTint = Color(0xFF38BDF8),
     accent = Color(0xFF38BDF8),
+    outgoingGradientColors = listOf(Color(0xFF0284C7), Color(0xFF0C4A6E), Color(0xFF1E3A8A)),
 )
 
 // --- 2. CLASSIC_TELEGRAM ---
@@ -213,6 +233,7 @@ private val ClassicTelegramLightBubbles = ChatBubbleColors(
     wallpaperBase = Color(0xFFECF2F8),
     patternTint = Color(0xFF0088CC),
     accent = Color(0xFF0088CC),
+    outgoingGradientColors = listOf(Color(0xFFD2ECFE), Color(0xFFB3E0FF), Color(0xFFC4D7FE)),
 )
 
 private val ClassicTelegramDarkBubbles = ChatBubbleColors(
@@ -223,6 +244,7 @@ private val ClassicTelegramDarkBubbles = ChatBubbleColors(
     wallpaperBase = Color(0xFF0E1621),
     patternTint = Color(0xFF5EB5F7),
     accent = Color(0xFF5EB5F7),
+    outgoingGradientColors = listOf(Color(0xFF3976B8), Color(0xFF2B5278), Color(0xFF1F3E66)),
 )
 
 // --- 3. SUNSET_VIOLET ---
@@ -299,6 +321,7 @@ private val SunsetVioletLightBubbles = ChatBubbleColors(
     wallpaperBase = Color(0xFFF3EFFB),
     patternTint = Color(0xFF7C3AED),
     accent = Color(0xFF7C3AED),
+    outgoingGradientColors = listOf(Color(0xFFFCE7F3), Color(0xFFEDE9FE), Color(0xFFDDD6FE)),
 )
 
 private val SunsetVioletDarkBubbles = ChatBubbleColors(
@@ -309,6 +332,7 @@ private val SunsetVioletDarkBubbles = ChatBubbleColors(
     wallpaperBase = Color(0xFF110D1B),
     patternTint = Color(0xFFC084FC),
     accent = Color(0xFFC084FC),
+    outgoingGradientColors = listOf(Color(0xFF9333EA), Color(0xFF6B21A8), Color(0xFF4C1D95)),
 )
 
 // --- 4. EMERALD_MATRIX ---
@@ -385,6 +409,7 @@ private val EmeraldMatrixLightBubbles = ChatBubbleColors(
     wallpaperBase = Color(0xFFECF6F0),
     patternTint = Color(0xFF059669),
     accent = Color(0xFF059669),
+    outgoingGradientColors = listOf(Color(0xFFD1FAE5), Color(0xFFA7F3D0), Color(0xFFCCFBF1)),
 )
 
 private val EmeraldMatrixDarkBubbles = ChatBubbleColors(
@@ -395,6 +420,7 @@ private val EmeraldMatrixDarkBubbles = ChatBubbleColors(
     wallpaperBase = Color(0xFF07130F),
     patternTint = Color(0xFF34D399),
     accent = Color(0xFF34D399),
+    outgoingGradientColors = listOf(Color(0xFF059669), Color(0xFF065F46), Color(0xFF0F766E)),
 )
 
 // --- 5. AMBER_GOLD ---
@@ -471,6 +497,7 @@ private val AmberGoldLightBubbles = ChatBubbleColors(
     wallpaperBase = Color(0xFFF7F2E6),
     patternTint = Color(0xFFB45309),
     accent = Color(0xFFB45309),
+    outgoingGradientColors = listOf(Color(0xFFFEF3C7), Color(0xFFFDE68A), Color(0xFFFED7AA)),
 )
 
 private val AmberGoldDarkBubbles = ChatBubbleColors(
@@ -481,6 +508,7 @@ private val AmberGoldDarkBubbles = ChatBubbleColors(
     wallpaperBase = Color(0xFF141009),
     patternTint = Color(0xFFFBBF24),
     accent = Color(0xFFFBBF24),
+    outgoingGradientColors = listOf(Color(0xFFB45309), Color(0xFF78350F), Color(0xFF9A3412)),
 )
 
 // --- 6. AMOLED_BLACK ---
@@ -557,6 +585,7 @@ private val AmoledBlackLightBubbles = ChatBubbleColors(
     wallpaperBase = Color(0xFFF4F4F5),
     patternTint = Color(0xFF52525B),
     accent = Color(0xFF18181B),
+    outgoingGradientColors = listOf(Color(0xFFF4F4F5), Color(0xFFE4E4E7), Color(0xFFD4D4D8)),
 )
 
 private val AmoledBlackDarkBubbles = ChatBubbleColors(
@@ -567,6 +596,7 @@ private val AmoledBlackDarkBubbles = ChatBubbleColors(
     wallpaperBase = Color(0xFF000000),
     patternTint = Color(0xFF60A5FA),
     accent = Color(0xFF60A5FA),
+    outgoingGradientColors = listOf(Color(0xFF2563EB), Color(0xFF1E3A5F), Color(0xFF172554)),
 )
 
 // --- 7. DAYLIGHT_BLUE ---
@@ -643,6 +673,7 @@ private val DaylightBlueLightBubbles = ChatBubbleColors(
     wallpaperBase = Color(0xFFEEF5FD),
     patternTint = Color(0xFF0369A1),
     accent = Color(0xFF0369A1),
+    outgoingGradientColors = listOf(Color(0xFFE0F2FE), Color(0xFFCFE9FF), Color(0xFFDBEAFE)),
 )
 
 private val DaylightBlueDarkBubbles = ChatBubbleColors(
@@ -653,6 +684,295 @@ private val DaylightBlueDarkBubbles = ChatBubbleColors(
     wallpaperBase = Color(0xFF0A1526),
     patternTint = Color(0xFF60A5FA),
     accent = Color(0xFF60A5FA),
+    outgoingGradientColors = listOf(Color(0xFF2563EB), Color(0xFF1E40AF), Color(0xFF1E3A8A)),
+)
+
+// --- 8. NEON_VAPOR ---
+
+private val NeonVaporGradientStops = listOf(
+    Color(0xFFE040B0),
+    Color(0xFF9C51E0),
+    Color(0xFF4B84E8),
+)
+
+private val NeonVaporLightScheme = lightColorScheme(
+    primary = Color(0xFF9C51E0),
+    onPrimary = Color(0xFFFFFFFF),
+    primaryContainer = Color(0xFFF3E8FF),
+    onPrimaryContainer = Color(0xFF3B0764),
+    secondary = Color(0xFFE040B0),
+    onSecondary = Color(0xFFFFFFFF),
+    secondaryContainer = Color(0xFFFCE7F3),
+    onSecondaryContainer = Color(0xFF500724),
+    tertiary = Color(0xFF4B84E8),
+    onTertiary = Color(0xFFFFFFFF),
+    tertiaryContainer = Color(0xFFDBEAFE),
+    onTertiaryContainer = Color(0xFF1E3A8A),
+    error = Color(0xFFBA1A1A),
+    onError = Color(0xFFFFFFFF),
+    errorContainer = Color(0xFFFFDAD6),
+    onErrorContainer = Color(0xFF410002),
+    background = Color(0xFFFCF8FF),
+    onBackground = Color(0xFF1D102B),
+    surface = Color(0xFFFFFFFF),
+    onSurface = Color(0xFF1D102B),
+    surfaceContainerLowest = Color(0xFFFFFFFF),
+    surfaceContainerLow = Color(0xFFFAF5FF),
+    surfaceContainer = Color(0xFFF5ECFE),
+    surfaceContainerHigh = Color(0xFFEDE0FC),
+    surfaceContainerHighest = Color(0xFFE2CFF9),
+    surfaceVariant = Color(0xFFEDE0FC),
+    onSurfaceVariant = Color(0xFF5B4772),
+    outline = Color(0xFF9882B0),
+    outlineVariant = Color(0xFFD8C6EC),
+)
+
+private val NeonVaporDarkScheme = darkColorScheme(
+    primary = Color(0xFFC084FC),
+    onPrimary = Color(0xFF2B0750),
+    primaryContainer = Color(0xFF5B21B6),
+    onPrimaryContainer = Color(0xFFF3E8FF),
+    secondary = Color(0xFFE040B0),
+    onSecondary = Color(0xFFFFFFFF),
+    secondaryContainer = Color(0xFF831843),
+    onSecondaryContainer = Color(0xFFFCE7F3),
+    tertiary = Color(0xFF4B84E8),
+    onTertiary = Color(0xFFFFFFFF),
+    tertiaryContainer = Color(0xFF1E3A8A),
+    onTertiaryContainer = Color(0xFFDBEAFE),
+    error = Color(0xFFFFB4AB),
+    onError = Color(0xFF690005),
+    errorContainer = Color(0xFF93000A),
+    onErrorContainer = Color(0xFFFFDAD6),
+    background = Color(0xFF0E0918),
+    onBackground = Color(0xFFF7F2FF),
+    surface = Color(0xFF130D21),
+    onSurface = Color(0xFFF7F2FF),
+    surfaceContainerLowest = Color(0xFF090611),
+    surfaceContainerLow = Color(0xFF160F26),
+    surfaceContainer = Color(0xFF1C1330),
+    surfaceContainerHigh = Color(0xFF24193D),
+    surfaceContainerHighest = Color(0xFF2E204D),
+    surfaceVariant = Color(0xFF24193D),
+    onSurfaceVariant = Color(0xFFB3A2CC),
+    outline = Color(0xFF624E82),
+    outlineVariant = Color(0xFF2D2047),
+)
+
+private val NeonVaporLightBubbles = ChatBubbleColors(
+    outgoingContainer = Color(0xFF9C51E0),
+    outgoingContent = Color(0xFFFFFFFF),
+    incomingContainer = Color(0xFFFFFFFF),
+    incomingContent = Color(0xFF1D102B),
+    wallpaperBase = Color(0xFFF5ECFE),
+    patternTint = Color(0xFF9C51E0),
+    accent = Color(0xFFE040B0),
+    outgoingGradientColors = NeonVaporGradientStops,
+    isGradientByDefault = true,
+)
+
+private val NeonVaporDarkBubbles = ChatBubbleColors(
+    outgoingContainer = Color(0xFF9C51E0),
+    outgoingContent = Color(0xFFFFFFFF),
+    incomingContainer = Color(0xFF211738),
+    incomingContent = Color(0xFFF7F2FF),
+    wallpaperBase = Color(0xFF0E0918),
+    patternTint = Color(0xFFE040B0),
+    accent = Color(0xFFE040B0),
+    outgoingGradientColors = NeonVaporGradientStops,
+    isGradientByDefault = true,
+)
+
+// --- 9. CYBER_PULSE ---
+
+private val CyberPulseGradientStops = listOf(
+    Color(0xFF00B8D9),
+    Color(0xFF5B5BFF),
+    Color(0xFF9D4EDD),
+)
+
+private val CyberPulseLightScheme = lightColorScheme(
+    primary = Color(0xFF4348F5),
+    onPrimary = Color(0xFFFFFFFF),
+    primaryContainer = Color(0xFFE0E7FF),
+    onPrimaryContainer = Color(0xFF1E1B4B),
+    secondary = Color(0xFF0097B2),
+    onSecondary = Color(0xFFFFFFFF),
+    secondaryContainer = Color(0xFFCFFAFE),
+    onSecondaryContainer = Color(0xFF083344),
+    tertiary = Color(0xFF9D4EDD),
+    onTertiary = Color(0xFFFFFFFF),
+    tertiaryContainer = Color(0xFFF3E8FF),
+    onTertiaryContainer = Color(0xFF3B0764),
+    error = Color(0xFFBA1A1A),
+    onError = Color(0xFFFFFFFF),
+    errorContainer = Color(0xFFFFDAD6),
+    onErrorContainer = Color(0xFF410002),
+    background = Color(0xFFF4FAFF),
+    onBackground = Color(0xFF0B162C),
+    surface = Color(0xFFFFFFFF),
+    onSurface = Color(0xFF0B162C),
+    surfaceContainerLowest = Color(0xFFFFFFFF),
+    surfaceContainerLow = Color(0xFFF0F7FF),
+    surfaceContainer = Color(0xFFEAF3FE),
+    surfaceContainerHigh = Color(0xFFDFEBFC),
+    surfaceContainerHighest = Color(0xFFD2E2F8),
+    surfaceVariant = Color(0xFFDFEBFC),
+    onSurfaceVariant = Color(0xFF455773),
+    outline = Color(0xFF8396B5),
+    outlineVariant = Color(0xFFC6D6EE),
+)
+
+private val CyberPulseDarkScheme = darkColorScheme(
+    primary = Color(0xFF00D2F7),
+    onPrimary = Color(0xFF002430),
+    primaryContainer = Color(0xFF1E3A8A),
+    onPrimaryContainer = Color(0xFFE0F2FE),
+    secondary = Color(0xFF818CF8),
+    onSecondary = Color(0xFF111349),
+    secondaryContainer = Color(0xFF312E81),
+    onSecondaryContainer = Color(0xFFE0E7FF),
+    tertiary = Color(0xFFC084FC),
+    onTertiary = Color(0xFF2E0854),
+    tertiaryContainer = Color(0xFF581C87),
+    onTertiaryContainer = Color(0xFFF3E8FF),
+    error = Color(0xFFFFB4AB),
+    onError = Color(0xFF690005),
+    errorContainer = Color(0xFF93000A),
+    onErrorContainer = Color(0xFFFFDAD6),
+    background = Color(0xFF080D1C),
+    onBackground = Color(0xFFF0F6FF),
+    surface = Color(0xFF0D1429),
+    onSurface = Color(0xFFF0F6FF),
+    surfaceContainerLowest = Color(0xFF050812),
+    surfaceContainerLow = Color(0xFF0D1429),
+    surfaceContainer = Color(0xFF121C38),
+    surfaceContainerHigh = Color(0xFF182447),
+    surfaceContainerHighest = Color(0xFF1F2D57),
+    surfaceVariant = Color(0xFF182447),
+    onSurfaceVariant = Color(0xFF95A8CC),
+    outline = Color(0xFF475B85),
+    outlineVariant = Color(0xFF1F2D52),
+)
+
+private val CyberPulseLightBubbles = ChatBubbleColors(
+    outgoingContainer = Color(0xFF5B5BFF),
+    outgoingContent = Color(0xFFFFFFFF),
+    incomingContainer = Color(0xFFFFFFFF),
+    incomingContent = Color(0xFF0B162C),
+    wallpaperBase = Color(0xFFECF5FE),
+    patternTint = Color(0xFF00B8D9),
+    accent = Color(0xFF5B5BFF),
+    outgoingGradientColors = CyberPulseGradientStops,
+    isGradientByDefault = true,
+)
+
+private val CyberPulseDarkBubbles = ChatBubbleColors(
+    outgoingContainer = Color(0xFF5B5BFF),
+    outgoingContent = Color(0xFFFFFFFF),
+    incomingContainer = Color(0xFF162040),
+    incomingContent = Color(0xFFF0F6FF),
+    wallpaperBase = Color(0xFF080D1C),
+    patternTint = Color(0xFF00B8D9),
+    accent = Color(0xFF00B8D9),
+    outgoingGradientColors = CyberPulseGradientStops,
+    isGradientByDefault = true,
+)
+
+// --- 10. SUNSET_GLOW ---
+
+private val SunsetGlowGradientStops = listOf(
+    Color(0xFFFF6B4A),
+    Color(0xFFE84393),
+    Color(0xFF7C3AED),
+)
+
+private val SunsetGlowLightScheme = lightColorScheme(
+    primary = Color(0xFFE84393),
+    onPrimary = Color(0xFFFFFFFF),
+    primaryContainer = Color(0xFFFCE7F3),
+    onPrimaryContainer = Color(0xFF500724),
+    secondary = Color(0xFFFF6B4A),
+    onSecondary = Color(0xFFFFFFFF),
+    secondaryContainer = Color(0xFFFFEDD5),
+    onSecondaryContainer = Color(0xFF431407),
+    tertiary = Color(0xFF7C3AED),
+    onTertiary = Color(0xFFFFFFFF),
+    tertiaryContainer = Color(0xFFEDE9FE),
+    onTertiaryContainer = Color(0xFF3B0764),
+    error = Color(0xFFBA1A1A),
+    onError = Color(0xFFFFFFFF),
+    errorContainer = Color(0xFFFFDAD6),
+    onErrorContainer = Color(0xFF410002),
+    background = Color(0xFFFFF8F6),
+    onBackground = Color(0xFF29111D),
+    surface = Color(0xFFFFFFFF),
+    onSurface = Color(0xFF29111D),
+    surfaceContainerLowest = Color(0xFFFFFFFF),
+    surfaceContainerLow = Color(0xFFFFF3F0),
+    surfaceContainer = Color(0xFFFFECE8),
+    surfaceContainerHigh = Color(0xFFFCE1DD),
+    surfaceContainerHighest = Color(0xFFF5D2CD),
+    surfaceVariant = Color(0xFFFCE1DD),
+    onSurfaceVariant = Color(0xFF6B4858),
+    outline = Color(0xFFA87F92),
+    outlineVariant = Color(0xFFEBC8D5),
+)
+
+private val SunsetGlowDarkScheme = darkColorScheme(
+    primary = Color(0xFFFF7EB6),
+    onPrimary = Color(0xFF4A0426),
+    primaryContainer = Color(0xFF831843),
+    onPrimaryContainer = Color(0xFFFCE7F3),
+    secondary = Color(0xFFFF6B4A),
+    onSecondary = Color(0xFFFFFFFF),
+    secondaryContainer = Color(0xFF7C2D12),
+    onSecondaryContainer = Color(0xFFFFEDD5),
+    tertiary = Color(0xFFA78BFA),
+    onTertiary = Color(0xFF2E0854),
+    tertiaryContainer = Color(0xFF581C87),
+    onTertiaryContainer = Color(0xFFEDE9FE),
+    error = Color(0xFFFFB4AB),
+    onError = Color(0xFF690005),
+    errorContainer = Color(0xFF93000A),
+    onErrorContainer = Color(0xFFFFDAD6),
+    background = Color(0xFF170B14),
+    onBackground = Color(0xFFFFF1F5),
+    surface = Color(0xFF20101C),
+    onSurface = Color(0xFFFFF1F5),
+    surfaceContainerLowest = Color(0xFF10070E),
+    surfaceContainerLow = Color(0xFF20101C),
+    surfaceContainer = Color(0xFF291424),
+    surfaceContainerHigh = Color(0xFF33192D),
+    surfaceContainerHighest = Color(0xFF3E2037),
+    surfaceVariant = Color(0xFF33192D),
+    onSurfaceVariant = Color(0xFFC9A2B5),
+    outline = Color(0xFF785164),
+    outlineVariant = Color(0xFF3D2034),
+)
+
+private val SunsetGlowLightBubbles = ChatBubbleColors(
+    outgoingContainer = Color(0xFFE84393),
+    outgoingContent = Color(0xFFFFFFFF),
+    incomingContainer = Color(0xFFFFFFFF),
+    incomingContent = Color(0xFF29111D),
+    wallpaperBase = Color(0xFFFFEFEA),
+    patternTint = Color(0xFFE84393),
+    accent = Color(0xFFFF6B4A),
+    outgoingGradientColors = SunsetGlowGradientStops,
+    isGradientByDefault = true,
+)
+
+private val SunsetGlowDarkBubbles = ChatBubbleColors(
+    outgoingContainer = Color(0xFFE84393),
+    outgoingContent = Color(0xFFFFFFFF),
+    incomingContainer = Color(0xFF2D1728),
+    incomingContent = Color(0xFFFFF1F5),
+    wallpaperBase = Color(0xFF170B14),
+    patternTint = Color(0xFFE84393),
+    accent = Color(0xFFFF6B4A),
+    outgoingGradientColors = SunsetGlowGradientStops,
+    isGradientByDefault = true,
 )
 
 fun colorSchemeFor(theme: AppColorTheme, darkTheme: Boolean): ColorScheme = when (theme) {
@@ -663,6 +983,9 @@ fun colorSchemeFor(theme: AppColorTheme, darkTheme: Boolean): ColorScheme = when
     AppColorTheme.AMBER_GOLD -> if (darkTheme) AmberGoldDarkScheme else AmberGoldLightScheme
     AppColorTheme.AMOLED_BLACK -> if (darkTheme) AmoledBlackDarkScheme else AmoledBlackLightScheme
     AppColorTheme.DAYLIGHT_BLUE -> if (darkTheme) DaylightBlueDarkScheme else DaylightBlueLightScheme
+    AppColorTheme.NEON_VAPOR -> if (darkTheme) NeonVaporDarkScheme else NeonVaporLightScheme
+    AppColorTheme.CYBER_PULSE -> if (darkTheme) CyberPulseDarkScheme else CyberPulseLightScheme
+    AppColorTheme.SUNSET_GLOW -> if (darkTheme) SunsetGlowDarkScheme else SunsetGlowLightScheme
 }
 
 fun bubbleColorsFor(theme: AppColorTheme, darkTheme: Boolean): ChatBubbleColors = when (theme) {
@@ -673,6 +996,9 @@ fun bubbleColorsFor(theme: AppColorTheme, darkTheme: Boolean): ChatBubbleColors 
     AppColorTheme.AMBER_GOLD -> if (darkTheme) AmberGoldDarkBubbles else AmberGoldLightBubbles
     AppColorTheme.AMOLED_BLACK -> if (darkTheme) AmoledBlackDarkBubbles else AmoledBlackLightBubbles
     AppColorTheme.DAYLIGHT_BLUE -> if (darkTheme) DaylightBlueDarkBubbles else DaylightBlueLightBubbles
+    AppColorTheme.NEON_VAPOR -> if (darkTheme) NeonVaporDarkBubbles else NeonVaporLightBubbles
+    AppColorTheme.CYBER_PULSE -> if (darkTheme) CyberPulseDarkBubbles else CyberPulseLightBubbles
+    AppColorTheme.SUNSET_GLOW -> if (darkTheme) SunsetGlowDarkBubbles else SunsetGlowLightBubbles
 }
 
 fun isDarkThemeFor(
@@ -692,6 +1018,7 @@ fun TgSpamShieldTheme(
     messageTextSizeSp: Int = DEFAULT_MESSAGE_TEXT_SIZE_SP,
     messageCornerRadiusDp: Int = DEFAULT_MESSAGE_CORNER_DP,
     chatBackgroundPattern: ChatBackgroundPattern = ChatBackgroundPattern.NONE,
+    gradientBubblesEnabled: Boolean = false,
     content: @Composable () -> Unit,
 ) {
     val systemDark = isSystemInDarkTheme()
@@ -715,6 +1042,7 @@ fun TgSpamShieldTheme(
         clampedTextSize,
         clampedCornerRadius,
         chatBackgroundPattern,
+        gradientBubblesEnabled,
     ) {
         ChatAppearanceConfig(
             colorTheme = colorTheme,
@@ -722,6 +1050,7 @@ fun TgSpamShieldTheme(
             messageTextSizeSp = clampedTextSize,
             messageCornerRadiusDp = clampedCornerRadius,
             chatBackgroundPattern = chatBackgroundPattern,
+            gradientBubblesEnabled = gradientBubblesEnabled,
         )
     }
 

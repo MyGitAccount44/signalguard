@@ -112,9 +112,11 @@ import com.tgspamshield.ui.common.LinkifiedMessageText
 import com.tgspamshield.ui.common.LoopingGifVideoView
 import com.tgspamshield.ui.common.MessageDeliveryStatusIcon
 import com.tgspamshield.ui.common.TelegramLinkPreviewCard
+import com.tgspamshield.ui.common.chatBubbleBackground
 import com.tgspamshield.ui.common.formatChatDateDivider
 import com.tgspamshield.ui.common.modernBubbleShape
 import com.tgspamshield.ui.theme.LocalChatAppearance
+import com.tgspamshield.ui.theme.effectiveOutgoingGradient
 import kotlinx.coroutines.launch
 import java.time.Instant
 import java.time.ZoneId
@@ -867,6 +869,11 @@ private fun TelegramMessageBubble(
     } else {
         appearance.bubbleColors.outgoingContainer
     }
+    val outgoingGradient = if (isIncoming) {
+        null
+    } else {
+        effectiveOutgoingGradient(appearance)
+    }
     val contentColor = if (isIncoming) {
         appearance.bubbleColors.incomingContent
     } else {
@@ -895,7 +902,11 @@ private fun TelegramMessageBubble(
         Box(
             modifier = Modifier
                 .widthIn(max = 300.dp)
-                .background(color = containerColor, shape = bubbleShape)
+                .chatBubbleBackground(
+                    solidColor = containerColor,
+                    gradientColors = outgoingGradient,
+                    shape = bubbleShape,
+                )
                 .combinedClickable(
                     onClick = {
                         if (isMultiSelectMode) {

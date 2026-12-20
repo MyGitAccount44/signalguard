@@ -111,6 +111,17 @@ class InMemoryRepositoriesTest {
         repo.setMessageCornerRadiusDp(99)
         assertEquals(MAX_MESSAGE_TEXT_SIZE_SP, repo.getSettings().messageTextSizeSp)
         assertEquals(MAX_MESSAGE_CORNER_DP, repo.getSettings().messageCornerRadiusDp)
+
+        assertFalse(repo.getSettings().gradientBubblesEnabled)
+        repo.setGradientBubblesEnabled(true)
+        assertTrue(repo.getSettings().gradientBubblesEnabled)
+        assertTrue(repo.settings.value.gradientBubblesEnabled)
+
+        repo.setColorTheme(AppColorTheme.SUNSET_GLOW)
+        assertEquals(AppColorTheme.SUNSET_GLOW, repo.getSettings().colorTheme)
+
+        repo.setGradientBubblesEnabled(false)
+        assertFalse(repo.getSettings().gradientBubblesEnabled)
     }
 
     @Test

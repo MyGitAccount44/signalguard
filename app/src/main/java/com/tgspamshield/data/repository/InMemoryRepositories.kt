@@ -120,6 +120,10 @@ class InMemorySettingsRepository(initial: ShieldSettings = ShieldSettings()) : S
         stateFlow.update { it.copy(chatBackgroundPattern = pattern) }
     }
 
+    override suspend fun setGradientBubblesEnabled(enabled: Boolean) {
+        stateFlow.update { it.copy(gradientBubblesEnabled = enabled) }
+    }
+
     override suspend fun updateSettings(transform: (ShieldSettings) -> ShieldSettings) {
         stateFlow.update { current ->
             val updated = transform(current)
