@@ -2099,4 +2099,124 @@ class TelegramChatScreenTest {
         assertEquals(0, composeRule.onAllNodesWithTag("receipt_sent_3", useUnmergedTree = true).fetchSemanticsNodes().size)
         composeRule.onNodeWithTag("receipt_sending_4", useUnmergedTree = true).assertIsDisplayed()
     }
+
+    @Test
+    fun topBarSeedsAvatarFromCachedChatsAndRendersAvatarImmediately() {
+        val avatarFile = createTempPngFile()
+        try {
+            val chatId = -100555L
+            val fakeClient = FakeTelegramClient().apply {
+                val summary = TelegramChatSummary(
+                    chatId = chatId,
+                    title = "Dev Team",
+                    kind = TelegramChatKind.SUPERGROUP,
+                    avatarFileId = 42,
+                    avatarLocalPath = avatarFile.absolutePath,
+                )
+                chats.add(summary)
+                cachedChatsFlow.value = listOf(summary)
+            }
+            val viewModel = TelegramChatViewModel(
+                telegramClient = fakeClient,
+                chatId = chatId,
+                title = "Dev Team",
+                kind = TelegramChatKind.SUPERGROUP,
+                peerUserId = null,
+            )
+
+            assertEquals(avatarFile.absolutePath, viewModel.uiState.value.chatAvatarLocalPath)
+            assertEquals("Group", viewModel.uiState.value.chatSubtitle)
+
+            composeRule.setContent {
+                TgSpamShieldTheme {
+                    TelegramChatRoute(
+                        viewModel = viewModel,
+                        onBack = {},
+                    )
+                }
+            }
+
+            composeRule.onNodeWithTag("chat_topbar_avatar", useUnmergedTree = true).assertIsDisplayed()
+            composeRule.onNodeWithText("Dev Team").assertIsDisplayed()
+            composeRule.onNodeWithText("Group").assertIsDisplayed()
+            composeRule.waitUntil(timeoutMillis = 5_000) {
+                composeRule.onAllNodesWithText("DT", useUnmergedTree = true).fetchSemanticsNodes().isEmpty()
+            }
+        } finally {
+            avatarFile.delete()
+        }
+    }
+
+    @Test
+    fun topBarDownloadsMissingAvatarWhenDownloadFileResolves() {
+        val avatarFile = createTempPngFile()
+        try {
+            val chatId = 701L
+            val fakeClient = FakeTelegramClient().apply {
+                chats.add(
+                    TelegramChatSummary(
+                        chatId = chatId,
+                        title = "Alice TG",
+                        kind = TelegramChatKind.PRIVATE,
+                        peerUserId = 9001L,
+                        avatarFileId = 88,
+                        avatarLocalPath = null,
+                    ),
+                )
+                downloadableFiles[88] = avatarFile.absolutePath
+            }
+            val viewModel = TelegramChatViewModel(
+                telegramClient = fakeClient,
+                chatId = chatId,
+                title = "Alice TG",
+                kind = TelegramChatKind.PRIVATE,
+                peerUserId = 9001L,
+            )
+
+            composeRule.setContent {
+                TgSpamShieldTheme {
+                    TelegramChatRoute(
+                        viewModel = viewModel,
+                        onBack = {},
+                    )
+                }
+            }
+
+            composeRule.onNodeWithTag("chat_topbar_avatar", useUnmergedTree = true).assertIsDisplayed()
+            composeRule.waitUntil(timeoutMillis = 5_000) {
+                viewModel.uiState.value.chatAvatarLocalPath == avatarFile.absolutePath
+            }
+            assertTrue(88 in fakeClient.downloadedFileIds)
+            composeRule.onNodeWithTag("chat_topbar_avatar", useUnmergedTree = true).assertIsDisplayed()
+            composeRule.waitUntil(timeoutMillis = 5_000) {
+                composeRule.onAllNodesWithText("AT", useUnmergedTree = true).fetchSemanticsNodes().isEmpty()
+            }
+        } finally {
+            avatarFile.delete()
+        }
+    }
+
+    @Test
+    fun topBarRendersInitialsFallbackWhenChatHasNoAvatar() {
+        val fakeClient = FakeTelegramClient()
+        val viewModel = TelegramChatViewModel(
+            telegramClient = fakeClient,
+            chatId = 701L,
+            title = "Alice TG",
+            kind = TelegramChatKind.PRIVATE,
+            peerUserId = 9001L,
+        )
+
+        composeRule.setContent {
+            TgSpamShieldTheme {
+                TelegramChatRoute(
+                    viewModel = viewModel,
+                    onBack = {},
+                )
+            }
+        }
+
+        composeRule.onNodeWithTag("chat_topbar_avatar", useUnmergedTree = true).assertIsDisplayed()
+        composeRule.onNodeWithText("AT", useUnmergedTree = true).assertIsDisplayed()
+    }
 }

@@ -288,11 +288,6 @@ fun TelegramChatContent(
     }
 
     val headerTitle = uiState.title.ifBlank { "Telegram Chat" }
-    val kindSubtitle = when (uiState.kind) {
-        TelegramChatKind.PRIVATE -> "Direct Message"
-        TelegramChatKind.BASIC_GROUP, TelegramChatKind.SUPERGROUP -> "Group"
-        TelegramChatKind.CHANNEL -> "Channel"
-    }
     val showSenderNameInBubbles =
         uiState.kind == TelegramChatKind.BASIC_GROUP || uiState.kind == TelegramChatKind.SUPERGROUP
 
@@ -399,19 +394,31 @@ fun TelegramChatContent(
             } else {
                 TopAppBar(
                     title = {
-                        Column {
-                            Text(
-                                text = headerTitle,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            ConversationAvatar(
+                                title = headerTitle,
+                                avatarLocalPath = uiState.chatAvatarLocalPath,
+                                size = 38.dp,
+                                modifier = Modifier.testTag("chat_topbar_avatar"),
                             )
-                            Text(
-                                text = kindSubtitle,
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                            )
+                            Spacer(modifier = Modifier.width(10.dp))
+                            Column {
+                                Text(
+                                    text = headerTitle,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                                val subtitle = uiState.chatSubtitle
+                                if (!subtitle.isNullOrBlank()) {
+                                    Text(
+                                        text = subtitle,
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                }
+                            }
                         }
                     },
                     navigationIcon = {

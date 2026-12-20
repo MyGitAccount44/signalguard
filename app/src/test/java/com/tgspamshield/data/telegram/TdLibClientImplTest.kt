@@ -3212,4 +3212,48 @@ class TdLibClientImplTest {
         collectOutboxJob.cancel()
         collectChatJob.cancel()
     }
+
+    @Test
+    fun getChatSummaryReturnsMappedSummaryAndCachesChat() = runTest {
+        val fakeRaw = FakeTdRawClient()
+        val client = createClient(fakeRaw = fakeRaw)
+        bringClientToReady(client = client, fakeRaw = fakeRaw)
+
+        val chatId = 815L
+        val avatarFile = TdApi.File().apply {
+            id = 505
+            local = TdApi.LocalFile().apply {
+                path = "/tmp/chat_815.jpg"
+                isDownloadingCompleted = true
+            }
+        }
+        val chat = tdChat(
+            id = chatId,
+            type = TdApi.ChatTypePrivate(9002L),
+            title = "Bob Builder",
+        ).apply {
+            photo = TdApi.ChatPhotoInfo().apply {
+                small = avatarFile
+            }
+        }
+        var getChatCalls = 0
+        fakeRaw.registerHandler<TdApi.GetChat> { query ->
+            getChatCalls++
+            assertEquals(chatId, query.chatId)
+            chat
+        }
+
+        val summary = client.getChatSummary(chatId)
+        assertEquals("Bob Builder", summary?.title)
+        assertEquals(TelegramChatKind.PRIVATE, summary?.kind)
+        assertEquals(9002L, summary?.peerUserId)
+        assertEquals(505, summary?.avatarFileId)
+        assertEquals("/tmp/chat_815.jpg", summary?.avatarLocalPath)
+        assertEquals(1, getChatCalls)
+
+        // Second call uses cached TdApi.Chat without issuing another GetChat query.
+        val cached = client.getChatSummary(chatId)
+        assertEquals(summary, cached)
+        assertEquals(1, getChatCalls)
+    }
 }

@@ -923,4 +923,41 @@ class SmsScreensTest {
         composeRule.onNodeWithTag("receipt_sent_3", useUnmergedTree = true).assertIsDisplayed()
         composeRule.onNodeWithTag("receipt_read_4", useUnmergedTree = true).assertIsDisplayed()
     }
+
+    @Test
+    @Config(qualifiers = "w411dp-h891dp")
+    fun smsThreadTopBarRendersAvatar() {
+        val fakeStore = FakeSmsStore(
+            initialThreads = listOf(
+                SmsThreadSummary(
+                    threadId = 42L,
+                    address = "+15550100",
+                    displayName = "Alex Neighbor",
+                    snippet = "Hello",
+                    dateEpochMs = 1_735_000_200_000L,
+                    unreadCount = 0,
+                ),
+            ),
+            initialDisplayNames = mapOf("+15550100" to "Alex Neighbor"),
+        )
+        val viewModel = SmsThreadViewModel(
+            smsStore = fakeStore,
+            initialThreadId = 42L,
+            initialAddress = "+15550100",
+        )
+
+        composeRule.setContent {
+            TgSpamShieldTheme {
+                SmsThreadRoute(
+                    viewModel = viewModel,
+                    onBack = {},
+                )
+            }
+        }
+
+        composeRule.onNodeWithTag("sms_topbar_avatar", useUnmergedTree = true).assertIsDisplayed()
+        composeRule.onNodeWithText("AN", useUnmergedTree = true).assertIsDisplayed()
+        composeRule.onNodeWithText("Alex Neighbor").assertIsDisplayed()
+        composeRule.onNodeWithText("+15550100").assertIsDisplayed()
+    }
 }

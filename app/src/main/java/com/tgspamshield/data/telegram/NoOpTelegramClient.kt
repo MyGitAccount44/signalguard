@@ -43,6 +43,7 @@ class NoOpTelegramClient : TelegramClient {
     override suspend fun getInvitePrivacyContactsOnly(): Boolean = false
 
     override suspend fun getChats(limit: Int): List<TelegramChatSummary> = emptyList()
+    override suspend fun getChatSummary(chatId: Long): TelegramChatSummary? = null
     override suspend fun getChatLastReadOutboxMessageId(chatId: Long): Long = 0L
     override suspend fun getChatMessages(chatId: Long, limit: Int): List<TelegramChatMessage> = emptyList()
     override suspend fun sendTextMessage(

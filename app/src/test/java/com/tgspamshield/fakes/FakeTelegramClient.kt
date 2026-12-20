@@ -265,6 +265,12 @@ class FakeTelegramClient(
         chatReadOutboxUpdatesFlow.tryEmit(chatId to lastReadOutboxMessageId)
     }
 
+    override suspend fun getChatSummary(chatId: Long): TelegramChatSummary? {
+        record("getChatSummary", chatId)
+        return chats.firstOrNull { it.chatId == chatId }
+            ?: cachedChatsFlow.value.firstOrNull { it.chatId == chatId }
+    }
+
     override suspend fun getChatLastReadOutboxMessageId(chatId: Long): Long {
         record("getChatLastReadOutboxMessageId", chatId)
         return lastReadOutboxMessageIds[chatId]
