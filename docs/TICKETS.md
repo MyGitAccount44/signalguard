@@ -38,7 +38,7 @@
 | M19: Phase 4A Core — Caching, Full History Pagination, Avatars, Link Previews & Mutations | `milestone-19-p4-core` | PR Open | Pending Lead | Pending |
 | M20: Phase 4B UI — Channel Icons, Real Avatars, Instant Cached Inbox, Multi-Select & Compose FABs | `milestone-20-p4-inbox` | PR Open | Pending Lead | Pending |
 | M21: Phase 4C Final — Rich Chat Actions, Multi-Select, Double-Tap Reaction & Link Previews (v0.6.0) | `milestone-21-p4-chat` | PR Open | Pending Lead | Pending |
-| M22: Phase 5 Fixes & Mentions — Dynamic Reactions, BackHandler/Insets & `@` Mentions/Inline Bots | `milestone-22-p5-fixes-mentions` | PR Open | Pending Lead (1 QA test failure) | Pending |
+| M22: Phase 5 Fixes & Mentions — Dynamic Reactions, BackHandler/Insets & `@` Mentions/Inline Bots | `milestone-22-p5-fixes-mentions` | PR Open | Pending Lead (`300/300` tests, `0` lint errors) | Pending |
 
 ## Ticket Board
 | ID | GH Issue / PR | Milestone | Tier | Role | Summary | Status |
@@ -101,10 +101,10 @@
 | `T-2102` | `#223` / `PR #228` | M21 | `flash` | `dev_worker` | Telegram chat single-tap actions, edit/delete/forward, multi-select, double-tap reaction & link previews | Merged (`PR #228`) |
 | `T-2103` | `#224` / `PR #227` | M21 | `flash` | `dev_worker` | SMS message actions, multi-select, double-tap reaction, linkified URLs & Global double-tap emoji setting | Merged (`PR #227`) |
 | `T-2104` | `#225` / `Pending` | M21 | `flash` | `qa_worker` | Expand M21 Robolectric Compose UI tests (+7 UI tests), fix `BUG-2101` (`SmsMessageBubble` `Surface+clip` long-press), update `TICKETS.md`, domain/PII audit & full Gradle QA | Pending |
-| `T-2201` | `#232` / `PR #237` | M22 | `flash` | `dev_worker` | Fix Telegram Reactions 400 Error + Dynamic Available Reactions | Merged (`PR #237`) |
-| `T-2202` | `#233` / `PR #236` | M22 | `flash` | `dev_worker` | Fix Android Back Button in Telegram Chat + Double-Keyboard Inset Gap | Merged (`PR #236`) |
-| `T-2203` | `#234` / `PR #238` | M22 | `flash` | `dev_worker` | Telegram `@` Mentions & Inline Bots (`@gif`, `@pic`, `@vid`, `@<bot>`) | Merged (`PR #238`) |
-| `T-2204` | `#235` / `Pending` | M22 | `flash` | `qa_worker` | Mandatory QA & Audit: M22 edge-case tests (`+4`), `TICKETS.md`, invariant audit, `assembleDebug`/`lintDebug` PASS, `testDebugUnitTest` `299/300` (`BUG-2201` reported) | Pending |
+| `T-2201` | `#232` / `PR #237` | M22 | `flash` | `dev_worker` | Fix Telegram Reactions 400 Error + Dynamic Available Reactions | DONE (Merged `PR #237`) |
+| `T-2202` | `#233` / `PR #236` | M22 | `flash` | `dev_worker` | Fix Android Back Button in Telegram Chat + Double-Keyboard Inset Gap | DONE (Merged `PR #236`) |
+| `T-2203` | `#234` / `PR #238` | M22 | `flash` | `dev_worker` | Telegram `@` Mentions & Inline Bots (`@gif`, `@pic`, `@vid`, `@<bot>`) | DONE (Merged `PR #238`) |
+| `T-2204` | `#235` / `Pending` | M22 | `flash` | `qa_worker` | Mandatory QA & Audit: M22 edge-case tests (`+4`), `TICKETS.md`, invariant audit & Gradle QA (`300/300` tests, `0` lint errors, `assembleDebug`/`lintDebug` PASS, all invariants PASS) | DONE |
 
 ## Bug Tracker (`BUG-*` synced with GitHub Issues)
 | Bug ID | GH Issue | Milestone | Found By | Summary | Status |
@@ -126,4 +126,4 @@
 | `BUG-1801` | `#199` | M18 | `qa_worker` (`T-1804`) | `Surface(shape=modernBubbleShape)+clip` in `TelegramMessageBubble` dropped pointer hit-testing on inline photo after resize; replaced with `Box+background+CompositionLocalProvider` | Closed (`PR #200`) |
 | `BUG-1901` | `#210` | M19 | `dev_worker` (`T-1903`) | `SettingsStore.kt` missing `KEY_DEFAULT_REACTION_EMOJI` and `KEY_MUTED_SMS_THREAD_IDS` companion keys | Fixed in `T-1904` |
 | `BUG-2101` | `—` | M21 | `qa_worker` (`T-2104`) | `Surface(shape=bubbleShape)+clip` in `SmsMessageBubble` (`SmsThreadScreen.kt`) dropped `combinedClickable` long-press hit-testing; replaced with `Box+background+CompositionLocalProvider` | Fixed in `T-2104` |
-| `BUG-2201` | `—` | M22 | `qa_worker` (`T-2204`) | `SmsScreensTest.smsThreadBackHandlerDismissesActionDialogForwardDialogAndMultiSelectBeforeNavigatingBack` hangs with `AppNotIdleException` at `SmsScreensTest.kt:760` (`sms_forward_dialog.assertIsDisplayed()` after `btn_sms_multiselect_forward.performClick()`) | Open (Reported) |
+| `BUG-2201` | `#239` | M22 | `qa_worker` (`T-2204`) | `SmsScreensTest.smsThreadBackHandlerDismissesActionDialogForwardDialogAndMultiSelectBeforeNavigatingBack` hangs with `AppNotIdleException` at `SmsScreensTest.kt:760` (`AlertDialog` missing `usePlatformDefaultWidth = false` in `SmsThreadScreen.kt`) | Closed (`PR #240`) |
