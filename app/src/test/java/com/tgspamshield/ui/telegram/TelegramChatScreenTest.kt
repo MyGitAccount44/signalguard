@@ -2008,4 +2008,95 @@ class TelegramChatScreenTest {
             mediaMp4B.delete()
         }
     }
+
+    @Test
+    fun outgoingMessagesShowSendingSentAndReadCheckmarksAndUpdateOnOutboxRead() {
+        val chatId = 701L
+        val fakeClient = FakeTelegramClient().apply {
+            lastReadOutboxMessageIds[chatId] = 2L
+            messagesByChat[chatId] = mutableListOf(
+                TelegramChatMessage(
+                    id = 1L,
+                    chatId = chatId,
+                    senderName = "Alice TG",
+                    senderUserId = 9001L,
+                    text = "Hey there",
+                    timestampEpochMs = 1_735_000_100_000L,
+                    isOutgoing = false,
+                ),
+                TelegramChatMessage(
+                    id = 2L,
+                    chatId = chatId,
+                    senderName = "Test User",
+                    senderUserId = 1001L,
+                    text = "Already read",
+                    timestampEpochMs = 1_735_000_200_000L,
+                    isOutgoing = true,
+                    isPending = false,
+                ),
+                TelegramChatMessage(
+                    id = 3L,
+                    chatId = chatId,
+                    senderName = "Test User",
+                    senderUserId = 1001L,
+                    text = "Sent not read yet",
+                    timestampEpochMs = 1_735_000_300_000L,
+                    isOutgoing = true,
+                    isPending = false,
+                ),
+                TelegramChatMessage(
+                    id = 4L,
+                    chatId = chatId,
+                    senderName = "Test User",
+                    senderUserId = 1001L,
+                    text = "Still sending",
+                    timestampEpochMs = 1_735_000_400_000L,
+                    isOutgoing = true,
+                    isPending = true,
+                ),
+            )
+        }
+        val viewModel = TelegramChatViewModel(
+            telegramClient = fakeClient,
+            chatId = chatId,
+            title = "Alice TG",
+            kind = TelegramChatKind.PRIVATE,
+            peerUserId = 9001L,
+        )
+
+        composeRule.setContent {
+            TgSpamShieldTheme {
+                TelegramChatRoute(
+                    viewModel = viewModel,
+                    onBack = {},
+                )
+            }
+        }
+
+        assertEquals(2L, viewModel.uiState.value.lastReadOutboxMessageId)
+
+        // Incoming message has no receipt indicator
+        assertEquals(0, composeRule.onAllNodesWithTag("receipt_sent_1", useUnmergedTree = true).fetchSemanticsNodes().size)
+        assertEquals(0, composeRule.onAllNodesWithTag("receipt_read_1", useUnmergedTree = true).fetchSemanticsNodes().size)
+        assertEquals(0, composeRule.onAllNodesWithTag("receipt_sending_1", useUnmergedTree = true).fetchSemanticsNodes().size)
+
+        // Message 2 <= 2 -> READ (double check)
+        composeRule.onNodeWithTag("receipt_read_2", useUnmergedTree = true).assertIsDisplayed()
+        // Message 3 > 2 -> SENT (single check)
+        composeRule.onNodeWithTag("receipt_sent_3", useUnmergedTree = true).assertIsDisplayed()
+        // Message 4 isPending -> SENDING (clock)
+        composeRule.onNodeWithTag("receipt_sending_4", useUnmergedTree = true).assertIsDisplayed()
+
+        // Recipient reads up to message 4 in real time -> message 3 becomes READ, pending 4 stays SENDING
+        composeRule.runOnIdle {
+            fakeClient.emitChatReadOutboxUpdate(chatId = chatId, lastReadOutboxMessageId = 4L)
+        }
+        composeRule.waitUntil(timeoutMillis = 5_000) {
+            viewModel.uiState.value.lastReadOutboxMessageId == 4L
+        }
+
+        composeRule.onNodeWithTag("receipt_read_3", useUnmergedTree = true).assertIsDisplayed()
+        assertEquals(0, composeRule.onAllNodesWithTag("receipt_sent_3", useUnmergedTree = true).fetchSemanticsNodes().size)
+        composeRule.onNodeWithTag("receipt_sending_4", useUnmergedTree = true).assertIsDisplayed()
+    }
 }

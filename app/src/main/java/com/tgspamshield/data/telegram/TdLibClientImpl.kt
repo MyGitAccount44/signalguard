@@ -81,6 +81,9 @@ class TdLibClientImpl(
     private val _chatUpdates = MutableSharedFlow<Long>(extraBufferCapacity = 64)
     override val chatUpdates: Flow<Long> = _chatUpdates.asSharedFlow()
 
+    private val _chatReadOutboxUpdates = MutableSharedFlow<Pair<Long, Long>>(extraBufferCapacity = 64)
+    override val chatReadOutboxUpdates: Flow<Pair<Long, Long>> = _chatReadOutboxUpdates.asSharedFlow()
+
     private val _cachedChats = MutableStateFlow<List<TelegramChatSummary>>(emptyList())
     override val cachedChats: StateFlow<List<TelegramChatSummary>> = _cachedChats.asStateFlow()
 
@@ -278,6 +281,9 @@ class TdLibClientImpl(
         _cachedChats.value = result
         return result
     }
+
+    override suspend fun getChatLastReadOutboxMessageId(chatId: Long): Long =
+        getOrFetchChat(chatId)?.lastReadOutboxMessageId ?: 0L
 
     override suspend fun getChatMessages(chatId: Long, limit: Int): List<TelegramChatMessage> {
         val collectedById = LinkedHashMap<Long, TdApi.Message>()
@@ -821,6 +827,19 @@ class TdLibClientImpl(
                 chatCache.computeIfPresent(update.chatId) { _, existing ->
                     existing.apply { lastReadOutboxMessageId = update.lastReadOutboxMessageId }
                 }
+                _cachedChats.update { list ->
+                    list.map { summary ->
+                        if (summary.chatId == update.chatId) {
+                            summary.copy(lastReadOutboxMessageId = update.lastReadOutboxMessageId)
+                        } else {
+                            summary
+                        }
+                    }
+                }
+                _chatReadOutboxUpdates.tryEmit(update.chatId to update.lastReadOutboxMessageId)
+            }
+            is TdApi.UpdateMessageSendSucceeded -> {
+                update.message?.let { _chatUpdates.tryEmit(it.chatId) }
             }
             is TdApi.UpdateNewMessage -> {
                 update.message?.let { _chatUpdates.tryEmit(it.chatId) }
@@ -1256,6 +1275,7 @@ class TdLibClientImpl(
             linkPreview = message.content.extractLinkPreview(),
             canBeEdited = message.isOutgoing && message.content is TdApi.MessageText,
             canBeDeletedForAll = message.isOutgoing,
+            isPending = message.isSendingPending(),
         )
     }
 
