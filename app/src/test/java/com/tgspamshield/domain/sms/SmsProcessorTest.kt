@@ -115,6 +115,8 @@ class SmsProcessorTest {
     }
 
     private class FakeIncomingSmsNotifier : IncomingSmsNotifier {
+        override var activeThreadId: Long? = null
+
         data class NotificationCall(
             val threadId: Long,
             val address: String,
