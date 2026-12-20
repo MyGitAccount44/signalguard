@@ -536,6 +536,44 @@ class SettingsScreenTest {
         )
     }
 
+    @Test
+    fun defaultReactionEmojiCardRendersUnderGlobalAndChipUpdatesSetting() {
+        val viewModel = createViewModel()
+
+        composeRule.setContent {
+            TgSpamShieldTheme {
+                SettingsRoute(
+                    viewModel = viewModel,
+                    onOpenLocalAllowlist = {},
+                )
+            }
+        }
+
+        composeRule.onNodeWithTag("settings_default_reaction_card")
+            .performScrollTo()
+            .assertIsDisplayed()
+
+        val globalTop = composeRule.onNodeWithTag("section_header_global")
+            .fetchSemanticsNode()
+            .positionInRoot.y
+        val reactionCardTop = composeRule.onNodeWithTag("settings_default_reaction_card")
+            .fetchSemanticsNode()
+            .positionInRoot.y
+        val telegramTop = composeRule.onNodeWithTag("section_header_telegram")
+            .fetchSemanticsNode()
+            .positionInRoot.y
+        assertTrue(globalTop < reactionCardTop)
+        assertTrue(reactionCardTop < telegramTop)
+
+        assertEquals("❤️", settingsRepository.settings.value.defaultReactionEmoji)
+        composeRule.onNodeWithTag("chip_default_reaction_🔥")
+            .performScrollTo()
+            .assertIsDisplayed()
+            .performClick()
+
+        assertEquals("🔥", settingsRepository.settings.value.defaultReactionEmoji)
+    }
+
     private fun createViewModel(appVersion: String = "0.1.0"): SettingsViewModel {
         return SettingsViewModel(
             telegramClient = fakeTelegramClient,

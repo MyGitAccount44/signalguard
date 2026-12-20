@@ -5,6 +5,7 @@ import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.compose.ui.test.doubleClick
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.longClick
 import androidx.compose.ui.test.onAllNodesWithContentDescription
@@ -18,6 +19,7 @@ import androidx.compose.ui.test.performTouchInput
 import androidx.test.core.app.ApplicationProvider
 import com.tgspamshield.ShieldApplication
 import com.tgspamshield.data.repository.InMemorySettingsRepository
+import com.tgspamshield.domain.model.ShieldSettings
 import com.tgspamshield.domain.sms.SmsMessageRecord
 import com.tgspamshield.domain.sms.SmsThreadSummary
 import com.tgspamshield.fakes.FakeSmsStore
@@ -540,5 +542,151 @@ class SmsScreensTest {
 
         assertEquals(listOf(10L), fakeStore.deletedThreadIds)
         assertEquals(0, composeRule.onAllNodesWithTag("sms_thread_row_10").fetchSemanticsNodes().size)
+    }
+
+    @Test
+    @Config(qualifiers = "w411dp-h891dp")
+    fun smsThreadLongPressOpensActionDialogDeletesMessageAndEntersMultiSelect() {
+        val fakeStore = FakeSmsStore(
+            initialThreads = listOf(
+                SmsThreadSummary(
+                    threadId = 42L,
+                    address = "+15550100",
+                    displayName = "Alex Neighbor",
+                    snippet = "Second SMS",
+                    dateEpochMs = 1_735_000_200_000L,
+                    unreadCount = 0,
+                ),
+            ),
+            initialMessages = mapOf(
+                42L to listOf(
+                    SmsMessageRecord(
+                        id = 1L,
+                        threadId = 42L,
+                        address = "+15550100",
+                        body = "First SMS to delete",
+                        dateEpochMs = 1_735_000_100_000L,
+                        isIncoming = true,
+                        isRead = true,
+                    ),
+                    SmsMessageRecord(
+                        id = 2L,
+                        threadId = 42L,
+                        address = "+15550100",
+                        body = "Second SMS to select",
+                        dateEpochMs = 1_735_000_200_000L,
+                        isIncoming = false,
+                        isRead = true,
+                    ),
+                ),
+            ),
+            initialDisplayNames = mapOf("+15550100" to "Alex Neighbor"),
+        )
+        val viewModel = SmsThreadViewModel(
+            smsStore = fakeStore,
+            initialThreadId = 42L,
+            initialAddress = "+15550100",
+        )
+
+        composeRule.setContent {
+            TgSpamShieldTheme {
+                SmsThreadRoute(
+                    viewModel = viewModel,
+                    onBack = {},
+                )
+            }
+        }
+
+        // Long-press first bubble -> opens sms_message_action_dialog
+        composeRule.onNodeWithTag("sms_message_1").performTouchInput { longClick() }
+        composeRule.onNodeWithTag("sms_message_action_dialog").assertIsDisplayed()
+        composeRule.onNodeWithTag("sms_quick_react_👍").assertIsDisplayed()
+        composeRule.onNodeWithTag("btn_sms_forward_message").assertIsDisplayed()
+        composeRule.onNodeWithTag("btn_sms_copy_message").assertIsDisplayed()
+        composeRule.onNodeWithTag("btn_sms_delete_message").assertIsDisplayed()
+        composeRule.onNodeWithTag("btn_sms_select_more").assertIsDisplayed()
+
+        composeRule.onNodeWithText("Forward").assertIsDisplayed()
+        composeRule.onNodeWithText("Copy").assertIsDisplayed()
+        composeRule.onNodeWithText("Delete").assertIsDisplayed()
+        composeRule.onNodeWithText("Select more").assertIsDisplayed()
+
+        // Tap Delete -> deletes message 1
+        composeRule.onNodeWithTag("btn_sms_delete_message").performClick()
+        composeRule.waitForIdle()
+        assertEquals(listOf(1L), fakeStore.deletedMessageIds)
+        assertEquals(0, composeRule.onAllNodesWithTag("sms_message_1").fetchSemanticsNodes().size)
+
+        // Long-press second bubble -> tap Select more -> enters multi-select mode
+        composeRule.onNodeWithTag("sms_message_2").performTouchInput { longClick() }
+        composeRule.onNodeWithTag("sms_message_action_dialog").assertIsDisplayed()
+        composeRule.onNodeWithTag("btn_sms_select_more").performClick()
+
+        composeRule.onNodeWithTag("sms_thread_multiselect_bar").assertIsDisplayed()
+        composeRule.onNodeWithText("1 Selected").assertIsDisplayed()
+        composeRule.onNodeWithTag("btn_sms_multiselect_copy").assertIsDisplayed()
+        composeRule.onNodeWithTag("btn_sms_multiselect_forward").assertIsDisplayed()
+        composeRule.onNodeWithTag("btn_sms_multiselect_delete").assertIsDisplayed()
+    }
+
+    @Test
+    @Config(qualifiers = "w411dp-h891dp")
+    fun smsThreadDoubleTapSendsDefaultReactionSms() {
+        val fakeStore = FakeSmsStore(
+            initialThreads = listOf(
+                SmsThreadSummary(
+                    threadId = 42L,
+                    address = "+15550100",
+                    displayName = "Alex Neighbor",
+                    snippet = "See you soon!",
+                    dateEpochMs = 1_735_000_100_000L,
+                    unreadCount = 0,
+                ),
+            ),
+            initialMessages = mapOf(
+                42L to listOf(
+                    SmsMessageRecord(
+                        id = 1L,
+                        threadId = 42L,
+                        address = "+15550100",
+                        body = "See you soon!",
+                        dateEpochMs = 1_735_000_100_000L,
+                        isIncoming = true,
+                        isRead = true,
+                    ),
+                ),
+            ),
+            initialDisplayNames = mapOf("+15550100" to "Alex Neighbor"),
+        )
+        val settingsRepository = InMemorySettingsRepository(
+            ShieldSettings(defaultReactionEmoji = "🔥"),
+        )
+        val viewModel = SmsThreadViewModel(
+            smsStore = fakeStore,
+            initialThreadId = 42L,
+            initialAddress = "+15550100",
+            nowEpochMs = { 1_735_000_200_000L },
+            settingsRepository = settingsRepository,
+        )
+
+        composeRule.setContent {
+            TgSpamShieldTheme {
+                SmsThreadRoute(
+                    viewModel = viewModel,
+                    onBack = {},
+                )
+            }
+        }
+
+        composeRule.onNodeWithTag("sms_message_1").performTouchInput { doubleClick() }
+        composeRule.waitForIdle()
+
+        val expectedReaction = "🔥 \"See you soon!\""
+        assertEquals(listOf("+15550100" to expectedReaction), fakeStore.sentMessages)
+        assertEquals(
+            listOf(Triple("+15550100", expectedReaction, 1_735_000_200_000L)),
+            fakeStore.insertedOutgoing,
+        )
+        composeRule.onNodeWithText(expectedReaction).assertIsDisplayed()
     }
 }

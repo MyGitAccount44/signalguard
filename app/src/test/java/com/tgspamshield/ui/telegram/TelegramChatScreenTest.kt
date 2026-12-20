@@ -5,17 +5,25 @@ import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.compose.ui.test.doubleClick
 import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.longClick
 import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTextInput
+import androidx.compose.ui.test.performTextReplacement
+import androidx.compose.ui.test.performTouchInput
+import com.tgspamshield.data.repository.InMemorySettingsRepository
 import com.tgspamshield.domain.messaging.TelegramChatKind
 import com.tgspamshield.domain.messaging.TelegramChatMessage
+import com.tgspamshield.domain.messaging.TelegramLinkPreview
 import com.tgspamshield.domain.messaging.TelegramMediaInfo
 import com.tgspamshield.domain.messaging.TelegramMediaKind
+import com.tgspamshield.domain.model.ShieldSettings
 import com.tgspamshield.fakes.FakeTelegramClient
+import com.tgspamshield.ui.common.TelegramLinkPreviewCard
 import com.tgspamshield.ui.theme.TgSpamShieldTheme
 import org.junit.After
 import org.junit.Assert.assertEquals
@@ -410,6 +418,7 @@ class TelegramChatScreenTest {
         }
 
         composeRule.onNodeWithText("Can we ship today?").performClick()
+        composeRule.mainClock.advanceTimeBy(400L)
         composeRule.onNodeWithTag("btn_reply_message").assertIsDisplayed().performClick()
 
         composeRule.onNodeWithTag("reply_composer_banner").assertIsDisplayed()
@@ -460,6 +469,7 @@ class TelegramChatScreenTest {
         }
 
         composeRule.onNodeWithText("Great progress!").performClick()
+        composeRule.mainClock.advanceTimeBy(400L)
         composeRule.onNodeWithTag("quick_react_👍").assertIsDisplayed().performClick()
 
         assertTrue(
@@ -686,6 +696,243 @@ class TelegramChatScreenTest {
             assertTrue(fakeClient.downloadedFileIds.contains(avatarFileId))
         } finally {
             avatarFile.delete()
+        }
+    }
+
+    @Test
+    fun singleTapOpensActionMenuAndEditSendsUpdatedText() {
+        val chatId = 701L
+        val msgId = 1L
+        val fakeClient = FakeTelegramClient().apply {
+            messagesByChat[chatId] = mutableListOf(
+                TelegramChatMessage(
+                    id = msgId,
+                    chatId = chatId,
+                    senderName = "Test User",
+                    senderUserId = 1001L,
+                    text = "Original draft",
+                    timestampEpochMs = 1_735_000_100_000L,
+                    isOutgoing = true,
+                    canBeEdited = true,
+                    canBeDeletedForAll = true,
+                ),
+            )
+        }
+        val viewModel = TelegramChatViewModel(
+            telegramClient = fakeClient,
+            chatId = chatId,
+            title = "Alice TG",
+            kind = TelegramChatKind.PRIVATE,
+            peerUserId = 9001L,
+        )
+
+        composeRule.setContent {
+            TgSpamShieldTheme {
+                TelegramChatRoute(
+                    viewModel = viewModel,
+                    onBack = {},
+                )
+            }
+        }
+
+        composeRule.onNodeWithText("Original draft").performClick()
+        composeRule.mainClock.advanceTimeBy(400L)
+
+        composeRule.onNodeWithTag("message_action_dialog").assertIsDisplayed()
+        composeRule.onNodeWithTag("quick_react_❤️").assertIsDisplayed()
+        composeRule.onNodeWithTag("btn_reply_message").assertIsDisplayed()
+        composeRule.onNodeWithTag("btn_copy_message").assertIsDisplayed()
+        composeRule.onNodeWithTag("btn_forward_message").assertIsDisplayed()
+        composeRule.onNodeWithTag("btn_edit_message").assertIsDisplayed()
+        composeRule.onNodeWithTag("btn_select_message").assertIsDisplayed()
+        composeRule.onNodeWithTag("btn_delete_message").assertIsDisplayed()
+
+        composeRule.onNodeWithText("Reply").assertIsDisplayed()
+        composeRule.onNodeWithText("Copy").assertIsDisplayed()
+        composeRule.onNodeWithText("Forward").assertIsDisplayed()
+        composeRule.onNodeWithText("Edit").assertIsDisplayed()
+        composeRule.onNodeWithText("Select").assertIsDisplayed()
+        composeRule.onNodeWithText("Delete").assertIsDisplayed()
+
+        composeRule.onNodeWithTag("btn_edit_message").performClick()
+
+        composeRule.onNodeWithTag("edit_composer_banner").assertIsDisplayed()
+        composeRule.onNodeWithText("Editing message").assertIsDisplayed()
+
+        val updatedText = "Edited message text"
+        composeRule.onNodeWithTag("input_tg_message").performTextReplacement(updatedText)
+        composeRule.onNodeWithTag("btn_tg_send").assertIsEnabled().performClick()
+
+        assertTrue(
+            fakeClient.editedMessages.contains(
+                FakeTelegramClient.EditedMessageRecord(
+                    chatId = chatId,
+                    messageId = msgId,
+                    newText = updatedText,
+                ),
+            ),
+        )
+        assertEquals(0, composeRule.onAllNodesWithTag("edit_composer_banner").fetchSemanticsNodes().size)
+        composeRule.onNodeWithText(updatedText).assertIsDisplayed()
+    }
+
+    @Test
+    fun doubleTapAppliesConfiguredDefaultReactionEmoji() {
+        val chatId = 701L
+        val msgId = 1L
+        val fakeClient = FakeTelegramClient().apply {
+            messagesByChat[chatId] = mutableListOf(
+                TelegramChatMessage(
+                    id = msgId,
+                    chatId = chatId,
+                    senderName = "Alice TG",
+                    senderUserId = 9001L,
+                    text = "Double tap this message",
+                    timestampEpochMs = 1_735_000_100_000L,
+                    isOutgoing = false,
+                ),
+            )
+        }
+        val settingsRepository = InMemorySettingsRepository(
+            ShieldSettings(defaultReactionEmoji = "🔥"),
+        )
+        val viewModel = TelegramChatViewModel(
+            telegramClient = fakeClient,
+            chatId = chatId,
+            title = "Alice TG",
+            kind = TelegramChatKind.PRIVATE,
+            peerUserId = 9001L,
+            settingsRepository = settingsRepository,
+        )
+
+        composeRule.setContent {
+            TgSpamShieldTheme {
+                TelegramChatRoute(
+                    viewModel = viewModel,
+                    onBack = {},
+                )
+            }
+        }
+
+        composeRule.onNodeWithText("Double tap this message").performTouchInput { doubleClick() }
+
+        composeRule.waitUntil(timeoutMillis = 5_000) {
+            fakeClient.toggledReactions.any {
+                it.chatId == chatId && it.messageId == msgId && it.emoji == "🔥" && !it.currentlyChosen
+            }
+        }
+        composeRule.waitUntil(timeoutMillis = 5_000) {
+            composeRule.onAllNodesWithTag("reaction_chip_${msgId}_🔥")
+                .fetchSemanticsNodes().isNotEmpty()
+        }
+        composeRule.onNodeWithTag("reaction_chip_${msgId}_🔥").assertIsDisplayed()
+    }
+
+    @Test
+    fun longPressMultiSelectDeletesMessageForEveryoneWithRevokeTrue() {
+        val chatId = 701L
+        val msgId = 1L
+        val fakeClient = FakeTelegramClient().apply {
+            messagesByChat[chatId] = mutableListOf(
+                TelegramChatMessage(
+                    id = msgId,
+                    chatId = chatId,
+                    senderName = "Test User",
+                    senderUserId = 1001L,
+                    text = "Remove this message",
+                    timestampEpochMs = 1_735_000_100_000L,
+                    isOutgoing = true,
+                    canBeDeletedForAll = true,
+                ),
+            )
+        }
+        val viewModel = TelegramChatViewModel(
+            telegramClient = fakeClient,
+            chatId = chatId,
+            title = "Alice TG",
+            kind = TelegramChatKind.PRIVATE,
+            peerUserId = 9001L,
+        )
+
+        composeRule.setContent {
+            TgSpamShieldTheme {
+                TelegramChatRoute(
+                    viewModel = viewModel,
+                    onBack = {},
+                )
+            }
+        }
+
+        composeRule.onNodeWithText("Remove this message").performTouchInput { longClick() }
+
+        composeRule.onNodeWithTag("tg_chat_multiselect_bar").assertIsDisplayed()
+        composeRule.onNodeWithText("1 Selected").assertIsDisplayed()
+        composeRule.onNodeWithTag("btn_tg_multiselect_forward").assertIsDisplayed()
+        composeRule.onNodeWithTag("btn_tg_multiselect_delete").assertIsDisplayed()
+
+        composeRule.onNodeWithTag("btn_tg_multiselect_delete").performClick()
+
+        composeRule.onNodeWithTag("tg_delete_message_dialog").assertIsDisplayed()
+        composeRule.onNodeWithTag("btn_delete_for_me").assertIsDisplayed()
+        composeRule.onNodeWithText("Delete for me").assertIsDisplayed()
+        composeRule.onNodeWithTag("btn_delete_for_everyone").assertIsDisplayed()
+        composeRule.onNodeWithText("Delete for everyone").assertIsDisplayed()
+
+        composeRule.onNodeWithTag("btn_delete_for_everyone").performClick()
+
+        assertTrue(
+            fakeClient.deletedMessages.contains(
+                FakeTelegramClient.DeletedMessagesRecord(
+                    chatId = chatId,
+                    messageIds = listOf(msgId),
+                    revoke = true,
+                ),
+            ),
+        )
+        composeRule.waitUntil(timeoutMillis = 5_000) {
+            composeRule.onAllNodesWithTag("tg_message_$msgId").fetchSemanticsNodes().isEmpty()
+        }
+    }
+
+    @Test
+    fun linkPreviewCardRendersMetadataAndVideoPlayIconWhenIsVideoTrue() {
+        val thumbFile = createTempPngFile()
+        try {
+            val preview = TelegramLinkPreview(
+                url = "https://example.com/watch?v=1",
+                siteName = "ExampleVideo",
+                title = "SignalGuard Demo",
+                description = "Walkthrough of rich chat actions",
+                isVideo = true,
+            )
+            var openedUrl: String? = null
+
+            composeRule.setContent {
+                TgSpamShieldTheme {
+                    TelegramLinkPreviewCard(
+                        preview = preview,
+                        thumbnailPath = thumbFile.absolutePath,
+                        onOpenUrl = { openedUrl = it },
+                    )
+                }
+            }
+
+            composeRule.onNodeWithTag("telegram_link_preview_card").assertIsDisplayed()
+            composeRule.onNodeWithText("ExampleVideo").assertIsDisplayed()
+            composeRule.onNodeWithText("SignalGuard Demo").assertIsDisplayed()
+            composeRule.onNodeWithText("Walkthrough of rich chat actions").assertIsDisplayed()
+
+            composeRule.waitUntil(timeoutMillis = 5_000) {
+                composeRule.onAllNodesWithTag("link_preview_video_play_icon", useUnmergedTree = true)
+                    .fetchSemanticsNodes().isNotEmpty()
+            }
+            composeRule.onNodeWithTag("link_preview_video_play_icon", useUnmergedTree = true)
+                .assertIsDisplayed()
+
+            composeRule.onNodeWithTag("telegram_link_preview_card").performClick()
+            assertEquals("https://example.com/watch?v=1", openedUrl)
+        } finally {
+            thumbFile.delete()
         }
     }
 }
