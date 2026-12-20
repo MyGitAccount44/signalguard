@@ -444,6 +444,7 @@ private fun MainShell(
                         title = title,
                         kind = kind,
                         peerUserId = peerUserId,
+                        settingsRepository = container.settingsRepository,
                     ),
                 )
                 TelegramChatRoute(

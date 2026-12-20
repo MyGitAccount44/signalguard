@@ -6,6 +6,8 @@ import androidx.lifecycle.viewModelScope
 import com.tgspamshield.data.telegram.TelegramClient
 import com.tgspamshield.domain.messaging.TelegramChatKind
 import com.tgspamshield.domain.messaging.TelegramChatMessage
+import com.tgspamshield.domain.messaging.TelegramChatSummary
+import com.tgspamshield.domain.repository.SettingsRepository
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -32,6 +34,13 @@ data class TelegramChatUiState(
     val pendingPhotoPath: String? = null,
     val lightboxPhotoPath: String? = null,
     val actionMenuMessage: TelegramChatMessage? = null,
+    val defaultReactionEmoji: String = "❤️",
+    val selectedMessageIds: Set<Long> = emptySet(),
+    val editingMessage: TelegramChatMessage? = null,
+    val showForwardPickerForIds: List<Long> = emptyList(),
+    val forwardTargets: List<TelegramChatSummary> = emptyList(),
+    val pendingDeleteMessageIds: List<Long> = emptyList(),
+    val canDeletePendingForAll: Boolean = false,
 )
 
 class TelegramChatViewModel(
@@ -40,6 +49,7 @@ class TelegramChatViewModel(
     title: String,
     kind: TelegramChatKind,
     peerUserId: Long?,
+    private val settingsRepository: SettingsRepository? = null,
 ) : ViewModel() {
 
     private val _uiState = MutableStateFlow(
@@ -48,6 +58,8 @@ class TelegramChatViewModel(
             title = title,
             kind = kind,
             peerUserId = peerUserId,
+            defaultReactionEmoji = settingsRepository?.settings?.value?.defaultReactionEmoji
+                ?.ifBlank { "❤️" } ?: "❤️",
         ),
     )
     val uiState: StateFlow<TelegramChatUiState> = _uiState.asStateFlow()
@@ -65,6 +77,14 @@ class TelegramChatViewModel(
                 .collect {
                     refresh()
                 }
+        }
+        if (settingsRepository != null) {
+            viewModelScope.launch {
+                settingsRepository.settings.collect { settings ->
+                    val emoji = settings.defaultReactionEmoji.ifBlank { "❤️" }
+                    _uiState.update { it.copy(defaultReactionEmoji = emoji) }
+                }
+            }
         }
     }
 
@@ -86,6 +106,11 @@ class TelegramChatViewModel(
                     val avatarFileId = message.senderAvatarFileId
                     if (message.senderAvatarLocalPath.isNullOrBlank() && avatarFileId != null && avatarFileId > 0) {
                         requestMediaDownload(avatarFileId)
+                    }
+                    val preview = message.linkPreview
+                    val thumbnailFileId = preview?.thumbnailFileId
+                    if (preview != null && preview.thumbnailLocalPath.isNullOrBlank() && thumbnailFileId != null && thumbnailFileId > 0) {
+                        requestMediaDownload(thumbnailFileId)
                     }
                 }
                 val unreadIncomingIds = loaded
@@ -160,11 +185,171 @@ class TelegramChatViewModel(
     }
 
     fun startReply(message: TelegramChatMessage) {
-        _uiState.update { it.copy(replyingTo = message, actionMenuMessage = null) }
+        _uiState.update {
+            it.copy(
+                replyingTo = message,
+                editingMessage = null,
+                actionMenuMessage = null,
+            )
+        }
     }
 
     fun cancelReply() {
         _uiState.update { it.copy(replyingTo = null) }
+    }
+
+    fun enterSelectionMode(messageId: Long) {
+        _uiState.update {
+            it.copy(
+                selectedMessageIds = setOf(messageId),
+                actionMenuMessage = null,
+            )
+        }
+    }
+
+    fun toggleMessageSelection(messageId: Long) {
+        _uiState.update { state ->
+            val updated = if (messageId in state.selectedMessageIds) {
+                state.selectedMessageIds - messageId
+            } else {
+                state.selectedMessageIds + messageId
+            }
+            state.copy(selectedMessageIds = updated)
+        }
+    }
+
+    fun clearSelection() {
+        _uiState.update { it.copy(selectedMessageIds = emptySet()) }
+    }
+
+    fun startEdit(message: TelegramChatMessage) {
+        _uiState.update {
+            it.copy(
+                editingMessage = message,
+                draft = message.text,
+                replyingTo = null,
+                pendingPhotoPath = null,
+                actionMenuMessage = null,
+            )
+        }
+    }
+
+    fun cancelEdit() {
+        _uiState.update {
+            it.copy(
+                editingMessage = null,
+                draft = "",
+            )
+        }
+    }
+
+    fun requestForward(messageIds: List<Long>) {
+        if (messageIds.isEmpty()) return
+        _uiState.update {
+            it.copy(
+                actionMenuMessage = null,
+                showForwardPickerForIds = messageIds,
+                forwardTargets = telegramClient.cachedChats.value,
+            )
+        }
+        viewModelScope.launch {
+            try {
+                val freshChats = telegramClient.getChats(50)
+                _uiState.update { state ->
+                    if (state.showForwardPickerForIds.isNotEmpty()) {
+                        state.copy(forwardTargets = freshChats)
+                    } else {
+                        state
+                    }
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                // Keep cached targets if refresh fails.
+            }
+        }
+    }
+
+    fun confirmForward(targetChatId: Long) {
+        val ids = _uiState.value.showForwardPickerForIds
+        if (ids.isEmpty()) return
+        _uiState.update {
+            it.copy(
+                showForwardPickerForIds = emptyList(),
+                selectedMessageIds = emptySet(),
+            )
+        }
+        viewModelScope.launch {
+            try {
+                telegramClient.forwardMessages(
+                    fromChatId = chatId,
+                    toChatId = targetChatId,
+                    messageIds = ids,
+                )
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                _uiState.update {
+                    it.copy(errorMessage = e.message ?: "Failed to forward messages.")
+                }
+            }
+        }
+    }
+
+    fun dismissForwardPicker() {
+        _uiState.update { it.copy(showForwardPickerForIds = emptyList()) }
+    }
+
+    fun requestDelete(messageIds: List<Long>) {
+        if (messageIds.isEmpty()) return
+        _uiState.update { state ->
+            val canDeleteForAll = messageIds.all { id ->
+                state.messages.firstOrNull { it.id == id }
+                    ?.let { it.canBeDeletedForAll || it.isOutgoing } == true
+            }
+            state.copy(
+                pendingDeleteMessageIds = messageIds,
+                canDeletePendingForAll = canDeleteForAll,
+                actionMenuMessage = null,
+            )
+        }
+    }
+
+    fun confirmDelete(revoke: Boolean) {
+        val ids = _uiState.value.pendingDeleteMessageIds
+        if (ids.isEmpty()) return
+        _uiState.update {
+            it.copy(
+                pendingDeleteMessageIds = emptyList(),
+                canDeletePendingForAll = false,
+                selectedMessageIds = emptySet(),
+            )
+        }
+        viewModelScope.launch {
+            try {
+                telegramClient.deleteMessages(chatId, ids, revoke)
+                refresh()
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                _uiState.update {
+                    it.copy(errorMessage = e.message ?: "Failed to delete messages.")
+                }
+            }
+        }
+    }
+
+    fun dismissDeleteDialog() {
+        _uiState.update {
+            it.copy(
+                pendingDeleteMessageIds = emptyList(),
+                canDeletePendingForAll = false,
+            )
+        }
+    }
+
+    fun applyDefaultReaction(message: TelegramChatMessage) {
+        toggleReaction(message, _uiState.value.defaultReactionEmoji.ifBlank { "❤️" })
     }
 
     fun attachPhoto(localPath: String) {
@@ -217,6 +402,41 @@ class TelegramChatViewModel(
         if (current.kind == TelegramChatKind.CHANNEL || current.isSending) {
             return
         }
+        val editing = current.editingMessage
+        if (editing != null) {
+            val text = current.draft.trim()
+            if (text.isEmpty()) return
+            _uiState.update { it.copy(isSending = true, errorMessage = null) }
+            viewModelScope.launch {
+                try {
+                    val editedMessage = telegramClient.editTextMessage(chatId, editing.id, text)
+                    _uiState.update { state ->
+                        val updatedMessages = state.messages.map { existing ->
+                            if (existing.id == editedMessage.id) editedMessage else existing
+                        }
+                        state.copy(
+                            messages = updatedMessages,
+                            editingMessage = null,
+                            draft = "",
+                            isSending = false,
+                            errorMessage = null,
+                        )
+                    }
+                    refresh()
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    _uiState.update {
+                        it.copy(
+                            isSending = false,
+                            errorMessage = e.message ?: "Failed to edit message.",
+                        )
+                    }
+                }
+            }
+            return
+        }
+
         val photoPath = current.pendingPhotoPath?.takeIf { it.isNotBlank() }
         val text = current.draft.trim()
         if (photoPath == null && text.isEmpty()) return
@@ -276,6 +496,7 @@ class TelegramChatViewModel(
             title: String,
             kind: TelegramChatKind,
             peerUserId: Long?,
+            settingsRepository: SettingsRepository? = null,
         ): ViewModelProvider.Factory = object : ViewModelProvider.Factory {
             @Suppress("UNCHECKED_CAST")
             override fun <T : ViewModel> create(modelClass: Class<T>): T {
@@ -288,6 +509,7 @@ class TelegramChatViewModel(
                     title = title,
                     kind = kind,
                     peerUserId = peerUserId,
+                    settingsRepository = settingsRepository,
                 ) as T
             }
         }
