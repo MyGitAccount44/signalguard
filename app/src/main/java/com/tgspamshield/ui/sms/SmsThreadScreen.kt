@@ -90,7 +90,7 @@ import com.tgspamshield.ui.common.ConversationAvatar
 import com.tgspamshield.ui.common.FloatingComposerBar
 import com.tgspamshield.ui.common.LinkifiedMessageText
 import com.tgspamshield.ui.common.MessageDeliveryStatusIcon
-import com.tgspamshield.ui.common.chatBubbleBackground
+import com.tgspamshield.ui.common.ChatBubbleBox
 import com.tgspamshield.ui.common.formatChatDateDivider
 import com.tgspamshield.ui.common.modernBubbleShape
 import com.tgspamshield.ui.theme.LocalChatAppearance
@@ -697,14 +697,12 @@ private fun SmsMessageBubble(
             modifier = Modifier.weight(1f),
             horizontalAlignment = alignment,
         ) {
-            Box(
-                modifier = Modifier
-                    .widthIn(max = 300.dp)
-                    .chatBubbleBackground(
-                        solidColor = containerColor,
-                        gradientColors = outgoingGradient,
-                        shape = bubbleShape,
-                    )
+            ChatBubbleBox(
+                solidColor = containerColor,
+                gradientColors = outgoingGradient,
+                shape = bubbleShape,
+                modifier = Modifier.widthIn(max = 300.dp),
+                afterBackgroundModifier = Modifier
                     .combinedClickable(
                         onClick = {
                             if (isMultiSelectMode) {
