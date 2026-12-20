@@ -30,6 +30,7 @@ import com.tgspamshield.domain.messaging.TelegramChatSummary
 import com.tgspamshield.domain.messaging.TelegramLinkPreview
 import com.tgspamshield.domain.messaging.TelegramMediaInfo
 import com.tgspamshield.domain.messaging.TelegramMediaKind
+import com.tgspamshield.domain.model.AppColorTheme
 import com.tgspamshield.domain.model.ShieldSettings
 import com.tgspamshield.domain.model.TelegramInlineResult
 import com.tgspamshield.domain.model.TelegramMentionSuggestion
@@ -2218,5 +2219,56 @@ class TelegramChatScreenTest {
 
         composeRule.onNodeWithTag("chat_topbar_avatar", useUnmergedTree = true).assertIsDisplayed()
         composeRule.onNodeWithText("AT", useUnmergedTree = true).assertIsDisplayed()
+    }
+
+    @Test
+    fun incomingAndOutgoingBubblesRenderWithGradientsEnabled() {
+        val chatId = 701L
+        val fakeClient = FakeTelegramClient().apply {
+            messagesByChat[chatId] = mutableListOf(
+                TelegramChatMessage(
+                    id = 1L,
+                    chatId = chatId,
+                    senderName = "Alice TG",
+                    senderUserId = 9001L,
+                    text = "Incoming gradient hello",
+                    timestampEpochMs = 1_735_000_100_000L,
+                    isOutgoing = false,
+                ),
+                TelegramChatMessage(
+                    id = 2L,
+                    chatId = chatId,
+                    senderName = "Test User",
+                    senderUserId = 1001L,
+                    text = "Outgoing gradient reply",
+                    timestampEpochMs = 1_735_000_200_000L,
+                    isOutgoing = true,
+                ),
+            )
+        }
+        val viewModel = TelegramChatViewModel(
+            telegramClient = fakeClient,
+            chatId = chatId,
+            title = "Alice TG",
+            kind = TelegramChatKind.PRIVATE,
+            peerUserId = 9001L,
+        )
+
+        composeRule.setContent {
+            TgSpamShieldTheme(
+                colorTheme = AppColorTheme.NEON_VAPOR,
+                gradientBubblesEnabled = true,
+            ) {
+                TelegramChatRoute(
+                    viewModel = viewModel,
+                    onBack = {},
+                )
+            }
+        }
+
+        composeRule.onNodeWithTag("tg_message_1").assertIsDisplayed()
+        composeRule.onNodeWithText("Incoming gradient hello").assertIsDisplayed()
+        composeRule.onNodeWithTag("tg_message_2").assertIsDisplayed()
+        composeRule.onNodeWithText("Outgoing gradient reply").assertIsDisplayed()
     }
 }

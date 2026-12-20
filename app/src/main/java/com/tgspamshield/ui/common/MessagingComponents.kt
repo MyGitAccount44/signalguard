@@ -391,6 +391,31 @@ internal fun samplePaletteColor(
     return lerp(palette[lowerIndex], palette[lowerIndex + 1], localT)
 }
 
+internal const val MIN_BUBBLE_GRADIENT_SPAN = 0.55f
+
+internal fun computeVisibleGradientBounds(
+    rawTop: Float,
+    rawBottom: Float,
+    minSpan: Float = MIN_BUBBLE_GRADIENT_SPAN,
+): Pair<Float, Float> {
+    val clampedMinSpan = minSpan.coerceIn(0f, 1f)
+    val clampedTop = rawTop.coerceIn(0f, 1f)
+    val clampedBottom = rawBottom.coerceIn(clampedTop, 1f)
+    val span = maxOf(clampedBottom - clampedTop, clampedMinSpan).coerceAtMost(1f)
+    val center = (clampedTop + clampedBottom) * 0.5f
+    val half = span * 0.5f
+    var start = center - half
+    var end = center + half
+    if (start < 0f) {
+        start = 0f
+        end = span.coerceAtMost(1f)
+    } else if (end > 1f) {
+        end = 1f
+        start = (1f - span).coerceAtLeast(0f)
+    }
+    return start to end
+}
+
 fun interpolateGradientSlice(
     palette: List<Color>,
     topFraction: Float,
@@ -437,15 +462,16 @@ fun ChatBubbleBox(
             )
         }
         val brush = remember(sliceColors) {
-            Brush.verticalGradient(colors = sliceColors)
+            Brush.linearGradient(colors = sliceColors)
         }
         Modifier
             .onGloballyPositioned { coords ->
                 if (!coords.isAttached) return@onGloballyPositioned
                 val windowY = coords.positionInWindow().y
                 val height = coords.size.height.toFloat().coerceAtLeast(0f)
-                val newTop = (windowY / screenHeightPx).coerceIn(0f, 1f)
-                val newBottom = ((windowY + height) / screenHeightPx).coerceIn(newTop, 1f)
+                val rawTop = (windowY / screenHeightPx).coerceIn(0f, 1f)
+                val rawBottom = ((windowY + height) / screenHeightPx).coerceIn(rawTop, 1f)
+                val (newTop, newBottom) = computeVisibleGradientBounds(rawTop, rawBottom)
                 if (abs(newTop - topFraction) > 0.002f || abs(newBottom - bottomFraction) > 0.002f) {
                     topFraction = newTop
                     bottomFraction = newBottom

@@ -26,6 +26,7 @@ import androidx.test.core.app.ApplicationProvider
 import com.tgspamshield.ShieldApplication
 import com.tgspamshield.data.repository.InMemorySettingsRepository
 import com.tgspamshield.domain.messaging.MessageDeliveryStatus
+import com.tgspamshield.domain.model.AppColorTheme
 import com.tgspamshield.domain.model.ShieldSettings
 import com.tgspamshield.domain.sms.SmsMessageRecord
 import com.tgspamshield.domain.sms.SmsThreadSummary
@@ -959,5 +960,67 @@ class SmsScreensTest {
         composeRule.onNodeWithText("AN", useUnmergedTree = true).assertIsDisplayed()
         composeRule.onNodeWithText("Alex Neighbor").assertIsDisplayed()
         composeRule.onNodeWithText("+15550100").assertIsDisplayed()
+    }
+
+    @Test
+    @Config(qualifiers = "w411dp-h891dp")
+    fun smsThreadIncomingAndOutgoingBubblesRenderWithGradientsEnabled() {
+        val fakeStore = FakeSmsStore(
+            initialThreads = listOf(
+                SmsThreadSummary(
+                    threadId = 42L,
+                    address = "+15550100",
+                    displayName = "Alex Neighbor",
+                    snippet = "Outgoing gradient SMS",
+                    dateEpochMs = 1_735_000_200_000L,
+                    unreadCount = 0,
+                ),
+            ),
+            initialMessages = mapOf(
+                42L to listOf(
+                    SmsMessageRecord(
+                        id = 1L,
+                        threadId = 42L,
+                        address = "+15550100",
+                        body = "Incoming gradient SMS",
+                        dateEpochMs = 1_735_000_100_000L,
+                        isIncoming = true,
+                        isRead = true,
+                    ),
+                    SmsMessageRecord(
+                        id = 2L,
+                        threadId = 42L,
+                        address = "+15550100",
+                        body = "Outgoing gradient SMS",
+                        dateEpochMs = 1_735_000_200_000L,
+                        isIncoming = false,
+                        isRead = true,
+                    ),
+                ),
+            ),
+            initialDisplayNames = mapOf("+15550100" to "Alex Neighbor"),
+        )
+        val viewModel = SmsThreadViewModel(
+            smsStore = fakeStore,
+            initialThreadId = 42L,
+            initialAddress = "+15550100",
+        )
+
+        composeRule.setContent {
+            TgSpamShieldTheme(
+                colorTheme = AppColorTheme.CYBER_PULSE,
+                gradientBubblesEnabled = true,
+            ) {
+                SmsThreadRoute(
+                    viewModel = viewModel,
+                    onBack = {},
+                )
+            }
+        }
+
+        composeRule.onNodeWithTag("sms_message_1").assertIsDisplayed()
+        composeRule.onNodeWithText("Incoming gradient SMS").assertIsDisplayed()
+        composeRule.onNodeWithTag("sms_message_2").assertIsDisplayed()
+        composeRule.onNodeWithText("Outgoing gradient SMS").assertIsDisplayed()
     }
 }
