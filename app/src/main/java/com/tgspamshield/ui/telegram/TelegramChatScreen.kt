@@ -2,6 +2,7 @@ package com.tgspamshield.ui.telegram
 
 import android.content.Intent
 import android.net.Uri
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
@@ -21,12 +22,15 @@ import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.consumeWindowInsets
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -219,6 +223,26 @@ fun TelegramChatContent(
         selectedMessages.map { it.id }
     }
 
+    val hasActiveOverlayOrMode = uiState.showForwardPickerForIds.isNotEmpty() ||
+        uiState.pendingDeleteMessageIds.isNotEmpty() ||
+        uiState.lightboxPhotoPath != null ||
+        uiState.actionMenuMessage != null ||
+        isMultiSelectMode ||
+        uiState.editingMessage != null ||
+        uiState.replyingTo != null
+
+    BackHandler(enabled = hasActiveOverlayOrMode) {
+        when {
+            uiState.showForwardPickerForIds.isNotEmpty() -> onDismissForwardPicker()
+            uiState.pendingDeleteMessageIds.isNotEmpty() -> onDismissDeleteDialog()
+            uiState.lightboxPhotoPath != null -> onCloseLightbox()
+            uiState.actionMenuMessage != null -> onCloseMessageActions()
+            isMultiSelectMode -> onClearSelection()
+            uiState.editingMessage != null -> onCancelEdit()
+            uiState.replyingTo != null -> onCancelReply()
+        }
+    }
+
     LaunchedEffect(uiState.messages.size) {
         if (uiState.messages.isNotEmpty()) {
             listState.animateScrollToItem(uiState.messages.lastIndex)
@@ -281,6 +305,7 @@ fun TelegramChatContent(
 
     Scaffold(
         modifier = modifier.fillMaxSize(),
+        contentWindowInsets = WindowInsets(0),
         topBar = {
             if (isMultiSelectMode) {
                 TopAppBar(
@@ -378,6 +403,8 @@ fun TelegramChatContent(
             modifier = Modifier
                 .fillMaxSize()
                 .padding(innerPadding)
+                .consumeWindowInsets(innerPadding)
+                .navigationBarsPadding()
                 .imePadding(),
         ) {
             if (uiState.errorMessage != null) {
