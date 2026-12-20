@@ -3,9 +3,16 @@ package com.tgspamshield.ui.sms
 import android.Manifest
 import android.content.Context
 import android.content.pm.PackageManager
+import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -14,24 +21,33 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
+import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -41,9 +57,15 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
@@ -55,6 +77,7 @@ import com.tgspamshield.domain.sms.SmsMessageRecord
 import com.tgspamshield.sms.DefaultSmsRoleHelper
 import com.tgspamshield.ui.common.ChatDateDivider
 import com.tgspamshield.ui.common.FloatingComposerBar
+import com.tgspamshield.ui.common.LinkifiedMessageText
 import com.tgspamshield.ui.common.formatChatDateDivider
 import com.tgspamshield.ui.common.modernBubbleShape
 import java.time.Instant
@@ -64,6 +87,8 @@ import java.util.Locale
 
 private val MESSAGE_TIMESTAMP_FORMATTER: DateTimeFormatter =
     DateTimeFormatter.ofPattern("HH:mm", Locale.getDefault())
+
+private val SMS_QUICK_REACTION_EMOJIS = listOf("👍", "❤️", "😂", "😮", "😢", "😠")
 
 @Composable
 fun SmsThreadRoute(
@@ -110,6 +135,18 @@ fun SmsThreadRoute(
         onDeleteThread = { viewModel.deleteThread(onDeleted = onBack) },
         onDismissError = viewModel::dismissError,
         modifier = modifier,
+        onEnterSelectionMode = viewModel::enterSelectionMode,
+        onToggleMessageSelection = viewModel::toggleMessageSelection,
+        onClearSelection = viewModel::clearSelection,
+        onOpenMessageActions = viewModel::openMessageActions,
+        onCloseMessageActions = viewModel::closeMessageActions,
+        onSendReaction = viewModel::sendReaction,
+        onDoubleTapMessage = { message -> viewModel.sendReaction(message) },
+        onRequestForward = viewModel::requestForward,
+        onDismissForwardDialog = viewModel::dismissForwardDialog,
+        onConfirmForward = viewModel::confirmForward,
+        onDeleteMessage = viewModel::deleteMessage,
+        onDeleteSelectedMessages = viewModel::deleteSelectedMessages,
     )
 }
 
@@ -125,15 +162,31 @@ fun SmsThreadContent(
     onDeleteThread: () -> Unit,
     onDismissError: () -> Unit,
     modifier: Modifier = Modifier,
+    onEnterSelectionMode: (Long) -> Unit = {},
+    onToggleMessageSelection: (Long) -> Unit = {},
+    onClearSelection: () -> Unit = {},
+    onOpenMessageActions: (SmsMessageRecord) -> Unit = {},
+    onCloseMessageActions: () -> Unit = {},
+    onSendReaction: (SmsMessageRecord, String) -> Unit = { _, _ -> },
+    onDoubleTapMessage: (SmsMessageRecord) -> Unit = {},
+    onRequestForward: (List<String>) -> Unit = {},
+    onDismissForwardDialog: () -> Unit = {},
+    onConfirmForward: (String) -> Unit = {},
+    onDeleteMessage: (Long) -> Unit = {},
+    onDeleteSelectedMessages: () -> Unit = {},
 ) {
     var showDeleteConfirmDialog by remember { mutableStateOf(false) }
     val listState = rememberLazyListState()
+    val clipboardManager = LocalClipboardManager.current
 
     LaunchedEffect(uiState.messages.size) {
         if (uiState.messages.isNotEmpty()) {
             listState.animateScrollToItem(uiState.messages.lastIndex)
         }
     }
+
+    val isMultiSelectMode = uiState.selectedMessageIds.isNotEmpty()
+    val selectedCount = uiState.selectedMessageIds.size
 
     val hasDisplayName = !uiState.displayName.isNullOrBlank()
     val headerTitle = uiState.displayName?.takeIf { it.isNotBlank() }
@@ -142,48 +195,116 @@ fun SmsThreadContent(
     Scaffold(
         modifier = modifier.fillMaxSize(),
         topBar = {
-            TopAppBar(
-                title = {
-                    Column {
+            if (isMultiSelectMode) {
+                TopAppBar(
+                    modifier = Modifier.testTag("sms_thread_multiselect_bar"),
+                    colors = TopAppBarDefaults.topAppBarColors(
+                        containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+                    ),
+                    navigationIcon = {
+                        IconButton(
+                            onClick = onClearSelection,
+                            modifier = Modifier.testTag("btn_sms_multiselect_close"),
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.Close,
+                                contentDescription = "Clear selection",
+                            )
+                        }
+                    },
+                    title = {
                         Text(
-                            text = headerTitle,
+                            text = "$selectedCount Selected",
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
                         )
-                        if (hasDisplayName && uiState.address.isNotBlank()) {
+                    },
+                    actions = {
+                        TextButton(
+                            onClick = {
+                                val selectedTexts = uiState.messages
+                                    .filter { it.id in uiState.selectedMessageIds }
+                                    .map { it.body }
+                                    .filter { it.isNotBlank() }
+                                if (selectedTexts.isNotEmpty()) {
+                                    clipboardManager.setText(
+                                        AnnotatedString(selectedTexts.joinToString("\n")),
+                                    )
+                                }
+                                onClearSelection()
+                            },
+                            contentPadding = PaddingValues(horizontal = 8.dp),
+                            modifier = Modifier.testTag("btn_sms_multiselect_copy"),
+                        ) {
+                            Text(text = "Copy", maxLines = 1)
+                        }
+                        TextButton(
+                            onClick = {
+                                val selectedTexts = uiState.messages
+                                    .filter { it.id in uiState.selectedMessageIds }
+                                    .map { it.body }
+                                onRequestForward(selectedTexts)
+                            },
+                            contentPadding = PaddingValues(horizontal = 8.dp),
+                            modifier = Modifier.testTag("btn_sms_multiselect_forward"),
+                        ) {
+                            Text(text = "Forward", maxLines = 1)
+                        }
+                        IconButton(
+                            onClick = onDeleteSelectedMessages,
+                            modifier = Modifier.testTag("btn_sms_multiselect_delete"),
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.Delete,
+                                contentDescription = "Delete selected",
+                            )
+                        }
+                    },
+                )
+            } else {
+                TopAppBar(
+                    title = {
+                        Column {
                             Text(
-                                text = uiState.address,
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                text = headerTitle,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis,
                             )
+                            if (hasDisplayName && uiState.address.isNotBlank()) {
+                                Text(
+                                    text = uiState.address,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                            }
                         }
-                    }
-                },
-                navigationIcon = {
-                    IconButton(
-                        onClick = onBack,
-                        modifier = Modifier.testTag("btn_sms_thread_back"),
-                    ) {
-                        Icon(
-                            imageVector = Icons.AutoMirrored.Filled.ArrowBack,
-                            contentDescription = "Back",
-                        )
-                    }
-                },
-                actions = {
-                    IconButton(
-                        onClick = { showDeleteConfirmDialog = true },
-                        modifier = Modifier.testTag("btn_delete_sms_thread"),
-                    ) {
-                        Icon(
-                            imageVector = Icons.Default.Delete,
-                            contentDescription = "Delete thread",
-                        )
-                    }
-                },
-            )
+                    },
+                    navigationIcon = {
+                        IconButton(
+                            onClick = onBack,
+                            modifier = Modifier.testTag("btn_sms_thread_back"),
+                        ) {
+                            Icon(
+                                imageVector = Icons.AutoMirrored.Filled.ArrowBack,
+                                contentDescription = "Back",
+                            )
+                        }
+                    },
+                    actions = {
+                        IconButton(
+                            onClick = { showDeleteConfirmDialog = true },
+                            modifier = Modifier.testTag("btn_delete_sms_thread"),
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.Delete,
+                                contentDescription = "Delete thread",
+                            )
+                        }
+                    },
+                )
+            }
         },
     ) { innerPadding ->
         Column(
@@ -296,6 +417,21 @@ fun SmsThreadContent(
                                     }
                                     SmsMessageBubble(
                                         message = message,
+                                        isMultiSelectMode = isMultiSelectMode,
+                                        isSelected = message.id in uiState.selectedMessageIds,
+                                        onToggleSelection = { onToggleMessageSelection(message.id) },
+                                        onLongClick = {
+                                            if (isMultiSelectMode) {
+                                                onToggleMessageSelection(message.id)
+                                            } else {
+                                                onOpenMessageActions(message)
+                                            }
+                                        },
+                                        onDoubleClick = {
+                                            if (!isMultiSelectMode) {
+                                                onDoubleTapMessage(message)
+                                            }
+                                        },
                                         modifier = Modifier.padding(
                                             top = if (isGroupedWithPrevious) 2.dp else 8.dp,
                                         ),
@@ -317,6 +453,79 @@ fun SmsThreadContent(
                 sendButtonTestTag = "btn_send_sms",
             )
         }
+    }
+
+    val actionMenuMessage = uiState.actionMenuMessage
+    if (actionMenuMessage != null) {
+        SmsMessageActionDialog(
+            message = actionMenuMessage,
+            onSendReaction = onSendReaction,
+            onForward = { message -> onRequestForward(listOf(message.body)) },
+            onCopy = { message ->
+                if (message.body.isNotBlank()) {
+                    clipboardManager.setText(AnnotatedString(message.body))
+                }
+                onCloseMessageActions()
+            },
+            onDelete = { message -> onDeleteMessage(message.id) },
+            onSelectMore = { message -> onEnterSelectionMode(message.id) },
+            onDismiss = onCloseMessageActions,
+        )
+    }
+
+    val forwardText = uiState.showForwardDialogForText
+    if (forwardText != null) {
+        var recipientAddress by remember(forwardText) { mutableStateOf("") }
+        AlertDialog(
+            onDismissRequest = onDismissForwardDialog,
+            modifier = Modifier.testTag("sms_forward_dialog"),
+            title = { Text("Forward SMS") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    OutlinedTextField(
+                        value = recipientAddress,
+                        onValueChange = { recipientAddress = it },
+                        label = { Text("Recipient phone or address") },
+                        singleLine = true,
+                        keyboardOptions = KeyboardOptions(
+                            keyboardType = KeyboardType.Phone,
+                            imeAction = ImeAction.Done,
+                        ),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("input_sms_forward_recipient"),
+                    )
+                    Surface(
+                        color = MaterialTheme.colorScheme.surfaceVariant,
+                        shape = RoundedCornerShape(8.dp),
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Text(
+                            text = forwardText,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 4,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.padding(10.dp),
+                        )
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = { onConfirmForward(recipientAddress) },
+                    enabled = recipientAddress.isNotBlank(),
+                    modifier = Modifier.testTag("btn_confirm_sms_forward"),
+                ) {
+                    Text("Send")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = onDismissForwardDialog) {
+                    Text("Cancel")
+                }
+            },
+        )
     }
 
     if (showDeleteConfirmDialog) {
@@ -346,9 +555,15 @@ fun SmsThreadContent(
     }
 }
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun SmsMessageBubble(
     message: SmsMessageRecord,
+    isMultiSelectMode: Boolean,
+    isSelected: Boolean,
+    onToggleSelection: () -> Unit,
+    onLongClick: () -> Unit,
+    onDoubleClick: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val alignment = if (message.isIncoming) Alignment.Start else Alignment.End
@@ -364,36 +579,197 @@ private fun SmsMessageBubble(
         MaterialTheme.colorScheme.onPrimaryContainer
     }
 
-    Column(
-        modifier = modifier.fillMaxWidth(),
-        horizontalAlignment = alignment,
+    Row(
+        modifier = modifier
+            .fillMaxWidth()
+            .then(
+                if (isMultiSelectMode) {
+                    Modifier
+                        .background(
+                            if (isSelected) {
+                                MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.25f)
+                            } else {
+                                Color.Transparent
+                            },
+                        )
+                        .clickable { onToggleSelection() }
+                } else {
+                    Modifier
+                },
+            ),
+        verticalAlignment = Alignment.CenterVertically,
     ) {
-        Surface(
-            color = containerColor,
-            contentColor = contentColor,
-            shape = bubbleShape,
-            modifier = Modifier.widthIn(max = 300.dp),
-        ) {
-            Column(
-                modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
+        if (isMultiSelectMode) {
+            Box(
+                modifier = Modifier
+                    .padding(end = 10.dp)
+                    .size(24.dp)
+                    .clip(CircleShape)
+                    .background(
+                        if (isSelected) {
+                            MaterialTheme.colorScheme.primary
+                        } else {
+                            Color.Transparent
+                        },
+                    )
+                    .border(
+                        width = 2.dp,
+                        color = if (isSelected) {
+                            MaterialTheme.colorScheme.primary
+                        } else {
+                            MaterialTheme.colorScheme.outline
+                        },
+                        shape = CircleShape,
+                    )
+                    .testTag("sms_select_checkbox_${message.id}"),
+                contentAlignment = Alignment.Center,
             ) {
-                Text(
-                    text = message.body,
-                    style = MaterialTheme.typography.bodyMedium,
-                )
-                if (message.dateEpochMs > 0L) {
-                    Spacer(modifier = Modifier.height(4.dp))
-                    Text(
-                        text = formatMessageTimestamp(message.dateEpochMs),
-                        style = MaterialTheme.typography.labelSmall,
-                        fontWeight = FontWeight.Normal,
-                        color = contentColor.copy(alpha = 0.75f),
-                        modifier = Modifier.align(Alignment.End),
+                if (isSelected) {
+                    Icon(
+                        imageVector = Icons.Default.Check,
+                        contentDescription = "Selected",
+                        tint = MaterialTheme.colorScheme.onPrimary,
+                        modifier = Modifier.size(16.dp),
                     )
                 }
             }
         }
+
+        Column(
+            modifier = Modifier.weight(1f),
+            horizontalAlignment = alignment,
+        ) {
+            Surface(
+                color = containerColor,
+                contentColor = contentColor,
+                shape = bubbleShape,
+                modifier = Modifier
+                    .widthIn(max = 300.dp)
+                    .clip(bubbleShape)
+                    .combinedClickable(
+                        onClick = {
+                            if (isMultiSelectMode) {
+                                onToggleSelection()
+                            }
+                        },
+                        onLongClick = onLongClick,
+                        onDoubleClick = if (isMultiSelectMode) null else onDoubleClick,
+                    )
+                    .testTag("sms_message_${message.id}"),
+            ) {
+                Column(
+                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
+                ) {
+                    LinkifiedMessageText(
+                        text = message.body,
+                        color = contentColor,
+                        style = MaterialTheme.typography.bodyMedium,
+                    )
+                    if (message.dateEpochMs > 0L) {
+                        Spacer(modifier = Modifier.height(4.dp))
+                        Text(
+                            text = formatMessageTimestamp(message.dateEpochMs),
+                            style = MaterialTheme.typography.labelSmall,
+                            fontWeight = FontWeight.Normal,
+                            color = contentColor.copy(alpha = 0.75f),
+                            modifier = Modifier.align(Alignment.End),
+                        )
+                    }
+                }
+            }
+        }
     }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun SmsMessageActionDialog(
+    message: SmsMessageRecord,
+    onSendReaction: (SmsMessageRecord, String) -> Unit,
+    onForward: (SmsMessageRecord) -> Unit,
+    onCopy: (SmsMessageRecord) -> Unit,
+    onDelete: (SmsMessageRecord) -> Unit,
+    onSelectMore: (SmsMessageRecord) -> Unit,
+    onDismiss: () -> Unit,
+) {
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        modifier = Modifier.testTag("sms_message_action_dialog"),
+        title = {
+            Text(
+                text = message.body.ifBlank { "Message" },
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+        },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    SMS_QUICK_REACTION_EMOJIS.forEach { emoji ->
+                        Surface(
+                            color = MaterialTheme.colorScheme.surfaceVariant,
+                            shape = RoundedCornerShape(16.dp),
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(16.dp))
+                                .clickable { onSendReaction(message, emoji) }
+                                .testTag("sms_quick_react_$emoji"),
+                        ) {
+                            Text(
+                                text = emoji,
+                                style = MaterialTheme.typography.titleMedium,
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                            )
+                        }
+                    }
+                }
+                HorizontalDivider(modifier = Modifier.padding(vertical = 4.dp))
+                TextButton(
+                    onClick = { onForward(message) },
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("btn_sms_forward_message"),
+                ) {
+                    Text("Forward", modifier = Modifier.fillMaxWidth())
+                }
+                TextButton(
+                    onClick = { onCopy(message) },
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("btn_sms_copy_message"),
+                ) {
+                    Text("Copy", modifier = Modifier.fillMaxWidth())
+                }
+                TextButton(
+                    onClick = { onDelete(message) },
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("btn_sms_delete_message"),
+                ) {
+                    Text(
+                        text = "Delete",
+                        color = MaterialTheme.colorScheme.error,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                }
+                TextButton(
+                    onClick = { onSelectMore(message) },
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("btn_sms_select_more"),
+                ) {
+                    Text("Select more", modifier = Modifier.fillMaxWidth())
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = onDismiss) {
+                Text("Close")
+            }
+        },
+    )
 }
 
 private fun hasSendSmsPermission(context: Context): Boolean {
