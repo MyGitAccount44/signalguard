@@ -17,12 +17,16 @@ import androidx.core.content.ContextCompat
 import com.tgspamshield.MainActivity
 import com.tgspamshield.R
 import com.tgspamshield.ShieldApplication
+import com.tgspamshield.domain.messaging.TelegramChatKind
 import com.tgspamshield.domain.notifier.AllowedMessageNotification
 import com.tgspamshield.domain.notifier.AllowedMessageNotifier
 
 class AndroidAllowedMessageNotifier(context: Context) : AllowedMessageNotifier {
 
     private val appContext: Context = context.applicationContext
+
+    @Volatile
+    override var activeChatId: Long? = null
 
     private val largeIconBitmap: Bitmap? by lazy {
         BitmapFactory.decodeResource(appContext.resources, R.drawable.ic_notification_large_shield)
@@ -38,14 +42,22 @@ class AndroidAllowedMessageNotifier(context: Context) : AllowedMessageNotifier {
             ShieldApplication.ALLOWED_DM_CHANNEL_NAME,
             NotificationManager.IMPORTANCE_HIGH,
         ).apply {
-            description = "Notifications for direct messages from contacts and allowed senders."
+            description = "Notifications for incoming Telegram DMs and group messages."
             setShowBadge(true)
         }
         notificationManager.createNotificationChannel(channel)
     }
 
+    override fun cancelChatNotification(chatId: Long) {
+        val notificationId = notificationIdForChat(chatId)
+        NotificationManagerCompat.from(appContext).cancel(notificationId)
+    }
+
     @SuppressLint("MissingPermission")
     override fun notifyAllowedMessage(notification: AllowedMessageNotification) {
+        if (activeChatId == notification.chatId) {
+            return
+        }
         val notificationManagerCompat = NotificationManagerCompat.from(appContext)
         if (!notificationManagerCompat.areNotificationsEnabled()) {
             return
@@ -61,12 +73,38 @@ class AndroidAllowedMessageNotifier(context: Context) : AllowedMessageNotifier {
 
         ensureChannel()
 
+        val contentTitle = if (notification.isGroup) {
+            notification.chatTitle?.takeIf { it.isNotBlank() } ?: "Group Chat"
+        } else {
+            notification.senderDisplayName
+        }
+        val contentText = if (notification.isGroup && notification.senderDisplayName.isNotBlank()) {
+            "${notification.senderDisplayName}: ${notification.messageSnippet}"
+        } else {
+            notification.messageSnippet
+        }
+
         val notificationId = notificationIdForChat(notification.chatId)
-        val launchIntent = Intent(appContext, MainActivity::class.java)
-            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP)
-            .putExtra(EXTRA_OPEN_TG_CHAT_ID, notification.chatId)
-            .putExtra(EXTRA_OPEN_TG_TITLE, notification.senderDisplayName)
-            .putExtra(EXTRA_OPEN_TG_PEER_ID, notification.senderUserId)
+        val launchIntent = Intent(appContext, MainActivity::class.java).apply {
+            addFlags(
+                Intent.FLAG_ACTIVITY_NEW_TASK or
+                    Intent.FLAG_ACTIVITY_CLEAR_TOP or
+                    Intent.FLAG_ACTIVITY_SINGLE_TOP,
+            )
+            putExtra(EXTRA_OPEN_TG_CHAT_ID, notification.chatId)
+            putExtra(EXTRA_OPEN_TG_TITLE, contentTitle)
+            if (notification.isGroup) {
+                val kind = if (notification.isSupergroup) {
+                    TelegramChatKind.SUPERGROUP
+                } else {
+                    TelegramChatKind.BASIC_GROUP
+                }
+                putExtra(EXTRA_OPEN_TG_KIND, kind.name)
+            } else {
+                putExtra(EXTRA_OPEN_TG_PEER_ID, notification.senderUserId)
+                putExtra(EXTRA_OPEN_TG_KIND, TelegramChatKind.PRIVATE.name)
+            }
+        }
 
         val pendingIntent = PendingIntent.getActivity(
             appContext,
@@ -82,9 +120,9 @@ class AndroidAllowedMessageNotifier(context: Context) : AllowedMessageNotifier {
             .setSmallIcon(R.drawable.ic_shield_notification)
             .setColor(TELEGRAM_SHIELD_BLUE)
             .apply { largeIconBitmap?.let { setLargeIcon(it) } }
-            .setContentTitle(notification.senderDisplayName)
-            .setContentText(notification.messageSnippet)
-            .setStyle(NotificationCompat.BigTextStyle().bigText(notification.messageSnippet))
+            .setContentTitle(contentTitle)
+            .setContentText(contentText)
+            .setStyle(NotificationCompat.BigTextStyle().bigText(contentText))
             .setCategory(NotificationCompat.CATEGORY_MESSAGE)
             .setPriority(NotificationCompat.PRIORITY_HIGH)
             .setAutoCancel(true)
@@ -105,6 +143,7 @@ class AndroidAllowedMessageNotifier(context: Context) : AllowedMessageNotifier {
         const val EXTRA_OPEN_TG_CHAT_ID = "extra_open_tg_chat_id"
         const val EXTRA_OPEN_TG_TITLE = "extra_open_tg_title"
         const val EXTRA_OPEN_TG_PEER_ID = "extra_open_tg_peer_id"
+        const val EXTRA_OPEN_TG_KIND = "extra_open_tg_kind"
 
         fun notificationIdForChat(chatId: Long): Int =
             NOTIFICATION_ID_BASE + ((chatId xor (chatId ushr 32)).toInt() and 0x7FFF)

@@ -40,6 +40,7 @@
 | M21: Phase 4C Final — Rich Chat Actions, Multi-Select, Double-Tap Reaction & Link Previews (v0.6.0) | `milestone-21-p4-chat` | PR Open | Pending Lead | Pending |
 | M22: Phase 5 Fixes & Mentions — Dynamic Reactions, BackHandler/Insets & `@` Mentions/Inline Bots | `milestone-22-p5-fixes-mentions` | PR Open | Pending Lead (`300/300` tests, `0` lint errors) | Pending |
 | M23: Phase 5B Final — Telegram-Style Themes & Chat Appearance, `v0.7.0`, `versionCode = 9` | `milestone-23-themes-appearance` | PR Open | Pending Lead (`313/313` tests, `0` lint errors) | Pending |
+| M24: Phase 6 — GIF Playback, Compact Reaction Picker, Full Telegram Notifications & Messages-First Launch (`v0.8.0`, `versionCode = 10`) | `milestone-24-p6-gifs-ux` | PR Open | Pending Lead (`334/334` tests, `0` lint errors) | Pending |
 
 ## Ticket Board
 | ID | GH Issue / PR | Milestone | Tier | Role | Summary | Status |
@@ -110,6 +111,11 @@
 | `T-2302` | `#244` / `PR #248` | M23 | `flash` | `dev_worker` | Dynamic `TgSpamShieldTheme`, `LocalChatAppearance`, `ChatWallpaperBackground` & Chat Wiring | DONE (Merged `PR #248`) |
 | `T-2303` | `#245` / `PR #249` | M23 | `flash` | `dev_worker` | Telegram-Style `AppearanceSettingsScreen` & Settings Navigation | DONE (Merged `PR #249`) |
 | `T-2304` | `#246` / `Pending` | M23 | `flash` | `qa_worker` | Mandatory QA & Audit: `TICKETS.md`, invariant audit & Gradle QA (`313/313` tests, `0` lint errors, `assembleDebug`/`lintDebug` PASS, all invariants PASS) | DONE |
+| `T-2401` | `#252` / `PR #257` | M24 | `flash` | `dev_worker` | Notification Auto-Dismiss on Chat Open, Full Telegram Notifications (DMs + Groups), and Messages-First Launch | DONE (Merged `PR #257`) |
+| `T-2402` | `#253` / `PR #256` | M24 | `flash` | `dev_worker` | Compact Top-5 + Expandable Telegram Reaction Picker | DONE (Merged `PR #256`) |
+| `T-2403` | `#254` / `PR #258` | M24 | `flash` | `dev_worker` | Animated GIF Playback in Telegram Messages + Animated `@gif` Inline Previews & `v0.8.0` Bump | DONE (Merged `PR #258`) |
+| `BUG-2401` | `#259` / `PR #260` | M24 | `flash_lite` | `dev_worker` | Override `activeThreadId` in `FakeIncomingSmsNotifier` | DONE (Merged `PR #260`) |
+| `T-2404` | `#255` / `Pending` | M24 | `flash` | `qa_worker` | Mandatory QA & Audit: `TICKETS.md`, invariant audit & Gradle QA (`334/334` tests, `0` lint errors, `assembleDebug`/`lintDebug` PASS, all invariants PASS) | DONE |
 
 ## Bug Tracker (`BUG-*` synced with GitHub Issues)
 | Bug ID | GH Issue | Milestone | Found By | Summary | Status |
@@ -132,3 +138,4 @@
 | `BUG-1901` | `#210` | M19 | `dev_worker` (`T-1903`) | `SettingsStore.kt` missing `KEY_DEFAULT_REACTION_EMOJI` and `KEY_MUTED_SMS_THREAD_IDS` companion keys | Fixed in `T-1904` |
 | `BUG-2101` | `—` | M21 | `qa_worker` (`T-2104`) | `Surface(shape=bubbleShape)+clip` in `SmsMessageBubble` (`SmsThreadScreen.kt`) dropped `combinedClickable` long-press hit-testing; replaced with `Box+background+CompositionLocalProvider` | Fixed in `T-2104` |
 | `BUG-2201` | `#239` | M22 | `qa_worker` (`T-2204`) | `SmsScreensTest.smsThreadBackHandlerDismissesActionDialogForwardDialogAndMultiSelectBeforeNavigatingBack` hangs with `AppNotIdleException` at `SmsScreensTest.kt:760` (`AlertDialog` missing `usePlatformDefaultWidth = false` in `SmsThreadScreen.kt`) | Closed (`PR #240`) |
+| `BUG-2401` | `#259` | M24 | `dev_worker` | `FakeIncomingSmsNotifier` in `SmsProcessorTest.kt` missing `override val activeThreadId` after `IncomingSmsNotifier` interface update | Closed (`PR #260`) |

@@ -156,7 +156,9 @@ class FakeIncomingSmsNotifier : IncomingSmsNotifier {
         val timestampEpochMs: Long,
     )
 
+    override var activeThreadId: Long? = null
     val notifications: MutableList<Notification> = mutableListOf()
+    val cancelledThreadIds: MutableList<Long> = mutableListOf()
 
     override fun notifyIncomingSms(
         threadId: Long,
@@ -165,6 +167,11 @@ class FakeIncomingSmsNotifier : IncomingSmsNotifier {
         body: String,
         timestampEpochMs: Long,
     ) {
+        if (activeThreadId == threadId) return
         notifications += Notification(threadId, address, displayName, body, timestampEpochMs)
+    }
+
+    override fun cancelThreadNotification(threadId: Long) {
+        cancelledThreadIds += threadId
     }
 }

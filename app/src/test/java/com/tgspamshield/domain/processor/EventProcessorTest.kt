@@ -10,6 +10,7 @@ import com.tgspamshield.domain.model.BlockedEvent
 import com.tgspamshield.domain.model.EnforcementMode
 import com.tgspamshield.domain.model.EventType
 import com.tgspamshield.domain.model.GroupAddEvent
+import com.tgspamshield.domain.model.GroupMessageEvent
 import com.tgspamshield.domain.model.PrivateMessageEvent
 import com.tgspamshield.domain.model.ShieldSettings
 import com.tgspamshield.domain.model.UserProfile
@@ -107,6 +108,47 @@ class EventProcessorTest {
         chatTitle = chatTitle,
         messageEpochSec = epochSec,
     )
+
+    private fun groupMsg(
+        chatId: Long = -100888L,
+        messageId: Long = 77L,
+        senderUserId: Long = 5002L,
+        chatTitle: String = "Team Chat",
+        epochSec: Long = activatedAt + 30L,
+        isOutgoing: Boolean = false,
+        text: String = "Hello team!",
+        isMuted: Boolean = false,
+        isSupergroup: Boolean = false,
+        senderName: String? = null,
+    ) = GroupMessageEvent(
+        chatId = chatId,
+        messageId = messageId,
+        senderUserId = senderUserId,
+        chatTitle = chatTitle,
+        messageEpochSec = epochSec,
+        isOutgoing = isOutgoing,
+        messageText = text,
+        isMuted = isMuted,
+        isSupergroup = isSupergroup,
+        senderName = senderName,
+    )
+
+    private class RecordingAllowedMessageNotifier(
+        private val onNotify: ((AllowedMessageNotification) -> Unit)? = null,
+    ) : AllowedMessageNotifier {
+        override var activeChatId: Long? = null
+        val notifications = mutableListOf<AllowedMessageNotification>()
+        val cancelledChatIds = mutableListOf<Long>()
+
+        override fun notifyAllowedMessage(notification: AllowedMessageNotification) {
+            onNotify?.invoke(notification)
+            notifications.add(notification)
+        }
+
+        override fun cancelChatNotification(chatId: Long) {
+            cancelledChatIds.add(chatId)
+        }
+    }
 
     @Test
     fun protectedAndAllowedDirectMessagesAreNeverBlockedOrLogged() = runTest {
@@ -613,7 +655,8 @@ class EventProcessorTest {
 
     @Test
     fun notifyAllowedDmsFalseNeverNotifiesAndPreservesLazySenderLookup() = runTest {
-        val notifications = mutableListOf<AllowedMessageNotification>()
+        val notifier = RecordingAllowedMessageNotifier()
+        val notifications = notifier.notifications
         val h = TestHarness(
             testScope = this,
             initialSettings = ShieldSettings(
@@ -625,7 +668,7 @@ class EventProcessorTest {
             initialAllowlist = listOf(
                 AllowedUser(userId = 5004L, displayName = "Allowlisted", addedAtEpochMs = 1L),
             ),
-            allowedMessageNotifier = AllowedMessageNotifier { notifications.add(it) },
+            allowedMessageNotifier = notifier,
         )
 
         assertEquals(
@@ -657,7 +700,8 @@ class EventProcessorTest {
 
     @Test
     fun notifyAllowedDmsTrueNotifiesForAllowedSendersWithFormattingAndFallback() = runTest {
-        val notifications = mutableListOf<AllowedMessageNotification>()
+        val notifier = RecordingAllowedMessageNotifier()
+        val notifications = notifier.notifications
         val h = TestHarness(
             testScope = this,
             initialSettings = ShieldSettings(
@@ -670,7 +714,7 @@ class EventProcessorTest {
             initialAllowlist = listOf(
                 AllowedUser(userId = 5004L, displayName = "Allowlisted", addedAtEpochMs = 1L),
             ),
-            allowedMessageNotifier = AllowedMessageNotifier { notifications.add(it) },
+            allowedMessageNotifier = notifier,
         )
         h.client.users[5002L] = UserProfile(
             id = 5002L,
@@ -762,7 +806,7 @@ class EventProcessorTest {
                 activatedAtEpochSec = activatedAt,
                 notifyAllowedDms = true,
             ),
-            allowedMessageNotifier = AllowedMessageNotifier {
+            allowedMessageNotifier = RecordingAllowedMessageNotifier {
                 throw IllegalStateException("NotificationManager failure")
             },
         )
@@ -774,7 +818,8 @@ class EventProcessorTest {
 
     @Test
     fun notifyAllowedDmsTrueSkipsNonNotifiableReasonsAndEnforcedStrangers() = runTest {
-        val notifications = mutableListOf<AllowedMessageNotification>()
+        val notifier = RecordingAllowedMessageNotifier()
+        val notifications = notifier.notifications
         val h = TestHarness(
             testScope = this,
             initialSettings = ShieldSettings(
@@ -783,7 +828,7 @@ class EventProcessorTest {
                 activatedAtEpochSec = activatedAt,
                 notifyAllowedDms = true,
             ),
-            allowedMessageNotifier = AllowedMessageNotifier { notifications.add(it) },
+            allowedMessageNotifier = notifier,
         )
 
         // Non-notifiable allow reasons while protectionEnabled = true
@@ -846,5 +891,126 @@ class EventProcessorTest {
         // Unpersisted SMS event (id == 0L) is also handled safely as a no-op
         h.processor.unblockAndAllow(smsEvent)
         assertTrue(h.client.mutationOperations().isEmpty())
+    }
+
+    @Test
+    fun groupMessageNotificationsNotifyForUnmutedBasicAndSupergroupsAndHandleBlankSender() = runTest {
+        val notifier = RecordingAllowedMessageNotifier()
+        val h = TestHarness(
+            testScope = this,
+            initialSettings = ShieldSettings(
+                protectionEnabled = true,
+                activatedAtEpochSec = activatedAt,
+                notifyAllowedDms = true,
+            ),
+            allowedMessageNotifier = notifier,
+        )
+        h.client.users[5002L] = UserProfile(
+            id = 5002L,
+            firstName = "Alice",
+            lastName = "Smith",
+            username = "alice_s",
+        )
+
+        val r1 = h.processor.process(
+            groupMsg(
+                chatId = -100111L,
+                senderUserId = 5002L,
+                chatTitle = "  Engineering  ",
+                text = "PR merged!",
+                isSupergroup = true,
+            ),
+        )
+        val r2 = h.processor.process(
+            groupMsg(
+                chatId = -100222L,
+                senderUserId = 0L,
+                chatTitle = " ",
+                text = "   ",
+                isSupergroup = false,
+                senderName = null,
+            ),
+        )
+
+        assertEquals(ProcessResult.Allowed("group_message"), r1)
+        assertEquals(ProcessResult.Allowed("group_message"), r2)
+        assertEquals(2, notifier.notifications.size)
+
+        assertEquals(
+            AllowedMessageNotification(
+                chatId = -100111L,
+                senderUserId = 5002L,
+                senderDisplayName = "Alice Smith",
+                senderUsername = "alice_s",
+                messageSnippet = "PR merged!",
+                allowReason = "group_message",
+                timestampEpochSec = activatedAt + 30L,
+                chatTitle = "Engineering",
+                isGroup = true,
+                isSupergroup = true,
+            ),
+            notifier.notifications[0],
+        )
+        assertEquals(
+            AllowedMessageNotification(
+                chatId = -100222L,
+                senderUserId = 0L,
+                senderDisplayName = "",
+                senderUsername = null,
+                messageSnippet = "[Media]",
+                allowReason = "group_message",
+                timestampEpochSec = activatedAt + 30L,
+                chatTitle = "Group Chat",
+                isGroup = true,
+                isSupergroup = false,
+            ),
+            notifier.notifications[1],
+        )
+    }
+
+    @Test
+    fun groupAndDmNotificationsSkipMutedSelfOutgoingDisabledAndActiveChat() = runTest {
+        val notifier = RecordingAllowedMessageNotifier()
+        val h = TestHarness(
+            testScope = this,
+            initialSettings = ShieldSettings(
+                protectionEnabled = true,
+                activatedAtEpochSec = activatedAt,
+                notifyAllowedDms = true,
+            ),
+            allowedMessageNotifier = notifier,
+        )
+        h.client.users[5002L] = UserProfile(id = 5002L, firstName = "Alice", isContact = true)
+
+        // Muted group & muted DM
+        h.processor.process(groupMsg(chatId = -100301L, senderUserId = 5002L, isMuted = true))
+        h.processor.process(dm(senderId = 5002L, chatId = 5002L, messageId = 1L).copy(isMuted = true))
+
+        // Outgoing & self in group
+        h.processor.process(groupMsg(chatId = -100302L, senderUserId = 5002L, isOutgoing = true))
+        h.processor.process(groupMsg(chatId = -100303L, senderUserId = currentUserId))
+
+        // Active chat open for DM and Group
+        notifier.activeChatId = 5002L
+        h.processor.process(dm(senderId = 5002L, chatId = 5002L, messageId = 2L))
+        notifier.activeChatId = -100304L
+        h.processor.process(groupMsg(chatId = -100304L, senderUserId = 5002L))
+
+        // Pre-activation group message
+        notifier.activeChatId = null
+        h.processor.process(groupMsg(chatId = -100305L, senderUserId = 5002L, epochSec = activatedAt - 5L))
+
+        // Notifications disabled
+        h.settingsRepo.setNotifyAllowedDms(false)
+        h.processor.process(groupMsg(chatId = -100306L, senderUserId = 5002L))
+
+        assertTrue(notifier.notifications.isEmpty())
+
+        // Re-enable notifications with different activeChatId -> notifies!
+        h.settingsRepo.setNotifyAllowedDms(true)
+        notifier.activeChatId = 9999L
+        h.processor.process(groupMsg(chatId = -100306L, senderUserId = 5002L, text = "Now active"))
+        assertEquals(1, notifier.notifications.size)
+        assertEquals(-100306L, notifier.notifications.single().chatId)
     }
 }

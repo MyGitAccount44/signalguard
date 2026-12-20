@@ -83,6 +83,8 @@ data class TelegramMediaInfo(
     val durationSec: Int? = null,
     val width: Int? = null,
     val height: Int? = null,
+    val thumbnailFileId: Int? = null,
+    val thumbnailLocalPath: String? = null,
 )
 
 data class TelegramReplyPreview(

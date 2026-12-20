@@ -13,6 +13,7 @@ import com.tgspamshield.domain.messaging.TelegramReplyPreview
 import com.tgspamshield.domain.model.ActionTaken
 import com.tgspamshield.domain.model.EnforcementMode
 import com.tgspamshield.domain.model.GroupAddEvent
+import com.tgspamshield.domain.model.GroupMessageEvent
 import com.tgspamshield.domain.model.IncomingEvent
 import com.tgspamshield.domain.model.PrivateMessageEvent
 import com.tgspamshield.domain.model.ShieldSettings
@@ -641,6 +642,113 @@ class TdLibClientImplTest {
         assertEquals(778L, superEvent.inviterUserId)
         assertEquals(listOf(1001L), superEvent.addedUserIds)
         assertEquals("Super Spam Group", superEvent.chatTitle)
+
+        collectJob.cancel()
+    }
+
+    @Test
+    fun updateNewMessageEmitsGroupMessageEventWithMuteStateAndIgnoresServiceMessages() = runTest {
+        val fakeRaw = FakeTdRawClient()
+        val client = createClient(fakeRaw = fakeRaw)
+        bringClientToReady(client = client, fakeRaw = fakeRaw)
+
+        val events = mutableListOf<IncomingEvent>()
+        val collectJob = backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) {
+            client.incomingEvents.toList(events)
+        }
+
+        val unmutedGroup = tdChat(
+            id = -100501L,
+            type = TdApi.ChatTypeBasicGroup(501L),
+            title = "Family Group",
+        )
+        val mutedSupergroup = tdChat(
+            id = -100502L,
+            type = TdApi.ChatTypeSupergroup(502L, false),
+            title = "Muted Supergroup",
+        ).apply {
+            notificationSettings = TdApi.ChatNotificationSettings().apply {
+                muteFor = Int.MAX_VALUE
+            }
+        }
+        fakeRaw.pushUpdate(TdApi.UpdateNewChat(unmutedGroup))
+        fakeRaw.pushUpdate(TdApi.UpdateNewChat(mutedSupergroup))
+
+        fakeRaw.pushUpdate(
+            TdApi.UpdateNewMessage(
+                tdMessage(
+                    id = 31L,
+                    chatId = -100501L,
+                    senderUserId = 801L,
+                    date = 1_700_000_031,
+                    content = TdApi.MessageText(TdApi.FormattedText("Dinner at 7?", emptyArray()), null, null),
+                ),
+            ),
+        )
+        fakeRaw.pushUpdate(
+            TdApi.UpdateNewMessage(
+                tdMessage(
+                    id = 32L,
+                    chatId = -100502L,
+                    senderUserId = 802L,
+                    date = 1_700_000_032,
+                    content = TdApi.MessageText(TdApi.FormattedText("Muted ping", emptyArray()), null, null),
+                ),
+            ),
+        )
+        // Group service message should not emit GroupMessageEvent
+        fakeRaw.pushUpdate(
+            TdApi.UpdateNewMessage(
+                tdMessage(
+                    id = 33L,
+                    chatId = -100501L,
+                    senderUserId = 801L,
+                    date = 1_700_000_033,
+                    content = TdApi.MessageChatChangeTitle("New Title"),
+                ),
+            ),
+        )
+
+        advanceUntilIdle()
+
+        // UpdateChatNotificationSettings unmutes -100502L
+        fakeRaw.pushUpdate(
+            TdApi.UpdateChatNotificationSettings(
+                -100502L,
+                TdApi.ChatNotificationSettings().apply { muteFor = 0 },
+            ),
+        )
+        fakeRaw.pushUpdate(
+            TdApi.UpdateNewMessage(
+                tdMessage(
+                    id = 34L,
+                    chatId = -100502L,
+                    senderUserId = 802L,
+                    date = 1_700_000_034,
+                    content = TdApi.MessageText(TdApi.FormattedText("Unmuted now", emptyArray()), null, null),
+                ),
+            ),
+        )
+        advanceUntilIdle()
+
+        assertEquals(3, events.size)
+        val first = events[0] as GroupMessageEvent
+        assertEquals(-100501L, first.chatId)
+        assertEquals(801L, first.senderUserId)
+        assertEquals("Family Group", first.chatTitle)
+        assertEquals("Dinner at 7?", first.messageText)
+        assertFalse(first.isMuted)
+        assertFalse(first.isSupergroup)
+
+        val second = events[1] as GroupMessageEvent
+        assertEquals(-100502L, second.chatId)
+        assertTrue(second.isMuted)
+        assertTrue(second.isSupergroup)
+
+        val third = events[2] as GroupMessageEvent
+        assertEquals(-100502L, third.chatId)
+        assertFalse(third.isMuted)
+        assertTrue(third.isSupergroup)
 
         collectJob.cancel()
     }
@@ -2796,5 +2904,203 @@ class TdLibClientImplTest {
             TdApi.Error(400, "QUERY_ID_INVALID")
         }
         assertFalse(client.sendInlineQueryResult(chatId = 701L, queryId = 55501L, resultId = "anim_1"))
+    }
+
+    @Test
+    fun messageAnimationMapsDimensionsThumbnailFileAndCaption() = runTest {
+        val fakeRaw = FakeTdRawClient()
+        val alice = tdUser(id = 301L, firstName = "Alice")
+        val client = createClient(fakeRaw = fakeRaw)
+        bringClientToReady(client = client, fakeRaw = fakeRaw, contacts = listOf(alice))
+
+        val chatId = 607L
+        fakeRaw.pushUpdate(TdApi.UpdateNewChat(tdChat(id = chatId, type = TdApi.ChatTypePrivate(chatId), title = "Alice")))
+
+        val downloadedGifMsg = tdMessage(
+            id = 1L,
+            chatId = chatId,
+            senderUserId = 301L,
+            date = 1_700_000_100,
+            content = TdApi.MessageAnimation().apply {
+                animation = TdApi.Animation().apply {
+                    width = 480
+                    height = 270
+                    duration = 3
+                    mimeType = "video/mp4"
+                    fileName = "funny.mp4"
+                    animation = tdFile(
+                        id = 3001,
+                        localPath = "/cache/funny.mp4",
+                        isDownloadingCompleted = true,
+                    )
+                    thumbnail = TdApi.Thumbnail().apply {
+                        format = TdApi.ThumbnailFormatJpeg()
+                        width = 320
+                        height = 180
+                        file = tdFile(
+                            id = 3002,
+                            localPath = "/cache/funny_thumb.jpg",
+                            isDownloadingCompleted = true,
+                        )
+                    }
+                }
+                caption = TdApi.FormattedText("Look at this GIF", emptyArray())
+            },
+        )
+        val pendingGifMsg = tdMessage(
+            id = 2L,
+            chatId = chatId,
+            senderUserId = 301L,
+            date = 1_700_000_200,
+            content = TdApi.MessageAnimation().apply {
+                animation = TdApi.Animation().apply {
+                    width = 320
+                    height = 320
+                    animation = tdFile(
+                        id = 3003,
+                        localPath = "/cache/pending.mp4",
+                        isDownloadingCompleted = false,
+                    )
+                    thumbnail = TdApi.Thumbnail().apply {
+                        file = tdFile(
+                            id = 3004,
+                            localPath = "",
+                            isDownloadingCompleted = false,
+                        )
+                    }
+                }
+                caption = null
+            },
+        )
+
+        fakeRaw.registerHandler<TdApi.GetChatHistory> { query ->
+            if (query.fromMessageId == 0L) {
+                TdApi.Messages(2, arrayOf(pendingGifMsg, downloadedGifMsg))
+            } else {
+                TdApi.Messages(0, emptyArray())
+            }
+        }
+
+        val messages = client.getChatMessages(chatId = chatId, limit = 20)
+        assertEquals(2, messages.size)
+
+        val first = messages[0]
+        assertEquals("Look at this GIF", first.text)
+        val firstMedia = first.media!!
+        assertEquals(TelegramMediaKind.ANIMATION, firstMedia.kind)
+        assertEquals(3001, firstMedia.fileId)
+        assertEquals("/cache/funny.mp4", firstMedia.localPath)
+        assertEquals(3002, firstMedia.thumbnailFileId)
+        assertEquals("/cache/funny_thumb.jpg", firstMedia.thumbnailLocalPath)
+        assertEquals(480, firstMedia.width)
+        assertEquals(270, firstMedia.height)
+        assertEquals(3, firstMedia.durationSec)
+        assertEquals("video/mp4", firstMedia.mimeType)
+        assertEquals("funny.mp4", firstMedia.fileName)
+
+        val second = messages[1]
+        assertEquals("[Media]", second.text)
+        val secondMedia = second.media!!
+        assertEquals(TelegramMediaKind.ANIMATION, secondMedia.kind)
+        assertEquals(3003, secondMedia.fileId)
+        assertNull(secondMedia.localPath)
+        assertEquals(3004, secondMedia.thumbnailFileId)
+        assertNull(secondMedia.thumbnailLocalPath)
+        assertEquals(320, secondMedia.width)
+        assertEquals(320, secondMedia.height)
+    }
+
+    @Test
+    fun inlineQueryResultAnimationMapsMpeg4StaticAndNullThumbnailFallback() = runTest {
+        val fakeRaw = FakeTdRawClient()
+        val client = createClient(fakeRaw = fakeRaw)
+        bringClientToReady(client = client, fakeRaw = fakeRaw)
+
+        fakeRaw.registerHandler<TdApi.SearchPublicChat> {
+            tdChat(id = 888L, type = TdApi.ChatTypePrivate(888L), title = "GIF Bot")
+        }
+        fakeRaw.registerHandler<TdApi.GetInlineQueryResults> {
+            TdApi.InlineQueryResults(
+                /* inlineQueryId = */ 99100L,
+                /* button = */ null,
+                /* results = */ arrayOf(
+                    TdApi.InlineQueryResultAnimation().apply {
+                        id = "mpeg4_thumb"
+                        title = "MP4 Preview"
+                        animation = TdApi.Animation().apply {
+                            thumbnail = TdApi.Thumbnail().apply {
+                                format = TdApi.ThumbnailFormatMpeg4()
+                                file = tdFile(
+                                    id = 4001,
+                                    localPath = "/cache/thumb_preview.mp4",
+                                    isDownloadingCompleted = true,
+                                )
+                            }
+                            animation = tdFile(
+                                id = 4002,
+                                localPath = "/cache/full_anim.mp4",
+                                isDownloadingCompleted = true,
+                            )
+                        }
+                    },
+                    TdApi.InlineQueryResultAnimation().apply {
+                        id = "jpeg_thumb"
+                        title = "JPEG Preview"
+                        animation = TdApi.Animation().apply {
+                            thumbnail = TdApi.Thumbnail().apply {
+                                format = TdApi.ThumbnailFormatJpeg()
+                                file = tdFile(
+                                    id = 4003,
+                                    localPath = "/cache/thumb.jpg",
+                                    isDownloadingCompleted = true,
+                                )
+                            }
+                            animation = tdFile(
+                                id = 4004,
+                                localPath = "",
+                                isDownloadingCompleted = false,
+                            )
+                        }
+                    },
+                    TdApi.InlineQueryResultAnimation().apply {
+                        id = "null_thumb"
+                        title = "No Thumb"
+                        animation = TdApi.Animation().apply {
+                            thumbnail = null
+                            animation = tdFile(
+                                id = 4005,
+                                localPath = "/cache/no_thumb.mp4",
+                                isDownloadingCompleted = true,
+                            )
+                        }
+                    },
+                ),
+                /* nextOffset = */ "",
+            )
+        }
+
+        val results = client.queryInlineBot(chatId = 701L, botUsername = "gif", query = "dance")
+        assertEquals(3, results.size)
+
+        assertEquals("mpeg4_thumb", results[0].id)
+        assertEquals(4001, results[0].thumbnailFileId)
+        assertEquals("/cache/thumb_preview.mp4", results[0].thumbnailLocalPath)
+        assertTrue(results[0].thumbnailIsMpeg4)
+        assertEquals(4002, results[0].mediaFileId)
+        assertEquals("/cache/full_anim.mp4", results[0].mediaLocalPath)
+
+        assertEquals("jpeg_thumb", results[1].id)
+        assertEquals(4003, results[1].thumbnailFileId)
+        assertEquals("/cache/thumb.jpg", results[1].thumbnailLocalPath)
+        assertFalse(results[1].thumbnailIsMpeg4)
+        assertEquals(4004, results[1].mediaFileId)
+        assertNull(results[1].mediaLocalPath)
+
+        assertEquals("null_thumb", results[2].id)
+        assertNull(results[2].thumbnailFileId)
+        assertNull(results[2].thumbnailLocalPath)
+        assertFalse(results[2].thumbnailIsMpeg4)
+        assertEquals(4005, results[2].mediaFileId)
+        assertEquals("/cache/no_thumb.mp4", results[2].mediaLocalPath)
     }
 }

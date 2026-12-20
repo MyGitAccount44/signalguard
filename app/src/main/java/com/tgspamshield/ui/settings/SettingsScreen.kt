@@ -423,10 +423,10 @@ fun SettingsContent(
             }
         }
 
-        SettingsSectionCard(title = "Smart Notifications") {
+        SettingsSectionCard(title = "Notifications") {
             SettingsToggleRow(
-                title = "Notify for Allowed DMs",
-                subtitle = "Alert only for contacts and allowed senders. Mute Private Chats in the official Telegram app for zero vibration from strangers.",
+                title = "Telegram Message Notifications",
+                subtitle = "Notify on incoming Telegram DMs and group messages (spam stays silent)",
                 checked = uiState.settings.notifyAllowedDms,
                 onCheckedChange = onNotifyAllowedDmsChange,
                 switchTestTag = "switch_notify_allowed_dms",

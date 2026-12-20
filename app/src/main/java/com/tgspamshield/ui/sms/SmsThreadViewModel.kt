@@ -4,6 +4,7 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
 import com.tgspamshield.domain.repository.SettingsRepository
+import com.tgspamshield.domain.sms.IncomingSmsNotifier
 import com.tgspamshield.domain.sms.SmsMessageRecord
 import com.tgspamshield.domain.sms.SmsStore
 import kotlinx.coroutines.CancellationException
@@ -35,6 +36,7 @@ class SmsThreadViewModel(
     initialDraft: String = "",
     private val nowEpochMs: () -> Long = { System.currentTimeMillis() },
     private val settingsRepository: SettingsRepository? = null,
+    private val incomingSmsNotifier: IncomingSmsNotifier? = null,
 ) : ViewModel() {
 
     private val _uiState = MutableStateFlow(
@@ -49,6 +51,10 @@ class SmsThreadViewModel(
     val uiState: StateFlow<SmsThreadUiState> = _uiState.asStateFlow()
 
     init {
+        if (initialThreadId > 0L) {
+            incomingSmsNotifier?.activeThreadId = initialThreadId
+            incomingSmsNotifier?.cancelThreadNotification(initialThreadId)
+        }
         if (settingsRepository != null) {
             viewModelScope.launch {
                 settingsRepository.settings.collect { settings ->
@@ -91,6 +97,7 @@ class SmsThreadViewModel(
             try {
                 if (markRead) {
                     smsStore.markThreadRead(threadId)
+                    incomingSmsNotifier?.cancelThreadNotification(threadId)
                 }
                 val messages = smsStore.getMessagesForThread(threadId)
                     .sortedWith(compareBy<SmsMessageRecord> { it.dateEpochMs }.thenBy { it.id })
@@ -174,6 +181,8 @@ class SmsThreadViewModel(
                 }
 
                 if (updatedThreadId > 0L) {
+                    incomingSmsNotifier?.activeThreadId = updatedThreadId
+                    incomingSmsNotifier?.cancelThreadNotification(updatedThreadId)
                     val refreshed = smsStore.getMessagesForThread(updatedThreadId)
                         .sortedWith(compareBy<SmsMessageRecord> { it.dateEpochMs }.thenBy { it.id })
                     _uiState.update { it.copy(messages = refreshed) }
@@ -352,6 +361,8 @@ class SmsThreadViewModel(
                 val currentThreadId = _uiState.value.threadId
                 if (currentThreadId <= 0L && insertedThreadId != null && insertedThreadId > 0L) {
                     _uiState.update { it.copy(threadId = insertedThreadId) }
+                    incomingSmsNotifier?.activeThreadId = insertedThreadId
+                    incomingSmsNotifier?.cancelThreadNotification(insertedThreadId)
                 }
                 loadMessages(markRead = false)
             } catch (e: CancellationException) {
@@ -368,6 +379,14 @@ class SmsThreadViewModel(
         _uiState.update { it.copy(errorMessage = null) }
     }
 
+    override fun onCleared() {
+        val currentThreadId = _uiState.value.threadId
+        if (currentThreadId > 0L && incomingSmsNotifier?.activeThreadId == currentThreadId) {
+            incomingSmsNotifier.activeThreadId = null
+        }
+        super.onCleared()
+    }
+
     companion object {
         fun factory(
             smsStore: SmsStore,
@@ -375,6 +394,7 @@ class SmsThreadViewModel(
             initialAddress: String,
             initialDraft: String = "",
             settingsRepository: SettingsRepository? = null,
+            incomingSmsNotifier: IncomingSmsNotifier? = null,
         ): ViewModelProvider.Factory = object : ViewModelProvider.Factory {
             @Suppress("UNCHECKED_CAST")
             override fun <T : ViewModel> create(modelClass: Class<T>): T {
@@ -387,6 +407,7 @@ class SmsThreadViewModel(
                     initialAddress = initialAddress,
                     initialDraft = initialDraft,
                     settingsRepository = settingsRepository,
+                    incomingSmsNotifier = incomingSmsNotifier,
                 ) as T
             }
         }

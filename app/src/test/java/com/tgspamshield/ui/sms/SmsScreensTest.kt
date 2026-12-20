@@ -19,16 +19,20 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.performTouchInput
+import androidx.lifecycle.ViewModelProvider
+import androidx.lifecycle.ViewModelStore
 import androidx.test.core.app.ApplicationProvider
 import com.tgspamshield.ShieldApplication
 import com.tgspamshield.data.repository.InMemorySettingsRepository
 import com.tgspamshield.domain.model.ShieldSettings
 import com.tgspamshield.domain.sms.SmsMessageRecord
 import com.tgspamshield.domain.sms.SmsThreadSummary
+import com.tgspamshield.fakes.FakeIncomingSmsNotifier
 import com.tgspamshield.fakes.FakeSmsStore
 import com.tgspamshield.ui.theme.TgSpamShieldTheme
 import kotlinx.coroutines.CompletableDeferred
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -774,5 +778,41 @@ class SmsScreensTest {
         composeRule.runOnIdle { backDispatcher!!.onBackPressed() }
         composeRule.waitForIdle()
         assertEquals(1, backCalls)
+    }
+
+    @Test
+    fun smsThreadViewModelCancelsThreadNotificationSetsActiveThreadIdAndClearsOnCleared() {
+        val fakeStore = FakeSmsStore(
+            initialMessages = mapOf(
+                42L to listOf(
+                    SmsMessageRecord(
+                        id = 1L,
+                        threadId = 42L,
+                        address = "+15550100",
+                        body = "Hi",
+                        dateEpochMs = 1_735_000_100_000L,
+                        isIncoming = true,
+                        isRead = false,
+                    ),
+                ),
+            ),
+        )
+        val fakeNotifier = FakeIncomingSmsNotifier()
+        val viewModelStore = ViewModelStore()
+        val factory = SmsThreadViewModel.factory(
+            smsStore = fakeStore,
+            initialThreadId = 42L,
+            initialAddress = "+15550100",
+            incomingSmsNotifier = fakeNotifier,
+        )
+
+        ViewModelProvider(viewModelStore, factory)[SmsThreadViewModel::class.java]
+        composeRule.waitForIdle()
+
+        assertEquals(42L, fakeNotifier.activeThreadId)
+        assertTrue(42L in fakeNotifier.cancelledThreadIds)
+
+        viewModelStore.clear()
+        assertNull(fakeNotifier.activeThreadId)
     }
 }

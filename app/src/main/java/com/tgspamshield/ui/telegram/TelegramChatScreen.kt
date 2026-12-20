@@ -23,6 +23,7 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.consumeWindowInsets
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
@@ -51,6 +52,8 @@ import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.KeyboardArrowDown
+import androidx.compose.material.icons.filled.KeyboardArrowUp
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -105,6 +108,7 @@ import com.tgspamshield.ui.common.ChatWallpaperBackground
 import com.tgspamshield.ui.common.ConversationAvatar
 import com.tgspamshield.ui.common.FloatingComposerBar
 import com.tgspamshield.ui.common.LinkifiedMessageText
+import com.tgspamshield.ui.common.LoopingGifVideoView
 import com.tgspamshield.ui.common.TelegramLinkPreviewCard
 import com.tgspamshield.ui.common.formatChatDateDivider
 import com.tgspamshield.ui.common.modernBubbleShape
@@ -162,7 +166,8 @@ fun TelegramChatRoute(
         onDismissError = viewModel::dismissError,
         onDismissStatusMessage = viewModel::dismissStatusMessage,
         onRequestMediaDownload = viewModel::requestMediaDownload,
-        onOpenLightbox = viewModel::openLightbox,
+        onOpenLightbox = { path -> viewModel.openLightbox(path, isAnimation = false) },
+        onOpenAnimationLightbox = { path -> viewModel.openLightbox(path, isAnimation = true) },
         onCloseLightbox = viewModel::closeLightbox,
         onOpenMessageActions = viewModel::openMessageActions,
         onCloseMessageActions = viewModel::closeMessageActions,
@@ -206,6 +211,7 @@ fun TelegramChatContent(
     onDismissStatusMessage: () -> Unit = {},
     onRequestMediaDownload: (Int) -> Unit = {},
     onOpenLightbox: (String) -> Unit = {},
+    onOpenAnimationLightbox: (String) -> Unit = onOpenLightbox,
     onCloseLightbox: () -> Unit = {},
     onOpenMessageActions: (TelegramChatMessage) -> Unit = {},
     onCloseMessageActions: () -> Unit = {},
@@ -290,6 +296,7 @@ fun TelegramChatContent(
     if (lightboxPath != null) {
         PhotoLightboxDialog(
             photoPath = lightboxPath,
+            isAnimation = uiState.lightboxIsAnimation || lightboxPath.endsWith(".mp4", ignoreCase = true),
             onDismiss = onCloseLightbox,
         )
     }
@@ -530,6 +537,7 @@ fun TelegramChatContent(
                                         isSelected = message.id in uiState.selectedMessageIds,
                                         onRequestMediaDownload = onRequestMediaDownload,
                                         onOpenLightbox = onOpenLightbox,
+                                        onOpenAnimationLightbox = onOpenAnimationLightbox,
                                         onOpenMessageActions = onOpenMessageActions,
                                         onDoubleTapMessage = onDoubleTapMessage,
                                         onEnterSelectionMode = onEnterSelectionMode,
@@ -773,6 +781,7 @@ fun TelegramChatContent(
                         results = uiState.inlineResults,
                         isLoading = uiState.isLoadingInlineResults,
                         downloadedPaths = uiState.downloadedPaths,
+                        downloadingFileIds = uiState.downloadingFileIds,
                         onSelectResult = onSelectInlineResult,
                     )
                 } else if (uiState.showQuickBotChips || uiState.mentionSuggestions.isNotEmpty()) {
@@ -833,6 +842,7 @@ private fun TelegramMessageBubble(
     isSelected: Boolean,
     onRequestMediaDownload: (Int) -> Unit,
     onOpenLightbox: (String) -> Unit,
+    onOpenAnimationLightbox: (String) -> Unit,
     onOpenMessageActions: (TelegramChatMessage) -> Unit,
     onDoubleTapMessage: (TelegramChatMessage) -> Unit,
     onEnterSelectionMode: (Long) -> Unit,
@@ -1021,6 +1031,121 @@ private fun TelegramMessageBubble(
 
                         val caption = message.text.trim()
                         if (caption.isNotEmpty() && caption != "[Photo]" && caption != "[Media]") {
+                            LinkifiedMessageText(
+                                text = caption,
+                                color = contentColor,
+                                style = messageBodyStyle,
+                            )
+                        }
+                    }
+
+                    media != null && media.kind == TelegramMediaKind.ANIMATION -> {
+                        val effectiveAnimPath = media.localPath?.takeIf { it.isNotBlank() }
+                            ?: downloadedPaths[media.fileId]
+                        val effectiveThumbPath = media.thumbnailLocalPath?.takeIf { it.isNotBlank() }
+                            ?: media.thumbnailFileId?.let { downloadedPaths[it] }
+
+                        val aspectRatio = remember(media.width, media.height) {
+                            val w = media.width ?: 0
+                            val h = media.height ?: 0
+                            if (w > 0 && h > 0) (w.toFloat() / h.toFloat()).coerceIn(0.4f, 2.5f) else 1.33f
+                        }
+
+                        if (effectiveAnimPath == null && media.fileId > 0) {
+                            LaunchedEffect(media.fileId) {
+                                onRequestMediaDownload(media.fileId)
+                            }
+                        }
+                        val thumbFileId = media.thumbnailFileId
+                        if (effectiveThumbPath == null && thumbFileId != null && thumbFileId > 0) {
+                            LaunchedEffect(thumbFileId) {
+                                onRequestMediaDownload(thumbFileId)
+                            }
+                        }
+
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .heightIn(max = 260.dp)
+                                .aspectRatio(aspectRatio, matchHeightConstraintsFirst = false)
+                                .clip(RoundedCornerShape(12.dp))
+                                .background(contentColor.copy(alpha = 0.08f))
+                                .then(
+                                    if (effectiveAnimPath != null) {
+                                        Modifier.clickable {
+                                            if (isMultiSelectMode) {
+                                                onToggleSelection(message.id)
+                                            } else {
+                                                onOpenAnimationLightbox(effectiveAnimPath)
+                                            }
+                                        }
+                                    } else {
+                                        Modifier
+                                    },
+                                )
+                                .testTag(
+                                    if (effectiveAnimPath != null) {
+                                        "media_animation_${message.id}"
+                                    } else {
+                                        "media_animation_loading_${message.id}"
+                                    },
+                                ),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            if (effectiveAnimPath != null) {
+                                LoopingGifVideoView(
+                                    filePath = effectiveAnimPath,
+                                    thumbnailPath = effectiveThumbPath,
+                                    modifier = Modifier.fillMaxSize(),
+                                )
+                            } else {
+                                if (effectiveThumbPath != null) {
+                                    var thumbBitmap by remember(effectiveThumbPath) {
+                                        mutableStateOf(LocalBitmapCache.getCached(effectiveThumbPath, 512))
+                                    }
+                                    LaunchedEffect(effectiveThumbPath) {
+                                        if (thumbBitmap == null) {
+                                            thumbBitmap = LocalBitmapCache.loadDownsampledBitmap(effectiveThumbPath, 512)
+                                                ?: LocalBitmapCache.loadVideoFrameBitmap(effectiveThumbPath, 512)
+                                        }
+                                    }
+                                    val decodedThumb = thumbBitmap
+                                    if (decodedThumb != null) {
+                                        Image(
+                                            bitmap = decodedThumb,
+                                            contentDescription = "GIF thumbnail",
+                                            contentScale = ContentScale.Crop,
+                                            modifier = Modifier.fillMaxSize(),
+                                        )
+                                    }
+                                }
+                                CircularProgressIndicator(
+                                    modifier = Modifier.size(28.dp),
+                                    strokeWidth = 2.5.dp,
+                                )
+                            }
+
+                            Surface(
+                                color = Color.Black.copy(alpha = 0.55f),
+                                shape = RoundedCornerShape(6.dp),
+                                modifier = Modifier
+                                    .align(Alignment.TopStart)
+                                    .padding(6.dp)
+                                    .testTag("media_animation_badge_${message.id}"),
+                            ) {
+                                Text(
+                                    text = "GIF",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    fontWeight = FontWeight.Bold,
+                                    color = Color.White,
+                                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
+                                )
+                            }
+                        }
+
+                        val caption = message.text.trim()
+                        val isBracketedLabel = caption.startsWith("[") && caption.endsWith("]")
+                        if (caption.isNotEmpty() && !isBracketedLabel) {
                             LinkifiedMessageText(
                                 text = caption,
                                 color = contentColor,
@@ -1263,13 +1388,14 @@ private fun TelegramMessageBubble(
 @Composable
 private fun PhotoLightboxDialog(
     photoPath: String,
+    isAnimation: Boolean = false,
     onDismiss: () -> Unit,
 ) {
-    var bitmap by remember(photoPath) {
-        mutableStateOf(LocalBitmapCache.getCached(photoPath, 2048))
+    var bitmap by remember(photoPath, isAnimation) {
+        mutableStateOf(if (!isAnimation) LocalBitmapCache.getCached(photoPath, 2048) else null)
     }
-    LaunchedEffect(photoPath) {
-        if (bitmap == null) {
+    LaunchedEffect(photoPath, isAnimation) {
+        if (!isAnimation && bitmap == null) {
             bitmap = LocalBitmapCache.loadDownsampledBitmap(
                 path = photoPath,
                 maxDimensionPx = 2048,
@@ -1286,21 +1412,32 @@ private fun PhotoLightboxDialog(
                 .fillMaxSize()
                 .background(Color.Black.copy(alpha = 0.94f)),
         ) {
-            val decodedBitmap = bitmap
-            if (decodedBitmap != null) {
-                Image(
-                    bitmap = decodedBitmap,
-                    contentDescription = "Photo preview",
+            if (isAnimation) {
+                LoopingGifVideoView(
+                    filePath = photoPath,
+                    thumbnailPath = null,
                     contentScale = ContentScale.Fit,
                     modifier = Modifier
                         .fillMaxSize()
-                        .testTag("lightbox_image"),
+                        .testTag("lightbox_animation"),
                 )
             } else {
-                CircularProgressIndicator(
-                    color = Color.White,
-                    modifier = Modifier.align(Alignment.Center),
-                )
+                val decodedBitmap = bitmap
+                if (decodedBitmap != null) {
+                    Image(
+                        bitmap = decodedBitmap,
+                        contentDescription = "Photo preview",
+                        contentScale = ContentScale.Fit,
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .testTag("lightbox_image"),
+                    )
+                } else {
+                    CircularProgressIndicator(
+                        color = Color.White,
+                        modifier = Modifier.align(Alignment.Center),
+                    )
+                }
             }
 
             IconButton(
@@ -1320,7 +1457,6 @@ private fun PhotoLightboxDialog(
     }
 }
 
-@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun MessageActionDialog(
     message: TelegramChatMessage,
@@ -1335,7 +1471,21 @@ private fun MessageActionDialog(
     onSelect: (TelegramChatMessage) -> Unit,
     onDismiss: () -> Unit,
 ) {
-    Dialog(onDismissRequest = onDismiss) {
+    var isReactionsExpanded by remember(message.id) { mutableStateOf(false) }
+    val hasMoreReactions = quickReactionEmojis.size > 5
+
+    LaunchedEffect(hasMoreReactions) {
+        if (!hasMoreReactions) {
+            isReactionsExpanded = false
+        }
+    }
+
+    Dialog(
+        onDismissRequest = {
+            isReactionsExpanded = false
+            onDismiss()
+        },
+    ) {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
@@ -1343,30 +1493,144 @@ private fun MessageActionDialog(
             verticalArrangement = Arrangement.spacedBy(8.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
         ) {
-            Surface(
-                shape = RoundedCornerShape(28.dp),
-                tonalElevation = 6.dp,
-                color = MaterialTheme.colorScheme.surfaceContainerHigh,
-            ) {
-                FlowRow(
-                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                    verticalArrangement = Arrangement.spacedBy(6.dp),
+            if (isReactionsExpanded && hasMoreReactions) {
+                Surface(
+                    shape = RoundedCornerShape(24.dp),
+                    tonalElevation = 6.dp,
+                    color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                    modifier = Modifier.fillMaxWidth(),
                 ) {
-                    quickReactionEmojis.forEach { emoji ->
-                        Surface(
-                            color = MaterialTheme.colorScheme.surfaceVariant,
-                            shape = CircleShape,
-                            modifier = Modifier
-                                .clip(CircleShape)
-                                .clickable { onToggleReaction(message, emoji) }
-                                .testTag("quick_react_$emoji"),
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 10.dp, vertical = 8.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically,
                         ) {
                             Text(
-                                text = emoji,
-                                style = MaterialTheme.typography.titleMedium,
-                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp),
+                                text = "Reactions",
+                                style = MaterialTheme.typography.labelMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.padding(start = 6.dp),
                             )
+                            Surface(
+                                color = MaterialTheme.colorScheme.surfaceVariant,
+                                shape = CircleShape,
+                                modifier = Modifier
+                                    .size(32.dp)
+                                    .clip(CircleShape)
+                                    .clickable { isReactionsExpanded = false }
+                                    .testTag("btn_collapse_reactions"),
+                            ) {
+                                Box(contentAlignment = Alignment.Center) {
+                                    Icon(
+                                        imageVector = Icons.Default.KeyboardArrowUp,
+                                        contentDescription = "Less reactions",
+                                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        modifier = Modifier.size(20.dp),
+                                    )
+                                }
+                            }
+                        }
+
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .heightIn(max = 220.dp)
+                                .verticalScroll(rememberScrollState())
+                                .testTag("expanded_reactions_grid"),
+                            verticalArrangement = Arrangement.spacedBy(6.dp),
+                        ) {
+                            quickReactionEmojis.chunked(7).forEach { rowEmojis ->
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                                ) {
+                                    rowEmojis.forEach { emoji ->
+                                        Surface(
+                                            color = MaterialTheme.colorScheme.surfaceVariant,
+                                            shape = CircleShape,
+                                            modifier = Modifier
+                                                .weight(1f)
+                                                .clip(CircleShape)
+                                                .clickable {
+                                                    isReactionsExpanded = false
+                                                    onToggleReaction(message, emoji)
+                                                }
+                                                .testTag("quick_react_$emoji"),
+                                        ) {
+                                            Box(
+                                                contentAlignment = Alignment.Center,
+                                                modifier = Modifier.padding(vertical = 6.dp),
+                                            ) {
+                                                Text(
+                                                    text = emoji,
+                                                    style = MaterialTheme.typography.titleMedium,
+                                                )
+                                            }
+                                        }
+                                    }
+                                    repeat(7 - rowEmojis.size) {
+                                        Spacer(modifier = Modifier.weight(1f))
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            } else {
+                Surface(
+                    shape = RoundedCornerShape(28.dp),
+                    tonalElevation = 6.dp,
+                    color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                        horizontalArrangement = Arrangement.spacedBy(4.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        quickReactionEmojis.take(5).forEach { emoji ->
+                            Surface(
+                                color = MaterialTheme.colorScheme.surfaceVariant,
+                                shape = CircleShape,
+                                modifier = Modifier
+                                    .clip(CircleShape)
+                                    .clickable {
+                                        isReactionsExpanded = false
+                                        onToggleReaction(message, emoji)
+                                    }
+                                    .testTag("quick_react_$emoji"),
+                            ) {
+                                Text(
+                                    text = emoji,
+                                    style = MaterialTheme.typography.titleMedium,
+                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp),
+                                )
+                            }
+                        }
+                        if (hasMoreReactions) {
+                            Surface(
+                                color = MaterialTheme.colorScheme.surfaceVariant,
+                                shape = CircleShape,
+                                modifier = Modifier
+                                    .size(34.dp)
+                                    .clip(CircleShape)
+                                    .clickable { isReactionsExpanded = true }
+                                    .testTag("btn_expand_reactions"),
+                            ) {
+                                Box(contentAlignment = Alignment.Center) {
+                                    Icon(
+                                        imageVector = Icons.Default.KeyboardArrowDown,
+                                        contentDescription = "More reactions",
+                                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        modifier = Modifier.size(20.dp),
+                                    )
+                                }
+                            }
                         }
                     }
                 }
@@ -1376,7 +1640,9 @@ private fun MessageActionDialog(
                 shape = RoundedCornerShape(20.dp),
                 tonalElevation = 6.dp,
                 color = MaterialTheme.colorScheme.surfaceContainerHigh,
-                modifier = Modifier.fillMaxWidth(),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .weight(1f, fill = false),
             ) {
                 Column(
                     modifier = Modifier
@@ -1741,6 +2007,7 @@ private fun InlineBotResultsBar(
     results: List<TelegramInlineResult>,
     isLoading: Boolean,
     downloadedPaths: Map<Int, String>,
+    downloadingFileIds: Set<Int> = emptySet(),
     onSelectResult: (TelegramInlineResult) -> Unit,
 ) {
     Surface(
@@ -1807,6 +2074,7 @@ private fun InlineBotResultsBar(
                             InlineMediaResultCard(
                                 result = result,
                                 downloadedPaths = downloadedPaths,
+                                downloadingFileIds = downloadingFileIds,
                                 onClick = { onSelectResult(result) },
                             )
                         }
@@ -1840,30 +2108,48 @@ private fun InlineBotResultsBar(
 private fun InlineMediaResultCard(
     result: TelegramInlineResult,
     downloadedPaths: Map<Int, String>,
+    downloadingFileIds: Set<Int> = emptySet(),
     onClick: () -> Unit,
 ) {
     val thumbPath = result.thumbnailLocalPath?.takeIf { it.isNotBlank() }
         ?: result.thumbnailFileId?.let { downloadedPaths[it] }
+    val mediaPath = result.mediaLocalPath?.takeIf { it.isNotBlank() }
+        ?: result.mediaFileId?.let { downloadedPaths[it] }
 
-    var thumbBitmap by remember(thumbPath) {
+    val isThumbMpeg4 = result.thumbnailIsMpeg4 ||
+        (thumbPath != null && thumbPath.endsWith(".mp4", ignoreCase = true))
+
+    val videoPreviewPath: String? = when {
+        mediaPath != null && (result.type == "animation" || mediaPath.endsWith(".mp4", ignoreCase = true)) -> mediaPath
+        thumbPath != null && isThumbMpeg4 -> thumbPath
+        else -> null
+    }
+    val staticThumbPath: String? = if (!isThumbMpeg4) thumbPath else null
+
+    var thumbBitmap by remember(staticThumbPath) {
         mutableStateOf(
-            if (!thumbPath.isNullOrBlank()) {
-                LocalBitmapCache.getCached(thumbPath, 256)
+            if (!staticThumbPath.isNullOrBlank()) {
+                LocalBitmapCache.getCached(staticThumbPath, 256)
             } else {
                 null
             },
         )
     }
-    if (!thumbPath.isNullOrBlank()) {
-        LaunchedEffect(thumbPath) {
+    if (!staticThumbPath.isNullOrBlank()) {
+        LaunchedEffect(staticThumbPath) {
             if (thumbBitmap == null) {
                 thumbBitmap = LocalBitmapCache.loadDownsampledBitmap(
-                    path = thumbPath,
+                    path = staticThumbPath,
                     maxDimensionPx = 256,
                 )
             }
         }
     }
+
+    val isDownloadingPreview = (result.thumbnailFileId != null && result.thumbnailFileId in downloadingFileIds) ||
+        (result.mediaFileId != null && result.mediaFileId in downloadingFileIds) ||
+        (result.thumbnailFileId != null && thumbPath == null) ||
+        (result.type == "animation" && result.mediaFileId != null && mediaPath == null && thumbPath == null)
 
     Surface(
         shape = RoundedCornerShape(10.dp),
@@ -1876,39 +2162,70 @@ private fun InlineMediaResultCard(
     ) {
         Box(modifier = Modifier.fillMaxSize()) {
             val loaded = thumbBitmap
-            if (loaded != null) {
-                Image(
-                    bitmap = loaded,
-                    contentDescription = result.title.ifBlank { result.type },
-                    contentScale = ContentScale.Crop,
-                    modifier = Modifier.fillMaxSize(),
-                )
-            } else {
-                Column(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .padding(6.dp),
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = Arrangement.Center,
-                ) {
-                    Text(
-                        text = when (result.type) {
-                            "animation" -> "GIF"
-                            "video" -> "VIDEO"
-                            "sticker" -> "STICKER"
-                            else -> "PHOTO"
-                        },
-                        style = MaterialTheme.typography.labelSmall,
-                        fontWeight = FontWeight.Bold,
-                        color = MaterialTheme.colorScheme.primary,
+            when {
+                videoPreviewPath != null -> {
+                    LoopingGifVideoView(
+                        filePath = videoPreviewPath,
+                        thumbnailPath = staticThumbPath,
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .testTag("inline_gif_preview_${result.id}"),
                     )
-                    if (result.title.isNotBlank()) {
-                        Text(
-                            text = result.title,
-                            style = MaterialTheme.typography.bodySmall,
-                            maxLines = 2,
-                            overflow = TextOverflow.Ellipsis,
+                }
+
+                loaded != null -> {
+                    Image(
+                        bitmap = loaded,
+                        contentDescription = result.title.ifBlank { result.type },
+                        contentScale = ContentScale.Crop,
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .testTag("inline_thumb_image_${result.id}"),
+                    )
+                }
+
+                isDownloadingPreview -> {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .background(MaterialTheme.colorScheme.surfaceContainerHighest.copy(alpha = 0.65f))
+                            .testTag("inline_result_loading_${result.id}"),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        CircularProgressIndicator(
+                            modifier = Modifier.size(20.dp),
+                            strokeWidth = 2.dp,
                         )
+                    }
+                }
+
+                else -> {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .padding(6.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.Center,
+                    ) {
+                        Text(
+                            text = when (result.type) {
+                                "animation" -> "GIF"
+                                "video" -> "VIDEO"
+                                "sticker" -> "STICKER"
+                                else -> "PHOTO"
+                            },
+                            style = MaterialTheme.typography.labelSmall,
+                            fontWeight = FontWeight.Bold,
+                            color = MaterialTheme.colorScheme.primary,
+                        )
+                        if (result.title.isNotBlank()) {
+                            Text(
+                                text = result.title,
+                                style = MaterialTheme.typography.bodySmall,
+                                maxLines = 2,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
                     }
                 }
             }

@@ -33,7 +33,7 @@ class ShieldApplication : Application() {
             ALLOWED_DM_CHANNEL_NAME,
             NotificationManager.IMPORTANCE_HIGH,
         ).apply {
-            description = "Notifications for direct messages from contacts and allowed senders."
+            description = "Notifications for incoming Telegram DMs and group messages."
             setShowBadge(true)
         }
         notificationManager.createNotificationChannel(allowedDmChannel)

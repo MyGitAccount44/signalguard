@@ -23,6 +23,9 @@ class AndroidIncomingSmsNotifier(context: Context) : IncomingSmsNotifier {
 
     private val appContext: Context = context.applicationContext
 
+    @Volatile
+    override var activeThreadId: Long? = null
+
     private val largeIconBitmap: Bitmap? by lazy {
         BitmapFactory.decodeResource(appContext.resources, R.drawable.ic_notification_large_shield)
     }
@@ -43,6 +46,11 @@ class AndroidIncomingSmsNotifier(context: Context) : IncomingSmsNotifier {
         notificationManager.createNotificationChannel(channel)
     }
 
+    override fun cancelThreadNotification(threadId: Long) {
+        val notificationId = notificationIdForThread(threadId)
+        NotificationManagerCompat.from(appContext).cancel(notificationId)
+    }
+
     @SuppressLint("MissingPermission")
     override fun notifyIncomingSms(
         threadId: Long,
@@ -51,6 +59,9 @@ class AndroidIncomingSmsNotifier(context: Context) : IncomingSmsNotifier {
         body: String,
         timestampEpochMs: Long,
     ) {
+        if (activeThreadId == threadId) {
+            return
+        }
         val notificationManagerCompat = NotificationManagerCompat.from(appContext)
         if (!notificationManagerCompat.areNotificationsEnabled()) {
             return

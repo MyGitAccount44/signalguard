@@ -35,5 +35,11 @@ interface SmsStore {
 }
 
 interface IncomingSmsNotifier {
+    var activeThreadId: Long?
+        get() = null
+        set(_) = Unit
+
     fun notifyIncomingSms(threadId: Long, address: String, displayName: String?, body: String, timestampEpochMs: Long)
+
+    fun cancelThreadNotification(threadId: Long) = Unit
 }

@@ -44,7 +44,7 @@ class SmsProcessor(
                 val preMuted = existingThreadId != null && existingThreadId in settings.mutedSmsThreadIds
                 val threadId = smsStore.insertIncoming(sms, markSeen = preMuted) ?: 0L
                 val isMuted = preMuted || (threadId > 0L && threadId in settings.mutedSmsThreadIds)
-                if (!isMuted) {
+                if (!isMuted && incomingSmsNotifier.activeThreadId != threadId) {
                     val displayName = smsStore.resolveDisplayName(sms.address)
                     incomingSmsNotifier.notifyIncomingSms(
                         threadId = threadId,

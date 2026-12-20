@@ -44,6 +44,8 @@ import com.tgspamshield.domain.messaging.TelegramChatMessage
 import com.tgspamshield.domain.messaging.TelegramChatSummary
 import com.tgspamshield.domain.model.EnforcementMode
 import com.tgspamshield.domain.model.ShieldSettings
+import com.tgspamshield.domain.notifier.AllowedMessageNotification
+import com.tgspamshield.domain.notifier.AllowedMessageNotifier
 import com.tgspamshield.domain.sms.SmsMessageRecord
 import com.tgspamshield.domain.sms.SmsThreadSummary
 import com.tgspamshield.fakes.FakeIncomingSmsNotifier
@@ -187,17 +189,18 @@ class ShieldAppTest {
                 }
             }
 
-            composeRule.onNodeWithTag(MainTab.DASHBOARD.testTag).assertIsDisplayed().assertIsSelected()
+            composeRule.onNodeWithTag(MainTab.TELEGRAM.testTag).assertIsDisplayed().assertIsSelected()
+            composeRule.onNodeWithTag(MainTab.DASHBOARD.testTag).assertIsDisplayed()
 
             composeRule.runOnIdle {
                 fakeTelegramClient.authStateFlow.value = AuthState.WaitingTdlibParameters
             }
-            composeRule.onNodeWithTag(MainTab.DASHBOARD.testTag).assertIsDisplayed()
+            composeRule.onNodeWithTag(MainTab.TELEGRAM.testTag).assertIsDisplayed()
 
             composeRule.runOnIdle {
                 fakeTelegramClient.authStateFlow.value = AuthState.Ready()
             }
-            composeRule.onNodeWithTag(MainTab.DASHBOARD.testTag).assertIsDisplayed()
+            composeRule.onNodeWithTag(MainTab.TELEGRAM.testTag).assertIsDisplayed()
 
             composeRule.runOnIdle {
                 fakeTelegramClient.authStateFlow.value = AuthState.WaitPhoneNumber
@@ -227,7 +230,10 @@ class ShieldAppTest {
                 }
             }
 
-            // Starts on Dashboard
+            // Starts on Telegram (separate mode) with Dashboard accessible in bottom bar
+            composeRule.onNodeWithTag(MainTab.TELEGRAM.testTag).assertIsDisplayed().assertIsSelected()
+            composeRule.onNodeWithTag(MainTab.DASHBOARD.testTag).performClick()
+            composeRule.onNodeWithTag(MainTab.DASHBOARD.testTag).assertIsSelected()
             composeRule.onNodeWithTag("dashboard_master_switch").assertIsDisplayed()
 
             // Switch to Blocked Log
@@ -262,13 +268,13 @@ class ShieldAppTest {
             }
             composeRule.onNodeWithTag("welcome_get_started_button").assertIsDisplayed()
 
-            // Complete auth & onboarding again -> resets to DASHBOARD and closes LocalAllowlist
+            // Complete auth & onboarding again -> resets to TELEGRAM and closes LocalAllowlist
             composeRule.runOnIdle {
                 onboardedSettings.tryCompleteOnboarding()
                 fakeTelegramClient.authStateFlow.value = AuthState.Ready(fakeTelegramClient.currentUser)
             }
-            composeRule.onNodeWithTag(MainTab.DASHBOARD.testTag).assertIsDisplayed().assertIsSelected()
-            composeRule.onNodeWithTag("dashboard_master_switch").assertIsDisplayed()
+            composeRule.onNodeWithTag(MainTab.TELEGRAM.testTag).assertIsDisplayed().assertIsSelected()
+            composeRule.onNodeWithTag(MainTab.DASHBOARD.testTag).assertIsDisplayed()
             assertEquals(
                 0,
                 composeRule.onAllNodesWithTag("allowlist_back_button").fetchSemanticsNodes().size,
@@ -434,8 +440,10 @@ class ShieldAppTest {
                 .performScrollTo()
                 .performClick()
 
-            // 5. Main Shell (Dashboard -> Blocked Log -> Settings -> Log Out)
-            composeRule.onNodeWithTag(MainTab.DASHBOARD.testTag).assertIsDisplayed().assertIsSelected()
+            // 5. Main Shell (Messages-first -> Dashboard -> Blocked Log -> Settings -> Log Out)
+            composeRule.onNodeWithTag(MainTab.TELEGRAM.testTag).assertIsDisplayed().assertIsSelected()
+            composeRule.onNodeWithTag(MainTab.DASHBOARD.testTag).assertIsDisplayed().performClick()
+            composeRule.onNodeWithTag(MainTab.DASHBOARD.testTag).assertIsSelected()
             composeRule.onNodeWithText("Connected & Protecting").assertIsDisplayed()
             composeRule.onNodeWithTag("mode_archive_and_mute")
                 .performScrollTo()
@@ -873,6 +881,21 @@ class ShieldAppTest {
             parseTelegramDeepLink(groupIntent),
         )
 
+        val supergroupIntent = Intent().apply {
+            putExtra(AndroidAllowedMessageNotifier.EXTRA_OPEN_TG_CHAT_ID, -100999888L)
+            putExtra(AndroidAllowedMessageNotifier.EXTRA_OPEN_TG_TITLE, "Engineering")
+            putExtra(AndroidAllowedMessageNotifier.EXTRA_OPEN_TG_KIND, TelegramChatKind.SUPERGROUP.name)
+        }
+        assertEquals(
+            TelegramDeepLink(
+                chatId = -100999888L,
+                title = "Engineering",
+                peerUserId = null,
+                kind = TelegramChatKind.SUPERGROUP,
+            ),
+            parseTelegramDeepLink(supergroupIntent),
+        )
+
         val zeroChatIntent = Intent().apply {
             putExtra(AndroidAllowedMessageNotifier.EXTRA_OPEN_TG_CHAT_ID, 0L)
             putExtra(AndroidAllowedMessageNotifier.EXTRA_OPEN_TG_TITLE, "Invalid")
@@ -880,6 +903,113 @@ class ShieldAppTest {
         assertNull(parseTelegramDeepLink(zeroChatIntent))
         assertNull(parseTelegramDeepLink(null))
         assertNull(parseTelegramDeepLink(Intent(Intent.ACTION_MAIN)))
+    }
+
+    @Test
+    fun launchesMessagesFirstInUnifiedModeWithDashboardAccessibleInBottomBar() {
+        val unifiedSettings = InMemorySettingsRepository(
+            ShieldSettings(onboardingCompleted = true, unifiedInboxEnabled = true),
+        )
+        val unifiedContainer = createContainerWith(unifiedSettings)
+        try {
+            fakeTelegramClient.authStateFlow.value = AuthState.Ready(fakeTelegramClient.currentUser)
+
+            composeRule.setContent {
+                TgSpamShieldTheme {
+                    ShieldApp(container = unifiedContainer)
+                }
+            }
+
+            composeRule.onNodeWithTag(MainTab.MESSAGES.testTag).assertIsDisplayed().assertIsSelected()
+            composeRule.onNodeWithTag(MainTab.DASHBOARD.testTag).assertIsDisplayed().performClick()
+            composeRule.onNodeWithTag(MainTab.DASHBOARD.testTag).assertIsSelected()
+            composeRule.onNodeWithTag("dashboard_master_switch").assertIsDisplayed()
+        } finally {
+            unifiedContainer.close()
+        }
+    }
+
+    @Test
+    fun openingAndLeavingChatsInShieldAppTracksActiveIdsAndCancelsNotifications() {
+        fakeTelegramClient.chats.add(
+            TelegramChatSummary(
+                chatId = 701L,
+                title = "Alice TG",
+                kind = TelegramChatKind.PRIVATE,
+                peerUserId = 9001L,
+                lastMessageText = "Hey",
+                lastMessageEpochMs = 1_735_000_005_000L,
+            ),
+        )
+        fakeSmsStore.threads.add(
+            SmsThreadSummary(
+                threadId = 55L,
+                address = "+15550100",
+                displayName = "Alex Neighbor",
+                snippet = "Ping",
+                dateEpochMs = 1_735_000_000_000L,
+                unreadCount = 0,
+            ),
+        )
+        val recordingTgNotifier = object : AllowedMessageNotifier {
+            override var activeChatId: Long? = null
+            val cancelled = mutableListOf<Long>()
+            override fun notifyAllowedMessage(notification: AllowedMessageNotification) = Unit
+            override fun cancelChatNotification(chatId: Long) {
+                cancelled += chatId
+            }
+        }
+        val fakeSmsNotifier = FakeIncomingSmsNotifier()
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val unifiedSettings = InMemorySettingsRepository(
+            ShieldSettings(onboardingCompleted = true, unifiedInboxEnabled = true),
+        )
+        val customContainer = DefaultAppContainer(
+            context = context,
+            mainDispatcher = Dispatchers.Unconfined,
+            database = database,
+            settingsRepository = unifiedSettings,
+            allowlistRepository = allowlistRepository,
+            blockedEventRepository = blockedEventRepository,
+            telegramClient = fakeTelegramClient,
+            serviceControllerOverride = object : ShieldServiceController {
+                override fun startProtectionService(): Boolean = true
+                override fun stopProtectionService() = Unit
+            },
+            allowedMessageNotifierOverride = recordingTgNotifier,
+            smsRuleRepositoryOverride = smsRuleRepository,
+            smsStoreOverride = fakeSmsStore,
+            incomingSmsNotifierOverride = fakeSmsNotifier,
+        )
+        try {
+            fakeTelegramClient.authStateFlow.value = AuthState.Ready(fakeTelegramClient.currentUser)
+
+            composeRule.setContent {
+                TgSpamShieldTheme {
+                    ShieldApp(container = customContainer)
+                }
+            }
+
+            composeRule.onNodeWithTag("unified_row_tg:701").performClick()
+            composeRule.onNodeWithTag("btn_tg_chat_back").assertIsDisplayed()
+            assertEquals(701L, recordingTgNotifier.activeChatId)
+            assertTrue(701L in recordingTgNotifier.cancelled)
+
+            composeRule.onNodeWithTag("btn_tg_chat_back").performClick()
+            composeRule.onNodeWithTag(MainTab.MESSAGES.testTag).assertIsDisplayed()
+            assertNull(recordingTgNotifier.activeChatId)
+
+            composeRule.onNodeWithTag("unified_row_sms:55").performClick()
+            composeRule.onNodeWithTag("btn_sms_thread_back").assertIsDisplayed()
+            assertEquals(55L, fakeSmsNotifier.activeThreadId)
+            assertTrue(55L in fakeSmsNotifier.cancelledThreadIds)
+
+            composeRule.onNodeWithTag("btn_sms_thread_back").performClick()
+            composeRule.onNodeWithTag(MainTab.MESSAGES.testTag).assertIsDisplayed()
+            assertNull(fakeSmsNotifier.activeThreadId)
+        } finally {
+            customContainer.close()
+        }
     }
 
     private fun createContainerWith(
