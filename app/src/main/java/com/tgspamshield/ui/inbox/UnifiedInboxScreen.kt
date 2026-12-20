@@ -2,7 +2,10 @@ package com.tgspamshield.ui.inbox
 
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -14,29 +17,39 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.Notifications
 import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
+import androidx.compose.material3.FloatingActionButton
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
+import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
@@ -45,10 +58,16 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.graphics.vector.path
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -59,16 +78,16 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.tgspamshield.domain.messaging.InboxSourceFilter
 import com.tgspamshield.domain.messaging.MessageSource
 import com.tgspamshield.domain.messaging.TelegramChatKind
+import com.tgspamshield.domain.messaging.TelegramChatSummary
 import com.tgspamshield.domain.messaging.UnifiedConversation
+import com.tgspamshield.domain.model.UserProfile
 import com.tgspamshield.sms.DefaultSmsRoleHelper
+import com.tgspamshield.ui.common.ChannelIconBadge
 import com.tgspamshield.ui.common.ConversationAvatar
 import com.tgspamshield.ui.common.InboxSearchBar
 import com.tgspamshield.ui.common.formatRelativeTimestamp
-
-private val TELEGRAM_BADGE_BG = Color(0xFF38BDF8)
-private val TELEGRAM_BADGE_TEXT = Color(0xFF0F172A)
-private val SMS_BADGE_BG = Color(0xFF10B981)
-private val SMS_BADGE_TEXT = Color(0xFF052E16)
+import com.tgspamshield.ui.telegram.NewTelegramChatDialog
+import com.tgspamshield.ui.telegram.NewTelegramChatMode
 
 @Composable
 fun UnifiedInboxRoute(
@@ -123,6 +142,14 @@ fun UnifiedInboxRoute(
         onOpenSmsThread = onOpenSmsThread,
         onDismissError = viewModel::dismissError,
         modifier = modifier,
+        onToggleSelection = viewModel::toggleSelection,
+        onClearSelection = viewModel::clearSelection,
+        onToggleMuteSelected = viewModel::toggleMuteSelected,
+        onArchiveSelectedTelegram = viewModel::archiveSelectedTelegram,
+        onDeleteSelected = viewModel::deleteSelected,
+        onLoadContacts = viewModel::loadContacts,
+        onCreatePrivateChat = viewModel::createPrivateChat,
+        onCreateGroupChat = viewModel::createBasicGroupChat,
     )
 }
 
@@ -138,6 +165,27 @@ fun UnifiedInboxContent(
     onOpenSmsThread: (Long, String) -> Unit,
     onDismissError: () -> Unit,
     modifier: Modifier = Modifier,
+    onToggleSelection: (String) -> Unit = {},
+    onClearSelection: () -> Unit = {},
+    onToggleMuteSelected: () -> Unit = {},
+    onArchiveSelectedTelegram: () -> Unit = {},
+    onDeleteSelected: () -> Unit = {},
+    onLoadContacts: suspend () -> List<UserProfile> = { emptyList() },
+    onCreatePrivateChat: suspend (Long) -> TelegramChatSummary = { userId ->
+        TelegramChatSummary(
+            chatId = userId,
+            title = "User $userId",
+            kind = TelegramChatKind.PRIVATE,
+            peerUserId = userId,
+        )
+    },
+    onCreateGroupChat: suspend (List<Long>, String) -> TelegramChatSummary = { _, title ->
+        TelegramChatSummary(
+            chatId = -1L,
+            title = title,
+            kind = TelegramChatKind.BASIC_GROUP,
+        )
+    },
 ) {
     var searchQuery by remember { mutableStateOf("") }
     val trimmedQuery = searchQuery.trim()
@@ -153,23 +201,99 @@ fun UnifiedInboxContent(
         }
     }
 
+    var showDeleteConfirmDialog by remember { mutableStateOf(false) }
+    var showComposePickerDialog by remember { mutableStateOf(false) }
+    var showNewSmsDialog by remember { mutableStateOf(false) }
+    var newSmsAddress by remember { mutableStateOf("") }
+    var newTelegramChatMode by remember { mutableStateOf<NewTelegramChatMode?>(null) }
+
+    val isSelectionMode = uiState.selectedKeys.isNotEmpty()
+    val selectedItems = remember(uiState.items, uiState.selectedKeys) {
+        uiState.items.filter { it.key in uiState.selectedKeys }
+    }
+    val selectedCount = uiState.selectedKeys.size
+    val hasSelectedTelegram = selectedItems.any { it.source == MessageSource.TELEGRAM }
+    val allSelectedMuted = selectedItems.isNotEmpty() && selectedItems.all { it.isMuted }
+
     Scaffold(
         modifier = modifier.fillMaxSize(),
         topBar = {
-            TopAppBar(
-                title = { Text("Messages") },
-                actions = {
-                    IconButton(
-                        onClick = onRefresh,
-                        modifier = Modifier.testTag("btn_unified_refresh"),
-                    ) {
-                        Icon(
-                            imageVector = Icons.Default.Refresh,
-                            contentDescription = "Refresh messages",
-                        )
-                    }
-                },
-            )
+            if (isSelectionMode) {
+                TopAppBar(
+                    modifier = Modifier.testTag("inbox_multiselect_bar"),
+                    colors = TopAppBarDefaults.topAppBarColors(
+                        containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+                    ),
+                    navigationIcon = {
+                        IconButton(onClick = onClearSelection) {
+                            Icon(
+                                imageVector = Icons.Default.Close,
+                                contentDescription = "Clear selection",
+                            )
+                        }
+                    },
+                    title = { Text("$selectedCount Selected") },
+                    actions = {
+                        IconButton(
+                            onClick = onToggleMuteSelected,
+                            modifier = Modifier.testTag("btn_multiselect_mute"),
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.Notifications,
+                                contentDescription = if (allSelectedMuted) "Unmute" else "Mute",
+                            )
+                        }
+                        if (hasSelectedTelegram) {
+                            IconButton(
+                                onClick = onArchiveSelectedTelegram,
+                                modifier = Modifier.testTag("btn_multiselect_archive"),
+                            ) {
+                                Icon(
+                                    imageVector = ArchiveBoxIcon,
+                                    contentDescription = "Archive",
+                                )
+                            }
+                        }
+                        IconButton(
+                            onClick = { showDeleteConfirmDialog = true },
+                            modifier = Modifier.testTag("btn_multiselect_delete"),
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.Delete,
+                                contentDescription = "Delete",
+                            )
+                        }
+                    },
+                )
+            } else {
+                TopAppBar(
+                    title = { Text("Messages") },
+                    actions = {
+                        IconButton(
+                            onClick = onRefresh,
+                            modifier = Modifier.testTag("btn_unified_refresh"),
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.Refresh,
+                                contentDescription = "Refresh messages",
+                            )
+                        }
+                    },
+                )
+            }
+        },
+        floatingActionButton = {
+            if (!isSelectionMode) {
+                FloatingActionButton(
+                    onClick = { showComposePickerDialog = true },
+                    modifier = Modifier.testTag("fab_new_unified_message"),
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.Add,
+                        contentDescription = "New message",
+                    )
+                }
+            }
         },
     ) { innerPadding ->
         Column(
@@ -199,6 +323,15 @@ fun UnifiedInboxContent(
                     FilterChip(
                         selected = uiState.selectedFilter == filter,
                         onClick = { onSelectFilter(filter) },
+                        leadingIcon = when (filter) {
+                            InboxSourceFilter.ALL -> null
+                            InboxSourceFilter.TELEGRAM -> {
+                                { ChannelIconBadge(source = MessageSource.TELEGRAM, size = 18.dp) }
+                            }
+                            InboxSourceFilter.SMS -> {
+                                { ChannelIconBadge(source = MessageSource.SMS, size = 18.dp) }
+                            }
+                        },
                         label = { Text(label) },
                         modifier = Modifier.testTag("unified_filter_${filter.name.lowercase()}"),
                     )
@@ -301,32 +434,42 @@ fun UnifiedInboxContent(
                 else -> {
                     LazyColumn(
                         modifier = Modifier.fillMaxSize(),
-                        contentPadding = PaddingValues(bottom = 24.dp),
+                        contentPadding = PaddingValues(bottom = 88.dp),
                     ) {
                         itemsIndexed(
                             items = displayedItems,
                             key = { _, item -> item.key },
                         ) { index, item ->
+                            val isSelected = item.key in uiState.selectedKeys
+                            val resolvedAvatarPath = item.avatarLocalPath?.takeIf { it.isNotBlank() }
+                                ?: item.avatarFileId?.let { uiState.downloadedAvatarPaths[it] }
                             UnifiedConversationRow(
                                 item = item,
+                                avatarLocalPath = resolvedAvatarPath,
+                                isSelected = isSelected,
                                 onClick = {
-                                    when (item.source) {
-                                        MessageSource.TELEGRAM -> {
-                                            onOpenTelegramChat(
-                                                item.id,
-                                                item.title,
-                                                item.telegramChatKind ?: TelegramChatKind.PRIVATE,
-                                                item.peerUserId,
-                                            )
-                                        }
-                                        MessageSource.SMS -> {
-                                            onOpenSmsThread(
-                                                item.id,
-                                                item.smsAddress.orEmpty(),
-                                            )
+                                    if (isSelectionMode) {
+                                        onToggleSelection(item.key)
+                                    } else {
+                                        when (item.source) {
+                                            MessageSource.TELEGRAM -> {
+                                                onOpenTelegramChat(
+                                                    item.id,
+                                                    item.title,
+                                                    item.telegramChatKind ?: TelegramChatKind.PRIVATE,
+                                                    item.peerUserId,
+                                                )
+                                            }
+                                            MessageSource.SMS -> {
+                                                onOpenSmsThread(
+                                                    item.id,
+                                                    item.smsAddress.orEmpty(),
+                                                )
+                                            }
                                         }
                                     }
                                 },
+                                onLongClick = { onToggleSelection(item.key) },
                             )
                             if (index < displayedItems.lastIndex) {
                                 HorizontalDivider(
@@ -340,12 +483,195 @@ fun UnifiedInboxContent(
             }
         }
     }
+
+    if (showDeleteConfirmDialog) {
+        AlertDialog(
+            onDismissRequest = { showDeleteConfirmDialog = false },
+            title = { Text("Delete $selectedCount conversation${if (selectedCount == 1) "" else "s"}?") },
+            text = {
+                Text("Selected conversations will be deleted.")
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        showDeleteConfirmDialog = false
+                        onDeleteSelected()
+                    },
+                    modifier = Modifier.testTag("btn_confirm_multiselect_delete"),
+                ) {
+                    Text("Delete", color = MaterialTheme.colorScheme.error)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showDeleteConfirmDialog = false }) {
+                    Text("Cancel")
+                }
+            },
+        )
+    }
+
+    if (showComposePickerDialog) {
+        AlertDialog(
+            onDismissRequest = { showComposePickerDialog = false },
+            title = { Text("New Message") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    ComposePickerOptionRow(
+                        source = MessageSource.SMS,
+                        title = "New SMS",
+                        subtitle = "Start a text conversation",
+                        testTag = "option_new_sms",
+                        onClick = {
+                            showComposePickerDialog = false
+                            newSmsAddress = ""
+                            showNewSmsDialog = true
+                        },
+                    )
+                    ComposePickerOptionRow(
+                        source = MessageSource.TELEGRAM,
+                        title = "New Telegram Message",
+                        subtitle = "Message a Telegram contact",
+                        testTag = "option_new_tg_dm",
+                        onClick = {
+                            showComposePickerDialog = false
+                            newTelegramChatMode = NewTelegramChatMode.DIRECT_MESSAGE
+                        },
+                    )
+                    ComposePickerOptionRow(
+                        source = MessageSource.TELEGRAM,
+                        title = "New Telegram Group",
+                        subtitle = "Create a group chat",
+                        testTag = "option_new_tg_group",
+                        onClick = {
+                            showComposePickerDialog = false
+                            newTelegramChatMode = NewTelegramChatMode.GROUP
+                        },
+                    )
+                }
+            },
+            confirmButton = {},
+            dismissButton = {
+                TextButton(onClick = { showComposePickerDialog = false }) {
+                    Text("Cancel")
+                }
+            },
+        )
+    }
+
+    if (showNewSmsDialog) {
+        AlertDialog(
+            onDismissRequest = { showNewSmsDialog = false },
+            title = { Text("New SMS") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(
+                        text = "Enter a recipient phone number to start an SMS conversation.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    OutlinedTextField(
+                        value = newSmsAddress,
+                        onValueChange = { newSmsAddress = it },
+                        label = { Text("Phone number") },
+                        singleLine = true,
+                        keyboardOptions = KeyboardOptions(
+                            keyboardType = KeyboardType.Phone,
+                            imeAction = ImeAction.Done,
+                        ),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("input_new_sms_address"),
+                    )
+                }
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        val trimmed = newSmsAddress.trim()
+                        if (trimmed.isNotBlank()) {
+                            showNewSmsDialog = false
+                            onOpenSmsThread(0L, trimmed)
+                        }
+                    },
+                    enabled = newSmsAddress.isNotBlank(),
+                    modifier = Modifier.testTag("btn_start_new_sms"),
+                ) {
+                    Text("Start")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showNewSmsDialog = false }) {
+                    Text("Cancel")
+                }
+            },
+        )
+    }
+
+    val activeTelegramMode = newTelegramChatMode
+    if (activeTelegramMode != null) {
+        NewTelegramChatDialog(
+            initialMode = activeTelegramMode,
+            onLoadContacts = onLoadContacts,
+            onCreatePrivateChat = onCreatePrivateChat,
+            onCreateGroupChat = onCreateGroupChat,
+            onChatCreated = { chat ->
+                newTelegramChatMode = null
+                onOpenTelegramChat(chat.chatId, chat.title, chat.kind, chat.peerUserId)
+            },
+            onDismiss = { newTelegramChatMode = null },
+        )
+    }
 }
 
 @Composable
+private fun ComposePickerOptionRow(
+    source: MessageSource,
+    title: String,
+    subtitle: String,
+    testTag: String,
+    onClick: () -> Unit,
+) {
+    Surface(
+        shape = RoundedCornerShape(12.dp),
+        color = MaterialTheme.colorScheme.surfaceContainerHigh,
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(12.dp))
+            .clickable(onClick = onClick)
+            .testTag(testTag),
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 12.dp, vertical = 10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            ChannelIconBadge(source = source, size = 24.dp)
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = title,
+                    style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.SemiBold,
+                )
+                Text(
+                    text = subtitle,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
 private fun UnifiedConversationRow(
     item: UnifiedConversation,
+    avatarLocalPath: String?,
+    isSelected: Boolean,
     onClick: () -> Unit,
+    onLongClick: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val hasUnread = item.unreadCount > 0
@@ -355,13 +681,24 @@ private fun UnifiedConversationRow(
         modifier = modifier
             .fillMaxWidth()
             .testTag("unified_row_${item.key}")
-            .clickable(onClick = onClick)
+            .background(
+                if (isSelected) {
+                    MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.35f)
+                } else {
+                    Color.Transparent
+                },
+            )
+            .combinedClickable(
+                onClick = onClick,
+                onLongClick = onLongClick,
+            )
             .padding(horizontal = 16.dp, vertical = 12.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         ConversationAvatar(
             title = item.title,
             source = item.source,
+            avatarLocalPath = avatarLocalPath,
         )
         Spacer(modifier = Modifier.width(12.dp))
 
@@ -382,7 +719,16 @@ private fun UnifiedConversationRow(
                     modifier = Modifier.weight(1f, fill = false),
                 )
 
-                SourceBadgePill(source = item.source)
+                ChannelIconBadge(source = item.source, size = 18.dp)
+
+                if (item.isMuted) {
+                    Icon(
+                        imageVector = UnifiedMutedBellIcon,
+                        contentDescription = "Muted",
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.size(16.dp),
+                    )
+                }
             }
 
             Text(
@@ -443,31 +789,6 @@ private fun UnifiedConversationRow(
 }
 
 @Composable
-private fun SourceBadgePill(
-    source: MessageSource,
-    modifier: Modifier = Modifier,
-) {
-    val (label, backgroundColor, textColor) = when (source) {
-        MessageSource.TELEGRAM -> Triple("Telegram", TELEGRAM_BADGE_BG, TELEGRAM_BADGE_TEXT)
-        MessageSource.SMS -> Triple("SMS", SMS_BADGE_BG, SMS_BADGE_TEXT)
-    }
-
-    Surface(
-        modifier = modifier,
-        color = backgroundColor,
-        contentColor = textColor,
-        shape = RoundedCornerShape(8.dp),
-    ) {
-        Text(
-            text = label,
-            style = MaterialTheme.typography.labelSmall,
-            fontWeight = FontWeight.SemiBold,
-            modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp),
-        )
-    }
-}
-
-@Composable
 private fun UnifiedSearchEmptyState(
     query: String,
     modifier: Modifier = Modifier,
@@ -523,4 +844,94 @@ private fun UnifiedInboxEmptyState(
             textAlign = TextAlign.Center,
         )
     }
+}
+
+private val UnifiedMutedBellIcon: ImageVector by lazy {
+    ImageVector.Builder(
+        name = "UnifiedMutedBell",
+        defaultWidth = 24.dp,
+        defaultHeight = 24.dp,
+        viewportWidth = 24f,
+        viewportHeight = 24f,
+    ).apply {
+        path(fill = SolidColor(Color.Black)) {
+            moveTo(20.0f, 18.69f)
+            lineTo(7.84f, 6.14f)
+            lineTo(5.27f, 3.49f)
+            lineTo(4.0f, 4.76f)
+            lineToRelative(2.8f, 2.8f)
+            verticalLineToRelative(0.01f)
+            curveToRelative(-0.52f, 0.99f, -0.8f, 2.16f, -0.8f, 3.42f)
+            verticalLineToRelative(5.0f)
+            lineToRelative(-2.0f, 2.0f)
+            verticalLineToRelative(1.0f)
+            horizontalLineToRelative(13.73f)
+            lineToRelative(2.0f, 2.0f)
+            lineTo(21.0f, 19.72f)
+            lineToRelative(-1.0f, -1.03f)
+            close()
+            moveTo(12.0f, 22.0f)
+            curveToRelative(1.11f, 0.0f, 2.0f, -0.89f, 2.0f, -2.0f)
+            horizontalLineToRelative(-4.0f)
+            curveToRelative(0.0f, 1.11f, 0.89f, 2.0f, 2.0f, 2.0f)
+            close()
+            moveTo(18.0f, 14.68f)
+            verticalLineTo(11.0f)
+            curveToRelative(0.0f, -3.08f, -1.64f, -5.64f, -4.5f, -6.32f)
+            verticalLineTo(4.0f)
+            curveToRelative(0.0f, -0.83f, -0.67f, -1.5f, -1.5f, -1.5f)
+            reflectiveCurveToRelative(-1.5f, 0.67f, -1.5f, 1.5f)
+            verticalLineToRelative(0.68f)
+            curveToRelative(-0.15f, 0.03f, -0.29f, 0.08f, -0.42f, 0.12f)
+            curveToRelative(-0.1f, 0.03f, -0.2f, 0.07f, -0.3f, 0.11f)
+            horizontalLineToRelative(-0.01f)
+            curveToRelative(-0.01f, 0.0f, -0.01f, 0.0f, -0.02f, 0.01f)
+            curveToRelative(-0.23f, 0.09f, -0.46f, 0.2f, -0.68f, 0.31f)
+            curveToRelative(0.0f, 0.0f, -0.01f, 0.0f, -0.01f, 0.01f)
+            lineTo(18.0f, 14.68f)
+            close()
+        }
+    }.build()
+}
+
+private val ArchiveBoxIcon: ImageVector by lazy {
+    ImageVector.Builder(
+        name = "ArchiveBox",
+        defaultWidth = 24.dp,
+        defaultHeight = 24.dp,
+        viewportWidth = 24f,
+        viewportHeight = 24f,
+    ).apply {
+        path(fill = SolidColor(Color.Black)) {
+            moveTo(20.54f, 5.23f)
+            lineToRelative(-1.39f, -1.68f)
+            curveTo(18.88f, 3.21f, 18.47f, 3.0f, 18.0f, 3.0f)
+            horizontalLineTo(6.0f)
+            curveToRelative(-0.47f, 0.0f, -0.88f, 0.21f, -1.16f, 0.55f)
+            lineTo(3.46f, 5.23f)
+            curveTo(3.17f, 5.57f, 3.0f, 6.02f, 3.0f, 6.5f)
+            verticalLineTo(19.0f)
+            curveToRelative(0.0f, 1.1f, 0.9f, 2.0f, 2.0f, 2.0f)
+            horizontalLineToRelative(14.0f)
+            curveToRelative(1.1f, 0.0f, 2.0f, -0.9f, 2.0f, -2.0f)
+            verticalLineTo(6.5f)
+            curveToRelative(0.0f, -0.48f, -0.17f, -0.93f, -0.46f, -1.27f)
+            close()
+            moveTo(12.0f, 17.5f)
+            lineTo(6.5f, 12.0f)
+            horizontalLineTo(10.0f)
+            verticalLineToRelative(-2.0f)
+            horizontalLineToRelative(4.0f)
+            verticalLineToRelative(2.0f)
+            horizontalLineToRelative(3.5f)
+            lineTo(12.0f, 17.5f)
+            close()
+            moveTo(5.12f, 5.0f)
+            lineToRelative(0.81f, -1.0f)
+            horizontalLineToRelative(12.0f)
+            lineToRelative(0.94f, 1.0f)
+            horizontalLineTo(5.12f)
+            close()
+        }
+    }.build()
 }
