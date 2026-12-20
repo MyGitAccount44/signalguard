@@ -1,10 +1,12 @@
 package com.tgspamshield.ui.common
 
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.Row
@@ -41,8 +43,17 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.StrokeJoin
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
@@ -59,7 +70,11 @@ import androidx.compose.ui.unit.dp
 import com.tgspamshield.R
 import com.tgspamshield.domain.messaging.MessageSource
 import com.tgspamshield.domain.messaging.TelegramLinkPreview
+import com.tgspamshield.domain.model.ChatBackgroundPattern
+import com.tgspamshield.domain.model.DEFAULT_MESSAGE_CORNER_DP
+import com.tgspamshield.domain.model.clampMessageCornerRadiusDp
 import com.tgspamshield.ui.telegram.LocalBitmapCache
+import com.tgspamshield.ui.theme.LocalChatAppearance
 import java.net.URI
 import java.time.Instant
 import java.time.ZoneId
@@ -333,12 +348,214 @@ fun InboxSearchBar(
     )
 }
 
-fun modernBubbleShape(isOutgoing: Boolean): RoundedCornerShape = RoundedCornerShape(
-    topStart = 18.dp,
-    topEnd = 18.dp,
-    bottomStart = if (isOutgoing) 18.dp else 4.dp,
-    bottomEnd = if (isOutgoing) 4.dp else 18.dp,
-)
+fun modernBubbleShape(
+    isOutgoing: Boolean,
+    cornerRadiusDp: Int = DEFAULT_MESSAGE_CORNER_DP,
+): RoundedCornerShape {
+    val radius = clampMessageCornerRadiusDp(cornerRadiusDp)
+    val tailRadius = (radius * 0.25f).coerceAtLeast(2f).dp
+    val fullRadius = radius.dp
+    return RoundedCornerShape(
+        topStart = fullRadius,
+        topEnd = fullRadius,
+        bottomStart = if (isOutgoing) fullRadius else tailRadius,
+        bottomEnd = if (isOutgoing) tailRadius else fullRadius,
+    )
+}
+
+@Composable
+fun ChatWallpaperBackground(
+    pattern: ChatBackgroundPattern,
+    modifier: Modifier = Modifier,
+    content: @Composable BoxScope.() -> Unit,
+) {
+    val bubbleColors = LocalChatAppearance.current.bubbleColors
+    val density = LocalDensity.current
+    val doodlePath = remember { Path() }
+    val doodleStroke = remember(density) {
+        Stroke(
+            width = with(density) { 1.4.dp.toPx() },
+            cap = StrokeCap.Round,
+            join = StrokeJoin.Round,
+        )
+    }
+
+    Box(
+        modifier = modifier
+            .background(bubbleColors.wallpaperBase)
+            .clipToBounds(),
+    ) {
+        if (pattern != ChatBackgroundPattern.NONE) {
+            Canvas(modifier = Modifier.matchParentSize()) {
+                val tint = bubbleColors.patternTint
+                when (pattern) {
+                    ChatBackgroundPattern.NONE -> Unit
+
+                    ChatBackgroundPattern.SUBTLE_DOTS -> {
+                        val spacingPx = 28.dp.toPx()
+                        val dotRadiusPx = 1.6.dp.toPx()
+                        val dotColor = tint.copy(alpha = 0.11f)
+                        val rows = (size.height / spacingPx).toInt() + 2
+                        val cols = (size.width / spacingPx).toInt() + 2
+                        for (row in 0..rows) {
+                            val y = row * spacingPx + spacingPx * 0.5f
+                            val staggerX = if (row % 2 == 1) spacingPx * 0.5f else 0f
+                            for (col in -1..cols) {
+                                val x = col * spacingPx + staggerX
+                                drawCircle(
+                                    color = dotColor,
+                                    radius = dotRadiusPx,
+                                    center = Offset(x, y),
+                                )
+                            }
+                        }
+                    }
+
+                    ChatBackgroundPattern.CYBER_GRID -> {
+                        val stepPx = 36.dp.toPx()
+                        val lineStrokePx = 1.dp.toPx()
+                        val lineColor = tint.copy(alpha = 0.07f)
+                        val accentColor = tint.copy(alpha = 0.14f)
+                        val accentRadiusPx = 1.8.dp.toPx()
+                        val cols = (size.width / stepPx).toInt() + 1
+                        val rows = (size.height / stepPx).toInt() + 1
+                        for (col in 0..cols) {
+                            val x = col * stepPx
+                            drawLine(
+                                color = lineColor,
+                                start = Offset(x, 0f),
+                                end = Offset(x, size.height),
+                                strokeWidth = lineStrokePx,
+                            )
+                        }
+                        for (row in 0..rows) {
+                            val y = row * stepPx
+                            drawLine(
+                                color = lineColor,
+                                start = Offset(0f, y),
+                                end = Offset(size.width, y),
+                                strokeWidth = lineStrokePx,
+                            )
+                        }
+                        for (row in 0..rows) {
+                            val y = row * stepPx
+                            for (col in 0..cols) {
+                                val x = col * stepPx
+                                drawCircle(
+                                    color = accentColor,
+                                    radius = accentRadiusPx,
+                                    center = Offset(x, y),
+                                )
+                            }
+                        }
+                    }
+
+                    ChatBackgroundPattern.TELEGRAM_DOODLES -> {
+                        val tilePx = 88.dp.toPx()
+                        val iconSize = 20.dp.toPx()
+                        val half = iconSize * 0.5f
+                        val doodleColor = tint.copy(alpha = 0.09f)
+                        val rows = (size.height / tilePx).toInt() + 2
+                        val cols = (size.width / tilePx).toInt() + 2
+                        for (row in 0..rows) {
+                            val cy = row * tilePx + tilePx * 0.5f
+                            val staggerX = if (row % 2 == 1) tilePx * 0.5f else 0f
+                            for (col in -1..cols) {
+                                val cx = col * tilePx + tilePx * 0.5f + staggerX
+                                val motif = ((row * 3 + col) and 3)
+                                when (motif) {
+                                    0 -> {
+                                        // Paper plane
+                                        doodlePath.reset()
+                                        doodlePath.moveTo(cx - half, cy)
+                                        doodlePath.lineTo(cx + half, cy - half * 0.85f)
+                                        doodlePath.lineTo(cx + half * 0.3f, cy + half * 0.85f)
+                                        doodlePath.lineTo(cx - half * 0.1f, cy + half * 0.25f)
+                                        doodlePath.close()
+                                        drawPath(
+                                            path = doodlePath,
+                                            color = doodleColor,
+                                            style = doodleStroke,
+                                        )
+                                        drawLine(
+                                            color = doodleColor,
+                                            start = Offset(cx - half * 0.1f, cy + half * 0.25f),
+                                            end = Offset(cx + half, cy - half * 0.85f),
+                                            strokeWidth = doodleStroke.width,
+                                        )
+                                    }
+
+                                    1 -> {
+                                        // Speech bubble
+                                        val w = iconSize
+                                        val h = iconSize * 0.72f
+                                        drawRoundRect(
+                                            color = doodleColor,
+                                            topLeft = Offset(cx - w * 0.5f, cy - h * 0.55f),
+                                            size = Size(w, h),
+                                            cornerRadius = CornerRadius(4.dp.toPx(), 4.dp.toPx()),
+                                            style = doodleStroke,
+                                        )
+                                        drawLine(
+                                            color = doodleColor,
+                                            start = Offset(cx - w * 0.25f, cy - h * 0.2f),
+                                            end = Offset(cx + w * 0.25f, cy - h * 0.2f),
+                                            strokeWidth = doodleStroke.width,
+                                        )
+                                        drawLine(
+                                            color = doodleColor,
+                                            start = Offset(cx - w * 0.25f, cy + h * 0.05f),
+                                            end = Offset(cx + w * 0.1f, cy + h * 0.05f),
+                                            strokeWidth = doodleStroke.width,
+                                        )
+                                    }
+
+                                    2 -> {
+                                        // Shield emblem
+                                        doodlePath.reset()
+                                        doodlePath.moveTo(cx, cy - half * 0.9f)
+                                        doodlePath.lineTo(cx + half * 0.75f, cy - half * 0.55f)
+                                        doodlePath.lineTo(cx + half * 0.7f, cy + half * 0.2f)
+                                        doodlePath.lineTo(cx, cy + half * 0.95f)
+                                        doodlePath.lineTo(cx - half * 0.7f, cy + half * 0.2f)
+                                        doodlePath.lineTo(cx - half * 0.75f, cy - half * 0.55f)
+                                        doodlePath.close()
+                                        drawPath(
+                                            path = doodlePath,
+                                            color = doodleColor,
+                                            style = doodleStroke,
+                                        )
+                                    }
+
+                                    else -> {
+                                        // 4-point star
+                                        val inner = half * 0.3f
+                                        doodlePath.reset()
+                                        doodlePath.moveTo(cx, cy - half)
+                                        doodlePath.lineTo(cx + inner, cy - inner)
+                                        doodlePath.lineTo(cx + half, cy)
+                                        doodlePath.lineTo(cx + inner, cy + inner)
+                                        doodlePath.lineTo(cx, cy + half)
+                                        doodlePath.lineTo(cx - inner, cy + inner)
+                                        doodlePath.lineTo(cx - half, cy)
+                                        doodlePath.lineTo(cx - inner, cy - inner)
+                                        doodlePath.close()
+                                        drawPath(
+                                            path = doodlePath,
+                                            color = doodleColor,
+                                            style = doodleStroke,
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        content()
+    }
+}
 
 @Composable
 fun FloatingComposerBar(

@@ -89,6 +89,7 @@ import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -100,12 +101,14 @@ import com.tgspamshield.domain.messaging.TelegramMediaKind
 import com.tgspamshield.domain.model.TelegramInlineResult
 import com.tgspamshield.domain.model.TelegramMentionSuggestion
 import com.tgspamshield.ui.common.ChatDateDivider
+import com.tgspamshield.ui.common.ChatWallpaperBackground
 import com.tgspamshield.ui.common.ConversationAvatar
 import com.tgspamshield.ui.common.FloatingComposerBar
 import com.tgspamshield.ui.common.LinkifiedMessageText
 import com.tgspamshield.ui.common.TelegramLinkPreviewCard
 import com.tgspamshield.ui.common.formatChatDateDivider
 import com.tgspamshield.ui.common.modernBubbleShape
+import com.tgspamshield.ui.theme.LocalChatAppearance
 import kotlinx.coroutines.launch
 import java.time.Instant
 import java.time.ZoneId
@@ -231,6 +234,7 @@ fun TelegramChatContent(
     val listState = rememberLazyListState()
     val snackbarHostState = remember { SnackbarHostState() }
     val clipboardManager = LocalClipboardManager.current
+    val appearance = LocalChatAppearance.current
     val isMultiSelectMode = uiState.selectedMessageIds.isNotEmpty()
     val selectedMessages = remember(uiState.messages, uiState.selectedMessageIds) {
         uiState.messages.filter { it.id in uiState.selectedMessageIds }
@@ -459,7 +463,8 @@ fun TelegramChatContent(
                 }
             }
 
-            Box(
+            ChatWallpaperBackground(
+                pattern = appearance.chatBackgroundPattern,
                 modifier = Modifier
                     .weight(1f)
                     .fillMaxWidth(),
@@ -836,19 +841,27 @@ private fun TelegramMessageBubble(
     modifier: Modifier = Modifier,
 ) {
     val uriHandler = LocalUriHandler.current
+    val appearance = LocalChatAppearance.current
     val isIncoming = !message.isOutgoing
     val alignment = if (isIncoming) Alignment.Start else Alignment.End
-    val bubbleShape = modernBubbleShape(isOutgoing = message.isOutgoing)
+    val bubbleShape = modernBubbleShape(
+        isOutgoing = message.isOutgoing,
+        cornerRadiusDp = appearance.messageCornerRadiusDp,
+    )
     val containerColor = if (isIncoming) {
-        MaterialTheme.colorScheme.surfaceContainerHigh
+        appearance.bubbleColors.incomingContainer
     } else {
-        MaterialTheme.colorScheme.primaryContainer
+        appearance.bubbleColors.outgoingContainer
     }
     val contentColor = if (isIncoming) {
-        MaterialTheme.colorScheme.onSurface
+        appearance.bubbleColors.incomingContent
     } else {
-        MaterialTheme.colorScheme.onPrimaryContainer
+        appearance.bubbleColors.outgoingContent
     }
+    val messageBodyStyle = MaterialTheme.typography.bodyMedium.copy(
+        fontSize = appearance.messageTextSizeSp.sp,
+        lineHeight = (appearance.messageTextSizeSp * 1.35f).sp,
+    )
 
     val bubbleColumn: @Composable (Modifier) -> Unit = { columnModifier ->
         Column(
@@ -1011,7 +1024,7 @@ private fun TelegramMessageBubble(
                             LinkifiedMessageText(
                                 text = caption,
                                 color = contentColor,
-                                style = MaterialTheme.typography.bodyMedium,
+                                style = messageBodyStyle,
                             )
                         }
                     }
@@ -1065,7 +1078,7 @@ private fun TelegramMessageBubble(
                             LinkifiedMessageText(
                                 text = caption,
                                 color = contentColor,
-                                style = MaterialTheme.typography.bodyMedium,
+                                style = messageBodyStyle,
                             )
                         }
                     }
@@ -1090,7 +1103,7 @@ private fun TelegramMessageBubble(
                             LinkifiedMessageText(
                                 text = trimmedText,
                                 color = contentColor,
-                                style = MaterialTheme.typography.bodyMedium,
+                                style = messageBodyStyle,
                             )
                         }
                     }
@@ -1099,7 +1112,7 @@ private fun TelegramMessageBubble(
                         LinkifiedMessageText(
                             text = message.text,
                             color = contentColor,
-                            style = MaterialTheme.typography.bodyMedium,
+                            style = messageBodyStyle,
                         )
                     }
                 }
