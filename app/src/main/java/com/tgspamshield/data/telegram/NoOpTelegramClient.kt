@@ -84,6 +84,9 @@ class NoOpTelegramClient : TelegramClient {
         currentlyChosen: Boolean,
     ) {}
 
+    override suspend fun getAvailableReactions(chatId: Long, messageId: Long): List<String> =
+        TelegramClient.DEFAULT_TELEGRAM_REACTIONS
+
     override suspend fun markChatRead(chatId: Long, messageIds: List<Long>) {}
 
     override suspend fun deleteMessages(chatId: Long, messageIds: List<Long>, revoke: Boolean) {}

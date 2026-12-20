@@ -3,6 +3,7 @@ package com.tgspamshield.fakes
 import com.tgspamshield.data.telegram.AuthState
 import com.tgspamshield.data.telegram.ConnectionState
 import com.tgspamshield.data.telegram.TelegramClient
+import com.tgspamshield.data.telegram.normalizeTelegramReactionEmoji
 import com.tgspamshield.domain.messaging.TelegramChatKind
 import com.tgspamshield.domain.messaging.TelegramChatMessage
 import com.tgspamshield.domain.messaging.TelegramChatSummary
@@ -113,9 +114,14 @@ class FakeTelegramClient(
     val submittedAuthCodes: MutableList<String> = mutableListOf()
     val submittedPasswords: MutableList<String> = mutableListOf()
 
+    val availableReactionsByMessage: MutableMap<Pair<Long, Long>, List<String>> = mutableMapOf()
+    var defaultAvailableReactions: List<String> = TelegramClient.DEFAULT_TELEGRAM_REACTIONS
+
     var failNextSubmitPhoneNumber: Throwable? = null
     var failNextSubmitAuthCode: Throwable? = null
     var failNextSubmitPassword: Throwable? = null
+    var failNextGetAvailableReactions: Throwable? = null
+    var failNextToggleReaction: Throwable? = null
     var failNextBlockSender: Throwable? = null
     var failNextUnblockSender: Throwable? = null
     var failNextDeleteChat: Throwable? = null
@@ -344,12 +350,25 @@ class FakeTelegramClient(
         return downloadableFiles[fileId]
     }
 
+    override suspend fun getAvailableReactions(chatId: Long, messageId: Long): List<String> {
+        record("getAvailableReactions", messageId)
+        failNextGetAvailableReactions?.let { error ->
+            failNextGetAvailableReactions = null
+            throw error
+        }
+        return availableReactionsByMessage[chatId to messageId] ?: defaultAvailableReactions
+    }
+
     override suspend fun toggleReaction(
         chatId: Long,
         messageId: Long,
         emoji: String,
         currentlyChosen: Boolean,
     ) {
+        failNextToggleReaction?.let { error ->
+            failNextToggleReaction = null
+            throw error
+        }
         record("toggleReaction", chatId)
         toggledReactions.add(
             ToggledReactionRecord(
@@ -365,7 +384,10 @@ class FakeTelegramClient(
             if (msgIndex >= 0) {
                 val msg = chatMessages[msgIndex]
                 val updatedReactions = msg.reactions.toMutableList()
-                val reactionIndex = updatedReactions.indexOfFirst { it.emoji == emoji }
+                val normalizedTarget = normalizeTelegramReactionEmoji(emoji)
+                val reactionIndex = updatedReactions.indexOfFirst {
+                    normalizeTelegramReactionEmoji(it.emoji) == normalizedTarget
+                }
                 if (currentlyChosen) {
                     if (reactionIndex >= 0) {
                         val existing = updatedReactions[reactionIndex]

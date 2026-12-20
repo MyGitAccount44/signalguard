@@ -2162,7 +2162,7 @@ class TdLibClientImplTest {
         val addQuery = fakeRaw.queriesOfType<TdApi.AddMessageReaction>().single()
         assertEquals(555L, addQuery.chatId)
         assertEquals(10L, addQuery.messageId)
-        assertEquals("❤️", (addQuery.reactionType as TdApi.ReactionTypeEmoji).emoji)
+        assertEquals("❤", (addQuery.reactionType as TdApi.ReactionTypeEmoji).emoji)
         assertFalse(addQuery.isBig)
         assertFalse(addQuery.updateRecentReactions)
 
@@ -2170,12 +2170,74 @@ class TdLibClientImplTest {
         val removeQuery = fakeRaw.queriesOfType<TdApi.RemoveMessageReaction>().single()
         assertEquals(555L, removeQuery.chatId)
         assertEquals(10L, removeQuery.messageId)
-        assertEquals("❤️", (removeQuery.reactionType as TdApi.ReactionTypeEmoji).emoji)
+        assertEquals("❤", (removeQuery.reactionType as TdApi.ReactionTypeEmoji).emoji)
 
         advanceUntilIdle()
         assertEquals(listOf(555L, 555L), emittedChatIds)
 
         collectJob.cancel()
+    }
+
+    @Test
+    fun normalizeTelegramReactionEmojiStripsVariationSelectorAndTrims() {
+        assertEquals("❤", normalizeTelegramReactionEmoji("❤️"))
+        assertEquals("❤", normalizeTelegramReactionEmoji("❤"))
+        assertEquals("👍", normalizeTelegramReactionEmoji("👍"))
+        assertEquals("🔥", normalizeTelegramReactionEmoji("  🔥  "))
+        assertEquals("❤‍🔥", normalizeTelegramReactionEmoji("❤️‍🔥"))
+    }
+
+    @Test
+    fun getAvailableReactionsExtractsTopAndPopularFreeEmojiReactionsAndFallsBackOnEmptyOrError() = runTest {
+        val fakeRaw = FakeTdRawClient()
+        val client = createClient(fakeRaw = fakeRaw)
+        bringClientToReady(client = client, fakeRaw = fakeRaw)
+
+        fakeRaw.registerHandler<TdApi.GetMessageAvailableReactions> { query ->
+            assertEquals(555L, query.chatId)
+            assertEquals(10L, query.messageId)
+            assertEquals(10, query.rowSize)
+            TdApi.AvailableReactions().apply {
+                topReactions = arrayOf(
+                    TdApi.AvailableReaction(TdApi.ReactionTypeEmoji("❤"), false),
+                    TdApi.AvailableReaction(TdApi.ReactionTypeEmoji("👍"), false),
+                    TdApi.AvailableReaction(TdApi.ReactionTypeCustomEmoji(12345L), false),
+                )
+                popularReactions = arrayOf(
+                    TdApi.AvailableReaction(TdApi.ReactionTypeEmoji("👍"), false), // duplicate
+                    TdApi.AvailableReaction(TdApi.ReactionTypeEmoji("🔥"), false),
+                    TdApi.AvailableReaction(TdApi.ReactionTypeEmoji("🦄"), true), // needsPremium
+                    TdApi.AvailableReaction(TdApi.ReactionTypeEmoji(""), false),
+                    TdApi.AvailableReaction(TdApi.ReactionTypeEmoji("🎉"), false),
+                )
+            }
+        }
+
+        val extracted = client.getAvailableReactions(chatId = 555L, messageId = 10L)
+        assertEquals(listOf("❤", "👍", "🔥", "🎉"), extracted)
+
+        // Empty server response falls back to verified free defaults
+        fakeRaw.registerHandler<TdApi.GetMessageAvailableReactions> {
+            TdApi.AvailableReactions().apply {
+                topReactions = emptyArray()
+                popularReactions = arrayOf(
+                    TdApi.AvailableReaction(TdApi.ReactionTypeEmoji("🦄"), true),
+                )
+            }
+        }
+        assertEquals(
+            TelegramClient.DEFAULT_TELEGRAM_REACTIONS,
+            client.getAvailableReactions(chatId = 555L, messageId = 11L),
+        )
+
+        // TDLib error falls back cleanly without throwing
+        fakeRaw.registerHandler<TdApi.GetMessageAvailableReactions> {
+            TdApi.Error(400, "MESSAGE_ID_INVALID")
+        }
+        assertEquals(
+            TelegramClient.DEFAULT_TELEGRAM_REACTIONS,
+            client.getAvailableReactions(chatId = 555L, messageId = 12L),
+        )
     }
 
     @Test

@@ -60,6 +60,7 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.tgspamshield.ShieldApplication
 import com.tgspamshield.data.telegram.ConnectionState
+import com.tgspamshield.data.telegram.normalizeTelegramReactionEmoji
 import com.tgspamshield.domain.messaging.MessageSource
 import com.tgspamshield.service.BatteryOptimizationHelper
 import com.tgspamshield.sms.DefaultSmsRoleHelper
@@ -164,7 +165,7 @@ fun SettingsRoute(
     )
 }
 
-private val DEFAULT_REACTION_EMOJIS = listOf("❤️", "👍", "😂", "🔥", "😮", "👏", "🙏")
+private val DEFAULT_REACTION_EMOJIS = listOf("❤️", "👍", "🔥", "🎉", "😁", "😱", "👎", "🙏")
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -268,7 +269,8 @@ fun SettingsContent(
             ) {
                 DEFAULT_REACTION_EMOJIS.forEach { emoji ->
                     FilterChip(
-                        selected = uiState.settings.defaultReactionEmoji == emoji,
+                        selected = normalizeTelegramReactionEmoji(uiState.settings.defaultReactionEmoji) ==
+                            normalizeTelegramReactionEmoji(emoji),
                         onClick = { onDefaultReactionEmojiChange(emoji) },
                         label = {
                             Text(

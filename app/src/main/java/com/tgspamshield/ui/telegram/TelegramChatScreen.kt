@@ -56,6 +56,8 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -84,6 +86,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.tgspamshield.data.telegram.TelegramClient
 import com.tgspamshield.domain.messaging.TelegramChatKind
 import com.tgspamshield.domain.messaging.TelegramChatMessage
 import com.tgspamshield.domain.messaging.TelegramMediaInfo
@@ -104,7 +107,7 @@ import java.util.Locale
 private val TG_MESSAGE_TIMESTAMP_FORMATTER: DateTimeFormatter =
     DateTimeFormatter.ofPattern("HH:mm", Locale.getDefault())
 
-private val QUICK_REACTION_EMOJIS = listOf("❤️", "👍", "😂", "🔥", "😮", "👏")
+private val QUICK_REACTION_EMOJIS = TelegramClient.DEFAULT_TELEGRAM_REACTIONS
 
 @Composable
 fun TelegramChatRoute(
@@ -146,6 +149,7 @@ fun TelegramChatRoute(
         onDraftChange = viewModel::onDraftChange,
         onSend = viewModel::sendMessage,
         onDismissError = viewModel::dismissError,
+        onDismissStatusMessage = viewModel::dismissStatusMessage,
         onRequestMediaDownload = viewModel::requestMediaDownload,
         onOpenLightbox = viewModel::openLightbox,
         onCloseLightbox = viewModel::closeLightbox,
@@ -185,6 +189,7 @@ fun TelegramChatContent(
     onDraftChange: (String) -> Unit,
     onSend: () -> Unit,
     onDismissError: () -> Unit,
+    onDismissStatusMessage: () -> Unit = {},
     onRequestMediaDownload: (Int) -> Unit = {},
     onOpenLightbox: (String) -> Unit = {},
     onCloseLightbox: () -> Unit = {},
@@ -210,6 +215,7 @@ fun TelegramChatContent(
     modifier: Modifier = Modifier,
 ) {
     val listState = rememberLazyListState()
+    val snackbarHostState = remember { SnackbarHostState() }
     val clipboardManager = LocalClipboardManager.current
     val isMultiSelectMode = uiState.selectedMessageIds.isNotEmpty()
     val selectedMessages = remember(uiState.messages, uiState.selectedMessageIds) {
@@ -222,6 +228,14 @@ fun TelegramChatContent(
     LaunchedEffect(uiState.messages.size) {
         if (uiState.messages.isNotEmpty()) {
             listState.animateScrollToItem(uiState.messages.lastIndex)
+        }
+    }
+
+    LaunchedEffect(uiState.statusMessage) {
+        val status = uiState.statusMessage
+        if (!status.isNullOrBlank()) {
+            snackbarHostState.showSnackbar(status)
+            onDismissStatusMessage()
         }
     }
 
@@ -246,6 +260,7 @@ fun TelegramChatContent(
     if (actionMenuMessage != null) {
         MessageActionDialog(
             message = actionMenuMessage,
+            quickReactionEmojis = uiState.availableReactions.ifEmpty { QUICK_REACTION_EMOJIS },
             allowReply = uiState.kind != TelegramChatKind.CHANNEL,
             onToggleReaction = onToggleReaction,
             onReply = onStartReply,
@@ -281,6 +296,7 @@ fun TelegramChatContent(
 
     Scaffold(
         modifier = modifier.fillMaxSize(),
+        snackbarHost = { SnackbarHost(hostState = snackbarHostState) },
         topBar = {
             if (isMultiSelectMode) {
                 TopAppBar(
@@ -1236,6 +1252,7 @@ private fun PhotoLightboxDialog(
 @Composable
 private fun MessageActionDialog(
     message: TelegramChatMessage,
+    quickReactionEmojis: List<String>,
     allowReply: Boolean,
     onToggleReaction: (TelegramChatMessage, String) -> Unit,
     onReply: (TelegramChatMessage) -> Unit,
@@ -1264,7 +1281,7 @@ private fun MessageActionDialog(
                     horizontalArrangement = Arrangement.spacedBy(6.dp),
                     verticalArrangement = Arrangement.spacedBy(6.dp),
                 ) {
-                    QUICK_REACTION_EMOJIS.forEach { emoji ->
+                    quickReactionEmojis.forEach { emoji ->
                         Surface(
                             color = MaterialTheme.colorScheme.surfaceVariant,
                             shape = CircleShape,
