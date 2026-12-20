@@ -9,6 +9,7 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
@@ -33,14 +34,20 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.ExitToApp
 import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
@@ -65,10 +72,12 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -82,6 +91,8 @@ import com.tgspamshield.domain.messaging.TelegramMediaKind
 import com.tgspamshield.ui.common.ChatDateDivider
 import com.tgspamshield.ui.common.ConversationAvatar
 import com.tgspamshield.ui.common.FloatingComposerBar
+import com.tgspamshield.ui.common.LinkifiedMessageText
+import com.tgspamshield.ui.common.TelegramLinkPreviewCard
 import com.tgspamshield.ui.common.formatChatDateDivider
 import com.tgspamshield.ui.common.modernBubbleShape
 import kotlinx.coroutines.launch
@@ -93,7 +104,7 @@ import java.util.Locale
 private val TG_MESSAGE_TIMESTAMP_FORMATTER: DateTimeFormatter =
     DateTimeFormatter.ofPattern("HH:mm", Locale.getDefault())
 
-private val QUICK_REACTION_EMOJIS = listOf("👍", "❤️", "😂", "🔥", "😮")
+private val QUICK_REACTION_EMOJIS = listOf("❤️", "👍", "😂", "🔥", "😮", "👏")
 
 @Composable
 fun TelegramChatRoute(
@@ -149,6 +160,18 @@ fun TelegramChatRoute(
             )
         },
         onClearPendingPhoto = viewModel::clearPendingPhoto,
+        onDoubleTapMessage = viewModel::applyDefaultReaction,
+        onEnterSelectionMode = viewModel::enterSelectionMode,
+        onToggleMessageSelection = viewModel::toggleMessageSelection,
+        onClearSelection = viewModel::clearSelection,
+        onStartEdit = viewModel::startEdit,
+        onCancelEdit = viewModel::cancelEdit,
+        onRequestForward = viewModel::requestForward,
+        onConfirmForward = viewModel::confirmForward,
+        onDismissForwardPicker = viewModel::dismissForwardPicker,
+        onRequestDelete = viewModel::requestDelete,
+        onConfirmDelete = viewModel::confirmDelete,
+        onDismissDeleteDialog = viewModel::dismissDeleteDialog,
         modifier = modifier,
     )
 }
@@ -172,9 +195,29 @@ fun TelegramChatContent(
     onToggleReaction: (TelegramChatMessage, String) -> Unit = { _, _ -> },
     onPickPhoto: () -> Unit = {},
     onClearPendingPhoto: () -> Unit = {},
+    onDoubleTapMessage: (TelegramChatMessage) -> Unit = {},
+    onEnterSelectionMode: (Long) -> Unit = {},
+    onToggleMessageSelection: (Long) -> Unit = {},
+    onClearSelection: () -> Unit = {},
+    onStartEdit: (TelegramChatMessage) -> Unit = {},
+    onCancelEdit: () -> Unit = {},
+    onRequestForward: (List<Long>) -> Unit = {},
+    onConfirmForward: (Long) -> Unit = {},
+    onDismissForwardPicker: () -> Unit = {},
+    onRequestDelete: (List<Long>) -> Unit = {},
+    onConfirmDelete: (Boolean) -> Unit = {},
+    onDismissDeleteDialog: () -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     val listState = rememberLazyListState()
+    val clipboardManager = LocalClipboardManager.current
+    val isMultiSelectMode = uiState.selectedMessageIds.isNotEmpty()
+    val selectedMessages = remember(uiState.messages, uiState.selectedMessageIds) {
+        uiState.messages.filter { it.id in uiState.selectedMessageIds }
+    }
+    val selectedIds = remember(selectedMessages) {
+        selectedMessages.map { it.id }
+    }
 
     LaunchedEffect(uiState.messages.size) {
         if (uiState.messages.isNotEmpty()) {
@@ -206,53 +249,129 @@ fun TelegramChatContent(
             allowReply = uiState.kind != TelegramChatKind.CHANNEL,
             onToggleReaction = onToggleReaction,
             onReply = onStartReply,
+            onCopy = { msg ->
+                clipboardManager.setText(AnnotatedString(msg.text))
+                onCloseMessageActions()
+            },
+            onForward = { msg -> onRequestForward(listOf(msg.id)) },
+            onEdit = onStartEdit,
+            onDelete = { msg -> onRequestDelete(listOf(msg.id)) },
+            onSelect = { msg -> onEnterSelectionMode(msg.id) },
             onDismiss = onCloseMessageActions,
+        )
+    }
+
+    if (uiState.pendingDeleteMessageIds.isNotEmpty()) {
+        DeleteMessageDialog(
+            count = uiState.pendingDeleteMessageIds.size,
+            canDeleteForAll = uiState.canDeletePendingForAll,
+            onConfirmDelete = onConfirmDelete,
+            onDismiss = onDismissDeleteDialog,
+        )
+    }
+
+    if (uiState.showForwardPickerForIds.isNotEmpty()) {
+        ForwardChatPickerDialog(
+            targets = uiState.forwardTargets,
+            downloadedPaths = uiState.downloadedPaths,
+            onSelectTarget = onConfirmForward,
+            onDismiss = onDismissForwardPicker,
         )
     }
 
     Scaffold(
         modifier = modifier.fillMaxSize(),
         topBar = {
-            TopAppBar(
-                title = {
-                    Column {
-                        Text(
-                            text = headerTitle,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                        )
-                        Text(
-                            text = kindSubtitle,
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                        )
-                    }
-                },
-                navigationIcon = {
-                    IconButton(
-                        onClick = onBack,
-                        modifier = Modifier.testTag("btn_tg_chat_back"),
-                    ) {
-                        Icon(
-                            imageVector = Icons.AutoMirrored.Filled.ArrowBack,
-                            contentDescription = "Back",
-                        )
-                    }
-                },
-                actions = {
-                    IconButton(
-                        onClick = onOpenInTelegram,
-                        modifier = Modifier.testTag("btn_open_in_telegram"),
-                    ) {
-                        Icon(
-                            imageVector = Icons.AutoMirrored.Filled.ExitToApp,
-                            contentDescription = "Open in Telegram",
-                        )
-                    }
-                },
-            )
+            if (isMultiSelectMode) {
+                TopAppBar(
+                    modifier = Modifier.testTag("tg_chat_multiselect_bar"),
+                    navigationIcon = {
+                        IconButton(
+                            onClick = onClearSelection,
+                            modifier = Modifier.testTag("btn_tg_multiselect_close"),
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.Close,
+                                contentDescription = "Clear selection",
+                            )
+                        }
+                    },
+                    title = { Text("${uiState.selectedMessageIds.size} Selected") },
+                    actions = {
+                        TextButton(
+                            onClick = {
+                                val joined = selectedMessages
+                                    .map { it.text.trim() }
+                                    .filter { it.isNotEmpty() }
+                                    .joinToString("\n")
+                                if (joined.isNotEmpty()) {
+                                    clipboardManager.setText(AnnotatedString(joined))
+                                }
+                                onClearSelection()
+                            },
+                            modifier = Modifier.testTag("btn_tg_multiselect_copy"),
+                        ) {
+                            Text("Copy")
+                        }
+                        TextButton(
+                            onClick = { onRequestForward(selectedIds) },
+                            modifier = Modifier.testTag("btn_tg_multiselect_forward"),
+                        ) {
+                            Text("Forward")
+                        }
+                        IconButton(
+                            onClick = { onRequestDelete(selectedIds) },
+                            modifier = Modifier.testTag("btn_tg_multiselect_delete"),
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.Delete,
+                                contentDescription = "Delete selected",
+                            )
+                        }
+                    },
+                )
+            } else {
+                TopAppBar(
+                    title = {
+                        Column {
+                            Text(
+                                text = headerTitle,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                            Text(
+                                text = kindSubtitle,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+                    },
+                    navigationIcon = {
+                        IconButton(
+                            onClick = onBack,
+                            modifier = Modifier.testTag("btn_tg_chat_back"),
+                        ) {
+                            Icon(
+                                imageVector = Icons.AutoMirrored.Filled.ArrowBack,
+                                contentDescription = "Back",
+                            )
+                        }
+                    },
+                    actions = {
+                        IconButton(
+                            onClick = onOpenInTelegram,
+                            modifier = Modifier.testTag("btn_open_in_telegram"),
+                        ) {
+                            Icon(
+                                imageVector = Icons.AutoMirrored.Filled.ExitToApp,
+                                contentDescription = "Open in Telegram",
+                            )
+                        }
+                    },
+                )
+            }
         },
     ) { innerPadding ->
         Column(
@@ -349,9 +468,14 @@ fun TelegramChatContent(
                                         showSenderAvatarColumn = showSenderNameInBubbles && !message.isOutgoing,
                                         showSenderAvatar = showSenderNameInBubbles && !message.isOutgoing && !isGroupedWithPrevious,
                                         downloadedPaths = uiState.downloadedPaths,
+                                        isMultiSelectMode = isMultiSelectMode,
+                                        isSelected = message.id in uiState.selectedMessageIds,
                                         onRequestMediaDownload = onRequestMediaDownload,
                                         onOpenLightbox = onOpenLightbox,
                                         onOpenMessageActions = onOpenMessageActions,
+                                        onDoubleTapMessage = onDoubleTapMessage,
+                                        onEnterSelectionMode = onEnterSelectionMode,
+                                        onToggleSelection = onToggleMessageSelection,
                                         onToggleReaction = onToggleReaction,
                                         modifier = Modifier.padding(
                                             top = if (isGroupedWithPrevious) 2.dp else 8.dp,
@@ -364,7 +488,43 @@ fun TelegramChatContent(
                 }
             }
 
-            if (uiState.kind == TelegramChatKind.CHANNEL) {
+            if (isMultiSelectMode) {
+                HorizontalDivider()
+                Surface(
+                    tonalElevation = 2.dp,
+                    color = MaterialTheme.colorScheme.surfaceContainer,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("tg_multiselect_bottom_bar"),
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 16.dp, vertical = 10.dp),
+                        horizontalArrangement = Arrangement.spacedBy(12.dp, Alignment.End),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        if (selectedMessages.size == 1 && uiState.kind != TelegramChatKind.CHANNEL) {
+                            val selectedMsg = selectedMessages.first()
+                            TextButton(
+                                onClick = {
+                                    onClearSelection()
+                                    onStartReply(selectedMsg)
+                                },
+                                modifier = Modifier.testTag("btn_tg_multiselect_reply"),
+                            ) {
+                                Text("Reply")
+                            }
+                        }
+                        Button(
+                            onClick = { onRequestForward(selectedIds) },
+                            modifier = Modifier.testTag("btn_tg_multiselect_bottom_forward"),
+                        ) {
+                            Text("Forward")
+                        }
+                    }
+                }
+            } else if (uiState.kind == TelegramChatKind.CHANNEL) {
                 HorizontalDivider()
                 Surface(
                     color = MaterialTheme.colorScheme.surfaceVariant,
@@ -380,6 +540,59 @@ fun TelegramChatContent(
                     )
                 }
             } else {
+                val editingMessage = uiState.editingMessage
+                if (editingMessage != null) {
+                    HorizontalDivider()
+                    Surface(
+                        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.7f),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("edit_composer_banner"),
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(start = 16.dp, end = 8.dp, top = 6.dp, bottom = 6.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .width(3.dp)
+                                    .height(32.dp)
+                                    .background(MaterialTheme.colorScheme.primary),
+                            )
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = "Editing message",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = MaterialTheme.colorScheme.primary,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                                Text(
+                                    text = editingMessage.text.ifBlank { "[Media]" },
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                            }
+                            IconButton(
+                                onClick = onCancelEdit,
+                                modifier = Modifier.testTag("btn_cancel_edit"),
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.Close,
+                                    contentDescription = "Cancel edit",
+                                )
+                            }
+                        }
+                    }
+                    HorizontalDivider()
+                }
+
                 val replyingTo = uiState.replyingTo
                 if (replyingTo != null) {
                     HorizontalDivider()
@@ -498,21 +711,29 @@ fun TelegramChatContent(
                 FloatingComposerBar(
                     draft = uiState.draft,
                     onDraftChange = onDraftChange,
-                    placeholder = if (pendingPhotoPath != null) "Caption" else "Message",
+                    placeholder = when {
+                        editingMessage != null -> "Edit message"
+                        pendingPhotoPath != null -> "Caption"
+                        else -> "Message"
+                    },
                     sendEnabled = (uiState.draft.isNotBlank() || pendingPhotoPath != null) && !uiState.isSending,
                     onSend = onSend,
                     inputTestTag = "input_tg_message",
                     sendButtonTestTag = "btn_tg_send",
-                    leadingAction = {
-                        IconButton(
-                            onClick = onPickPhoto,
-                            modifier = Modifier.testTag("btn_attach_photo"),
-                        ) {
-                            Icon(
-                                imageVector = Icons.Default.Add,
-                                contentDescription = "Attach photo",
-                            )
+                    leadingAction = if (editingMessage == null) {
+                        {
+                            IconButton(
+                                onClick = onPickPhoto,
+                                modifier = Modifier.testTag("btn_attach_photo"),
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.Add,
+                                    contentDescription = "Attach photo",
+                                )
+                            }
                         }
+                    } else {
+                        null
                     },
                 )
             }
@@ -528,12 +749,18 @@ private fun TelegramMessageBubble(
     showSenderAvatarColumn: Boolean,
     showSenderAvatar: Boolean,
     downloadedPaths: Map<Int, String>,
+    isMultiSelectMode: Boolean,
+    isSelected: Boolean,
     onRequestMediaDownload: (Int) -> Unit,
     onOpenLightbox: (String) -> Unit,
     onOpenMessageActions: (TelegramChatMessage) -> Unit,
+    onDoubleTapMessage: (TelegramChatMessage) -> Unit,
+    onEnterSelectionMode: (Long) -> Unit,
+    onToggleSelection: (Long) -> Unit,
     onToggleReaction: (TelegramChatMessage, String) -> Unit,
     modifier: Modifier = Modifier,
 ) {
+    val uriHandler = LocalUriHandler.current
     val isIncoming = !message.isOutgoing
     val alignment = if (isIncoming) Alignment.Start else Alignment.End
     val bubbleShape = modernBubbleShape(isOutgoing = message.isOutgoing)
@@ -568,8 +795,25 @@ private fun TelegramMessageBubble(
                 .widthIn(max = 300.dp)
                 .background(color = containerColor, shape = bubbleShape)
                 .combinedClickable(
-                    onClick = { onOpenMessageActions(message) },
-                    onLongClick = { onOpenMessageActions(message) },
+                    onClick = {
+                        if (isMultiSelectMode) {
+                            onToggleSelection(message.id)
+                        } else {
+                            onOpenMessageActions(message)
+                        }
+                    },
+                    onDoubleClick = if (isMultiSelectMode) {
+                        null
+                    } else {
+                        { onDoubleTapMessage(message) }
+                    },
+                    onLongClick = {
+                        if (isMultiSelectMode) {
+                            onToggleSelection(message.id)
+                        } else {
+                            onEnterSelectionMode(message.id)
+                        }
+                    },
                 ),
         ) {
             CompositionLocalProvider(LocalContentColor provides contentColor) {
@@ -660,7 +904,13 @@ private fun TelegramMessageBubble(
                                         .fillMaxWidth()
                                         .heightIn(max = 220.dp)
                                         .clip(RoundedCornerShape(12.dp))
-                                        .clickable { onOpenLightbox(effectivePath) }
+                                        .clickable {
+                                            if (isMultiSelectMode) {
+                                                onToggleSelection(message.id)
+                                            } else {
+                                                onOpenLightbox(effectivePath)
+                                            }
+                                        }
                                         .testTag("media_photo_${message.id}"),
                                 )
                             } else {
@@ -683,8 +933,9 @@ private fun TelegramMessageBubble(
 
                         val caption = message.text.trim()
                         if (caption.isNotEmpty() && caption != "[Photo]" && caption != "[Media]") {
-                            Text(
+                            LinkifiedMessageText(
                                 text = caption,
+                                color = contentColor,
                                 style = MaterialTheme.typography.bodyMedium,
                             )
                         }
@@ -736,8 +987,9 @@ private fun TelegramMessageBubble(
                         val caption = message.text.trim()
                         val isBracketedLabel = caption.startsWith("[") && caption.endsWith("]")
                         if (caption.isNotEmpty() && !isBracketedLabel) {
-                            Text(
+                            LinkifiedMessageText(
                                 text = caption,
+                                color = contentColor,
                                 style = MaterialTheme.typography.bodyMedium,
                             )
                         }
@@ -760,20 +1012,34 @@ private fun TelegramMessageBubble(
                             )
                         }
                         if (trimmedText.isNotEmpty() && !isBracketedLabel) {
-                            Text(
+                            LinkifiedMessageText(
                                 text = trimmedText,
+                                color = contentColor,
                                 style = MaterialTheme.typography.bodyMedium,
                             )
                         }
                     }
 
                     else -> {
-                        Text(
+                        LinkifiedMessageText(
                             text = message.text,
+                            color = contentColor,
                             style = MaterialTheme.typography.bodyMedium,
                         )
                     }
                 }
+
+                    val preview = message.linkPreview
+                    if (preview != null) {
+                        val thumbnailPath = preview.thumbnailLocalPath?.takeIf { it.isNotBlank() }
+                            ?: preview.thumbnailFileId?.let { downloadedPaths[it] }
+                        TelegramLinkPreviewCard(
+                            preview = preview,
+                            thumbnailPath = thumbnailPath,
+                            onOpenUrl = { url -> runCatching { uriHandler.openUri(url) } },
+                            modifier = Modifier.fillMaxWidth(),
+                        )
+                    }
 
                     if (message.timestampEpochMs > 0L) {
                         Text(
@@ -835,35 +1101,74 @@ private fun TelegramMessageBubble(
         }
     }
 
-    if (showSenderAvatarColumn) {
-        val resolvedSenderAvatarPath = message.senderAvatarLocalPath?.takeIf { it.isNotBlank() }
-            ?: message.senderAvatarFileId?.let { downloadedPaths[it] }
-        Row(
-            modifier = modifier
-                .fillMaxWidth()
-                .testTag("tg_message_${message.id}"),
-            verticalAlignment = Alignment.Top,
-        ) {
-            if (showSenderAvatar) {
-                ConversationAvatar(
-                    title = message.senderName,
-                    source = null,
-                    avatarLocalPath = resolvedSenderAvatarPath,
-                    size = 32.dp,
-                    modifier = Modifier.testTag("sender_avatar_${message.id}"),
-                )
-            } else {
-                Spacer(modifier = Modifier.width(32.dp))
+    val rowBackground = if (isMultiSelectMode && isSelected) {
+        MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.22f)
+    } else {
+        Color.Transparent
+    }
+    Row(
+        modifier = modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(12.dp))
+            .background(rowBackground)
+            .testTag("tg_message_${message.id}"),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        if (isMultiSelectMode) {
+            Box(
+                modifier = Modifier
+                    .padding(end = 10.dp)
+                    .size(22.dp)
+                    .clip(CircleShape)
+                    .then(
+                        if (isSelected) {
+                            Modifier.background(MaterialTheme.colorScheme.primary)
+                        } else {
+                            Modifier.border(
+                                width = 1.5.dp,
+                                color = MaterialTheme.colorScheme.outline,
+                                shape = CircleShape,
+                            )
+                        },
+                    )
+                    .clickable { onToggleSelection(message.id) }
+                    .testTag("select_indicator_${message.id}"),
+                contentAlignment = Alignment.Center,
+            ) {
+                if (isSelected) {
+                    Icon(
+                        imageVector = Icons.Default.Check,
+                        contentDescription = "Selected",
+                        tint = Color.White,
+                        modifier = Modifier.size(14.dp),
+                    )
+                }
             }
-            Spacer(modifier = Modifier.width(8.dp))
+        }
+        if (showSenderAvatarColumn) {
+            val resolvedSenderAvatarPath = message.senderAvatarLocalPath?.takeIf { it.isNotBlank() }
+                ?: message.senderAvatarFileId?.let { downloadedPaths[it] }
+            Row(
+                modifier = Modifier.weight(1f),
+                verticalAlignment = Alignment.Top,
+            ) {
+                if (showSenderAvatar) {
+                    ConversationAvatar(
+                        title = message.senderName,
+                        source = null,
+                        avatarLocalPath = resolvedSenderAvatarPath,
+                        size = 32.dp,
+                        modifier = Modifier.testTag("sender_avatar_${message.id}"),
+                    )
+                } else {
+                    Spacer(modifier = Modifier.width(32.dp))
+                }
+                Spacer(modifier = Modifier.width(8.dp))
+                bubbleColumn(Modifier.weight(1f))
+            }
+        } else {
             bubbleColumn(Modifier.weight(1f))
         }
-    } else {
-        bubbleColumn(
-            modifier
-                .fillMaxWidth()
-                .testTag("tg_message_${message.id}"),
-        )
     }
 }
 
@@ -934,54 +1239,252 @@ private fun MessageActionDialog(
     allowReply: Boolean,
     onToggleReaction: (TelegramChatMessage, String) -> Unit,
     onReply: (TelegramChatMessage) -> Unit,
+    onCopy: (TelegramChatMessage) -> Unit,
+    onForward: (TelegramChatMessage) -> Unit,
+    onEdit: (TelegramChatMessage) -> Unit,
+    onDelete: (TelegramChatMessage) -> Unit,
+    onSelect: (TelegramChatMessage) -> Unit,
     onDismiss: () -> Unit,
 ) {
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        modifier = Modifier.testTag("message_action_dialog"),
-        title = {
-            Text(
-                text = message.senderName.ifBlank { "Message" },
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
-        },
-        text = {
-            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+    Dialog(onDismissRequest = onDismiss) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .testTag("message_action_dialog"),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+        ) {
+            Surface(
+                shape = RoundedCornerShape(28.dp),
+                tonalElevation = 6.dp,
+                color = MaterialTheme.colorScheme.surfaceContainerHigh,
+            ) {
                 FlowRow(
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp),
                 ) {
                     QUICK_REACTION_EMOJIS.forEach { emoji ->
                         Surface(
                             color = MaterialTheme.colorScheme.surfaceVariant,
-                            shape = RoundedCornerShape(16.dp),
+                            shape = CircleShape,
                             modifier = Modifier
-                                .clip(RoundedCornerShape(16.dp))
+                                .clip(CircleShape)
                                 .clickable { onToggleReaction(message, emoji) }
                                 .testTag("quick_react_$emoji"),
                         ) {
                             Text(
                                 text = emoji,
                                 style = MaterialTheme.typography.titleMedium,
-                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp),
                             )
                         }
                     }
                 }
-                if (allowReply) {
+            }
+
+            Surface(
+                shape = RoundedCornerShape(20.dp),
+                tonalElevation = 6.dp,
+                color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                Column(
+                    modifier = Modifier
+                        .padding(vertical = 8.dp)
+                        .verticalScroll(rememberScrollState()),
+                ) {
+                    if (allowReply) {
+                        MessageActionMenuItem(
+                            label = "Reply",
+                            onClick = { onReply(message) },
+                            testTag = "btn_reply_message",
+                        )
+                    }
+                    MessageActionMenuItem(
+                        label = "Copy",
+                        onClick = { onCopy(message) },
+                        testTag = "btn_copy_message",
+                    )
+                    MessageActionMenuItem(
+                        label = "Forward",
+                        onClick = { onForward(message) },
+                        testTag = "btn_forward_message",
+                    )
+                    if (allowReply && (message.canBeEdited || (message.isOutgoing && message.media == null))) {
+                        MessageActionMenuItem(
+                            label = "Edit",
+                            onClick = { onEdit(message) },
+                            testTag = "btn_edit_message",
+                        )
+                    }
+                    MessageActionMenuItem(
+                        label = "Select",
+                        onClick = { onSelect(message) },
+                        testTag = "btn_select_message",
+                    )
+                    MessageActionMenuItem(
+                        label = "Delete",
+                        onClick = { onDelete(message) },
+                        textColor = MaterialTheme.colorScheme.error,
+                        testTag = "btn_delete_message",
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun MessageActionMenuItem(
+    label: String,
+    onClick: () -> Unit,
+    testTag: String,
+    textColor: Color = MaterialTheme.colorScheme.onSurface,
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clickable(onClick = onClick)
+            .padding(horizontal = 20.dp, vertical = 12.dp)
+            .testTag(testTag),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(
+            text = label,
+            style = MaterialTheme.typography.bodyLarge,
+            color = textColor,
+        )
+    }
+}
+
+@Composable
+private fun DeleteMessageDialog(
+    count: Int,
+    canDeleteForAll: Boolean,
+    onConfirmDelete: (Boolean) -> Unit,
+    onDismiss: () -> Unit,
+) {
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        modifier = Modifier.testTag("tg_delete_message_dialog"),
+        title = {
+            Text(if (count == 1) "Delete message?" else "Delete $count messages?")
+        },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Text(
+                    text = if (count == 1) {
+                        "Choose how you want to delete this message."
+                    } else {
+                        "Choose how you want to delete these $count messages."
+                    },
+                    style = MaterialTheme.typography.bodyMedium,
+                )
+                if (canDeleteForAll) {
                     TextButton(
-                        onClick = { onReply(message) },
-                        modifier = Modifier.testTag("btn_reply_message"),
+                        onClick = { onConfirmDelete(true) },
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("btn_delete_for_everyone"),
                     ) {
-                        Text("Reply")
+                        Text(
+                            text = "Delete for everyone",
+                            color = MaterialTheme.colorScheme.error,
+                        )
+                    }
+                }
+                TextButton(
+                    onClick = { onConfirmDelete(false) },
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("btn_delete_for_me"),
+                ) {
+                    Text(
+                        text = "Delete for me",
+                        color = MaterialTheme.colorScheme.error,
+                    )
+                }
+            }
+        },
+        confirmButton = {},
+        dismissButton = {
+            TextButton(
+                onClick = onDismiss,
+                modifier = Modifier.testTag("btn_cancel_delete"),
+            ) {
+                Text("Cancel")
+            }
+        },
+    )
+}
+
+@Composable
+private fun ForwardChatPickerDialog(
+    targets: List<com.tgspamshield.domain.messaging.TelegramChatSummary>,
+    downloadedPaths: Map<Int, String>,
+    onSelectTarget: (Long) -> Unit,
+    onDismiss: () -> Unit,
+) {
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        modifier = Modifier.testTag("forward_chat_picker_dialog"),
+        title = { Text("Forward to...") },
+        text = {
+            if (targets.isEmpty()) {
+                Text(
+                    text = "No chats available.",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            } else {
+                LazyColumn(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(max = 360.dp),
+                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                ) {
+                    itemsIndexed(
+                        items = targets,
+                        key = { index, chat -> "${chat.chatId}_$index" },
+                    ) { _, chat ->
+                        val avatarPath = chat.avatarLocalPath?.takeIf { it.isNotBlank() }
+                            ?: chat.avatarFileId?.let { downloadedPaths[it] }
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(10.dp))
+                                .clickable { onSelectTarget(chat.chatId) }
+                                .padding(horizontal = 8.dp, vertical = 10.dp)
+                                .testTag("forward_target_${chat.chatId}"),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(12.dp),
+                        ) {
+                            ConversationAvatar(
+                                title = chat.title.ifBlank { "Telegram Chat" },
+                                source = null,
+                                avatarLocalPath = avatarPath,
+                                size = 36.dp,
+                            )
+                            Text(
+                                text = chat.title.ifBlank { "Telegram Chat" },
+                                style = MaterialTheme.typography.bodyLarge,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.weight(1f),
+                            )
+                        }
                     }
                 }
             }
         },
-        confirmButton = {
-            TextButton(onClick = onDismiss) {
-                Text("Close")
+        confirmButton = {},
+        dismissButton = {
+            TextButton(
+                onClick = onDismiss,
+                modifier = Modifier.testTag("btn_cancel_forward"),
+            ) {
+                Text("Cancel")
             }
         },
     )

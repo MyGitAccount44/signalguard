@@ -199,6 +199,14 @@ class SettingsViewModel(
         }
     }
 
+    fun setDefaultReactionEmoji(emoji: String) {
+        viewModelScope.launch {
+            runSettingsAction {
+                settingsRepository.setDefaultReactionEmoji(emoji)
+            }
+        }
+    }
+
     fun enableContactsOnlyInvitePrivacy() {
         if (localState.value.isUpdatingInvitePrivacy) return
         viewModelScope.launch {

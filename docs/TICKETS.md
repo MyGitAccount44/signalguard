@@ -37,6 +37,7 @@
 | M18: Modernized Messaging UI & Midnight Cyber Theme Polish (v0.5.0) | `milestone-18-modern-ui` | PR Open | Pending Lead | Pending |
 | M19: Phase 4A Core — Caching, Full History Pagination, Avatars, Link Previews & Mutations | `milestone-19-p4-core` | PR Open | Pending Lead | Pending |
 | M20: Phase 4B UI — Channel Icons, Real Avatars, Instant Cached Inbox, Multi-Select & Compose FABs | `milestone-20-p4-inbox` | PR Open | Pending Lead | Pending |
+| M21: Phase 4C Final — Rich Chat Actions, Multi-Select, Double-Tap Reaction & Link Previews (v0.6.0) | `milestone-21-p4-chat` | PR Open | Pending Lead | Pending |
 
 ## Ticket Board
 | ID | GH Issue / PR | Milestone | Tier | Role | Summary | Status |
@@ -95,6 +96,10 @@
 | `T-2002` | `#214` / `PR #218` | M20 | `flash` | `dev_worker` | Telegram instant cached inbox, avatars, multi-select, compose FAB & group sender avatars | Merged (`PR #218`) |
 | `T-2003` | `#215` / `PR #219` | M20 | `flash` | `dev_worker` | SMS & Unified instant cached inboxes, multi-select, compose FAB & `ShieldApp` nav icons | Merged (`PR #219`) |
 | `T-2004` | `#216` / `Pending` | M20 | `flash` | `qa_worker` | Expand M20 Robolectric Compose UI tests, update `ChannelIconBadge` assertions, update `TICKETS.md`, domain/PII audit & Gradle QA | Pending |
+| `T-2101` | `#222` / `PR #226` | M21 | `flash` | `dev_worker` | `LinkifiedMessageText`, `TelegramLinkPreviewCard`, `MessagingComponentsTest` & `v0.6.0` (`versionCode=8`) bump | Merged (`PR #226`) |
+| `T-2102` | `#223` / `PR #228` | M21 | `flash` | `dev_worker` | Telegram chat single-tap actions, edit/delete/forward, multi-select, double-tap reaction & link previews | Merged (`PR #228`) |
+| `T-2103` | `#224` / `PR #227` | M21 | `flash` | `dev_worker` | SMS message actions, multi-select, double-tap reaction, linkified URLs & Global double-tap emoji setting | Merged (`PR #227`) |
+| `T-2104` | `#225` / `Pending` | M21 | `flash` | `qa_worker` | Expand M21 Robolectric Compose UI tests (+7 UI tests), fix `BUG-2101` (`SmsMessageBubble` `Surface+clip` long-press), update `TICKETS.md`, domain/PII audit & full Gradle QA | Pending |
 
 ## Bug Tracker (`BUG-*` synced with GitHub Issues)
 | Bug ID | GH Issue | Milestone | Found By | Summary | Status |
@@ -115,3 +120,4 @@
 | `BUG-1601` | `#180` | M16 | `qa_worker` (`T-1604`) | 3 `produceState` bitmap loaders in `TelegramChatScreen.kt` triggered `ProduceStateDoesNotAssignValue` lint & risked stale state on key change; replaced with `remember(path) { mutableStateOf(...) }` + `LaunchedEffect(path)` | Closed (`PR #181`) |
 | `BUG-1801` | `#199` | M18 | `qa_worker` (`T-1804`) | `Surface(shape=modernBubbleShape)+clip` in `TelegramMessageBubble` dropped pointer hit-testing on inline photo after resize; replaced with `Box+background+CompositionLocalProvider` | Closed (`PR #200`) |
 | `BUG-1901` | `#210` | M19 | `dev_worker` (`T-1903`) | `SettingsStore.kt` missing `KEY_DEFAULT_REACTION_EMOJI` and `KEY_MUTED_SMS_THREAD_IDS` companion keys | Fixed in `T-1904` |
+| `BUG-2101` | `—` | M21 | `qa_worker` (`T-2104`) | `Surface(shape=bubbleShape)+clip` in `SmsMessageBubble` (`SmsThreadScreen.kt`) dropped `combinedClickable` long-press hit-testing; replaced with `Box+background+CompositionLocalProvider` | Fixed in `T-2104` |

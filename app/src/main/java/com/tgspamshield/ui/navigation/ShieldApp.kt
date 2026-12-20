@@ -444,6 +444,7 @@ private fun MainShell(
                         title = title,
                         kind = kind,
                         peerUserId = peerUserId,
+                        settingsRepository = container.settingsRepository,
                     ),
                 )
                 TelegramChatRoute(
@@ -479,6 +480,7 @@ private fun MainShell(
                         initialThreadId = threadId,
                         initialAddress = address,
                         initialDraft = draft,
+                        settingsRepository = container.settingsRepository,
                     ),
                 )
                 SmsThreadRoute(
