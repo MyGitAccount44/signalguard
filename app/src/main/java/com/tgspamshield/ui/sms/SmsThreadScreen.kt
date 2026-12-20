@@ -74,6 +74,7 @@ import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.window.DialogProperties
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
@@ -501,7 +502,10 @@ fun SmsThreadContent(
         var recipientAddress by remember(forwardText) { mutableStateOf("") }
         AlertDialog(
             onDismissRequest = onDismissForwardDialog,
-            modifier = Modifier.testTag("sms_forward_dialog"),
+            properties = DialogProperties(usePlatformDefaultWidth = false),
+            modifier = Modifier
+                .padding(horizontal = 20.dp)
+                .testTag("sms_forward_dialog"),
             title = { Text("Forward SMS") },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
