@@ -236,6 +236,8 @@ class SettingsStore(
         private val KEY_SMS_PROTECTION_ENABLED = booleanPreferencesKey("sms_protection_enabled")
         private val KEY_SMS_SKIP_SAVED_CONTACTS = booleanPreferencesKey("sms_skip_saved_contacts")
         private val KEY_UNIFIED_INBOX_ENABLED = booleanPreferencesKey("unified_inbox_enabled")
+        private val KEY_DEFAULT_REACTION_EMOJI = stringPreferencesKey("default_reaction_emoji")
+        private val KEY_MUTED_SMS_THREAD_IDS = stringSetPreferencesKey("muted_sms_thread_ids")
 
         private val dataStoreCache = ConcurrentHashMap<String, DataStore<Preferences>>()
 
