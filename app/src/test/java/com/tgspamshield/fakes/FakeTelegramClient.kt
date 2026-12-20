@@ -3,6 +3,7 @@ package com.tgspamshield.fakes
 import com.tgspamshield.data.telegram.AuthState
 import com.tgspamshield.data.telegram.ConnectionState
 import com.tgspamshield.data.telegram.TelegramClient
+import com.tgspamshield.domain.messaging.TelegramChatKind
 import com.tgspamshield.domain.messaging.TelegramChatMessage
 import com.tgspamshield.domain.messaging.TelegramChatSummary
 import com.tgspamshield.domain.messaging.TelegramMediaInfo
@@ -38,11 +39,13 @@ class FakeTelegramClient(
     val connectionStateFlow = MutableStateFlow(ConnectionState.CONNECTED)
     val incomingEventsFlow = MutableSharedFlow<IncomingEvent>(extraBufferCapacity = 64)
     val chatUpdatesFlow = MutableSharedFlow<Long>(extraBufferCapacity = 64)
+    val cachedChatsFlow = MutableStateFlow<List<TelegramChatSummary>>(emptyList())
 
     override val authState: StateFlow<AuthState> get() = authStateFlow
     override val connectionState: StateFlow<ConnectionState> get() = connectionStateFlow
     override val incomingEvents: Flow<IncomingEvent> get() = incomingEventsFlow
     override val chatUpdates: Flow<Long> get() = chatUpdatesFlow
+    override val cachedChats: StateFlow<List<TelegramChatSummary>> get() = cachedChatsFlow
 
     val callRecords: MutableList<CallRecord> = mutableListOf()
     val operations: MutableList<String> = mutableListOf()
@@ -61,6 +64,24 @@ class FakeTelegramClient(
         val currentlyChosen: Boolean,
     )
 
+    data class DeletedMessagesRecord(
+        val chatId: Long,
+        val messageIds: List<Long>,
+        val revoke: Boolean,
+    )
+
+    data class EditedMessageRecord(
+        val chatId: Long,
+        val messageId: Long,
+        val newText: String,
+    )
+
+    data class ForwardedMessagesRecord(
+        val fromChatId: Long,
+        val toChatId: Long,
+        val messageIds: List<Long>,
+    )
+
     val chats: MutableList<TelegramChatSummary> = mutableListOf()
     val messagesByChat: MutableMap<Long, MutableList<TelegramChatMessage>> = mutableMapOf()
     val sentMessages: MutableList<Pair<Long, String>> = mutableListOf()
@@ -70,6 +91,13 @@ class FakeTelegramClient(
     val downloadableFiles: MutableMap<Int, String> = mutableMapOf()
     val toggledReactions: MutableList<ToggledReactionRecord> = mutableListOf()
     val markedReadCalls: MutableList<Pair<Long, List<Long>>> = mutableListOf()
+    val deletedMessages: MutableList<DeletedMessagesRecord> = mutableListOf()
+    val editedMessages: MutableList<EditedMessageRecord> = mutableListOf()
+    val forwardedMessages: MutableList<ForwardedMessagesRecord> = mutableListOf()
+    val chatMutedCalls: MutableList<Pair<Long, Boolean>> = mutableListOf()
+    val chatArchivedCalls: MutableList<Pair<Long, Boolean>> = mutableListOf()
+    val createdPrivateChatUserIds: MutableList<Long> = mutableListOf()
+    val createdBasicGroupChats: MutableList<Pair<List<Long>, String>> = mutableListOf()
 
     val blockedUserIds: MutableList<Long> = mutableListOf()
     val unblockedUserIds: MutableList<Long> = mutableListOf()
@@ -176,13 +204,26 @@ class FakeTelegramClient(
 
     override suspend fun getChats(limit: Int): List<TelegramChatSummary> {
         record("getChats")
-        return chats
-            .sortedWith(
-                compareByDescending<TelegramChatSummary> { it.lastMessageEpochMs }
-                    .thenBy { it.chatId },
-            )
-            .take(limit)
+        val sorted = chats.sortedWith(
+            compareByDescending<TelegramChatSummary> { it.lastMessageEpochMs }
+                .thenBy { it.chatId },
+        )
+        cachedChatsFlow.value = sorted
+        return sorted.take(limit)
     }
+
+    private fun syncCachedChats() {
+        cachedChatsFlow.value = chats.sortedWith(
+            compareByDescending<TelegramChatSummary> { it.lastMessageEpochMs }
+                .thenBy { it.chatId },
+        )
+    }
+
+    private fun formatCurrentUserName(): String =
+        listOf(currentUser.firstName, currentUser.lastName)
+            .filter { it.isNotBlank() }
+            .joinToString(" ")
+            .ifBlank { currentUser.username?.let { "@$it" } ?: "User ${currentUser.id}" }
 
     override suspend fun getChatMessages(chatId: Long, limit: Int): List<TelegramChatMessage> {
         record("getChatMessages", chatId)
@@ -362,6 +403,152 @@ class FakeTelegramClient(
         record("markChatRead", chatId)
         markedReadCalls.add(chatId to messageIds.toList())
         chatUpdatesFlow.tryEmit(chatId)
+    }
+
+    override suspend fun deleteMessages(chatId: Long, messageIds: List<Long>, revoke: Boolean) {
+        record("deleteMessages", chatId)
+        if (messageIds.isEmpty()) return
+        deletedMessages.add(DeletedMessagesRecord(chatId, messageIds.toList(), revoke))
+        messagesByChat[chatId]?.removeAll { it.id in messageIds }
+        chatUpdatesFlow.tryEmit(chatId)
+    }
+
+    override suspend fun editTextMessage(
+        chatId: Long,
+        messageId: Long,
+        newText: String,
+    ): TelegramChatMessage {
+        record("editTextMessage", chatId)
+        editedMessages.add(EditedMessageRecord(chatId, messageId, newText))
+        val chatMessages = messagesByChat.getOrPut(chatId) { mutableListOf() }
+        val index = chatMessages.indexOfFirst { it.id == messageId }
+        val updated = if (index >= 0) {
+            chatMessages[index].copy(text = newText).also { chatMessages[index] = it }
+        } else {
+            val fallback = TelegramChatMessage(
+                id = messageId,
+                chatId = chatId,
+                senderName = formatCurrentUserName(),
+                senderUserId = currentUser.id,
+                text = newText,
+                timestampEpochMs = System.currentTimeMillis(),
+                isOutgoing = true,
+                canBeEdited = true,
+                canBeDeletedForAll = true,
+            )
+            chatMessages.add(fallback)
+            fallback
+        }
+        chatUpdatesFlow.tryEmit(chatId)
+        return updated
+    }
+
+    override suspend fun forwardMessages(
+        fromChatId: Long,
+        toChatId: Long,
+        messageIds: List<Long>,
+    ) {
+        record("forwardMessages", toChatId)
+        if (messageIds.isEmpty()) return
+        forwardedMessages.add(ForwardedMessagesRecord(fromChatId, toChatId, messageIds.toList()))
+        val sourceMessages = messagesByChat[fromChatId].orEmpty()
+        val targetMessages = messagesByChat.getOrPut(toChatId) { mutableListOf() }
+        var nextId = (targetMessages.maxOfOrNull { it.id } ?: 0L) + 1L
+        var nextTimestamp = maxOf(
+            System.currentTimeMillis(),
+            (targetMessages.maxOfOrNull { it.timestampEpochMs } ?: 0L) + 1L,
+        )
+        for (msgId in messageIds) {
+            val original = sourceMessages.find { it.id == msgId }
+            targetMessages.add(
+                TelegramChatMessage(
+                    id = nextId++,
+                    chatId = toChatId,
+                    senderName = formatCurrentUserName(),
+                    senderUserId = currentUser.id,
+                    text = original?.text ?: "",
+                    timestampEpochMs = nextTimestamp++,
+                    isOutgoing = true,
+                    isMediaPlaceholder = original?.isMediaPlaceholder ?: false,
+                    media = original?.media,
+                    linkPreview = original?.linkPreview,
+                    canBeDeletedForAll = true,
+                ),
+            )
+        }
+        chatUpdatesFlow.tryEmit(toChatId)
+    }
+
+    override suspend fun setChatMuted(chatId: Long, muted: Boolean) {
+        record("setChatMuted", chatId)
+        chatMutedCalls.add(chatId to muted)
+        val idx = chats.indexOfFirst { it.chatId == chatId }
+        if (idx >= 0) {
+            chats[idx] = chats[idx].copy(isMuted = muted)
+            syncCachedChats()
+        }
+        chatUpdatesFlow.tryEmit(chatId)
+    }
+
+    override suspend fun setChatArchived(chatId: Long, archived: Boolean) {
+        record("setChatArchived", chatId)
+        chatArchivedCalls.add(chatId to archived)
+        val idx = chats.indexOfFirst { it.chatId == chatId }
+        if (idx >= 0) {
+            chats[idx] = chats[idx].copy(isArchived = archived)
+            syncCachedChats()
+        }
+        chatUpdatesFlow.tryEmit(chatId)
+    }
+
+    override suspend fun createPrivateChat(userId: Long): TelegramChatSummary {
+        record("createPrivateChat", userId)
+        createdPrivateChatUserIds.add(userId)
+        val existing = chats.find {
+            it.kind == TelegramChatKind.PRIVATE && (it.chatId == userId || it.peerUserId == userId)
+        }
+        if (existing != null) {
+            chatUpdatesFlow.tryEmit(existing.chatId)
+            return existing
+        }
+        val user = users[userId]
+        val title = if (user != null) {
+            listOf(user.firstName, user.lastName)
+                .filter { it.isNotBlank() }
+                .joinToString(" ")
+                .ifBlank { user.username?.let { "@$it" } ?: "User $userId" }
+        } else {
+            "User $userId"
+        }
+        val created = TelegramChatSummary(
+            chatId = userId,
+            title = title,
+            kind = TelegramChatKind.PRIVATE,
+            peerUserId = userId,
+        )
+        chats.add(created)
+        syncCachedChats()
+        chatUpdatesFlow.tryEmit(created.chatId)
+        return created
+    }
+
+    override suspend fun createBasicGroupChat(
+        userIds: List<Long>,
+        title: String,
+    ): TelegramChatSummary {
+        record("createBasicGroupChat")
+        createdBasicGroupChats.add(userIds.toList() to title)
+        val minId = chats.minOfOrNull { it.chatId } ?: 0L
+        val nextGroupChatId = minOf(-100L, minId - 1L)
+        val created = TelegramChatSummary(
+            chatId = nextGroupChatId,
+            title = title,
+            kind = TelegramChatKind.BASIC_GROUP,
+        )
+        chats.add(created)
+        syncCachedChats()
+        chatUpdatesFlow.tryEmit(created.chatId)
+        return created
     }
 
     override suspend fun blockSender(userId: Long) {

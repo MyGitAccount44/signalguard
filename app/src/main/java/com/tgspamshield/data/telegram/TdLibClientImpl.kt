@@ -3,6 +3,7 @@ package com.tgspamshield.data.telegram
 import android.content.Context
 import android.os.Build
 import com.tgspamshield.BuildConfig
+import com.tgspamshield.domain.messaging.TelegramChatKind
 import com.tgspamshield.domain.messaging.TelegramChatMessage
 import com.tgspamshield.domain.messaging.TelegramChatSummary
 import com.tgspamshield.domain.messaging.TelegramReplyPreview
@@ -19,12 +20,16 @@ import kotlin.coroutines.resume
 import kotlin.coroutines.resumeWithException
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.sync.Mutex
@@ -52,6 +57,7 @@ class TdLibClientImpl(
     private var cachedCurrentUser: UserProfile? = null
 
     private val userCache = ConcurrentHashMap<Long, UserProfile>()
+    private val userAvatarCache = ConcurrentHashMap<Long, Pair<Int, String?>>()
     private val chatCache = ConcurrentHashMap<Long, TdApi.Chat>()
 
     private var authGeneration: Long = 0L
@@ -71,6 +77,9 @@ class TdLibClientImpl(
 
     private val _chatUpdates = MutableSharedFlow<Long>(extraBufferCapacity = 64)
     override val chatUpdates: Flow<Long> = _chatUpdates.asSharedFlow()
+
+    private val _cachedChats = MutableStateFlow<List<TelegramChatSummary>>(emptyList())
+    override val cachedChats: StateFlow<List<TelegramChatSummary>> = _cachedChats.asStateFlow()
 
     override suspend fun initialize() {
         initMutex.withLock {
@@ -149,7 +158,9 @@ class TdLibClientImpl(
             resetReadyGateLocked(clearPendingMessages = true)
             cachedCurrentUser = null
             userCache.clear()
+            userAvatarCache.clear()
             chatCache.clear()
+            _cachedChats.value = emptyList()
             rawClient = null
             _authState.value = AuthState.Closed
         }
@@ -157,9 +168,8 @@ class TdLibClientImpl(
 
     override suspend fun getCurrentUser(): UserProfile {
         cachedCurrentUser?.let { return it }
-        val me = sendQuery<TdApi.User>(TdApi.GetMe()).toUserProfile()
+        val me = cacheUser(sendQuery<TdApi.User>(TdApi.GetMe()))
         cachedCurrentUser = me
-        userCache[me.id] = me
         return me
     }
 
@@ -176,9 +186,7 @@ class TdLibClientImpl(
     override suspend fun getUser(userId: Long): UserProfile? {
         userCache[userId]?.let { return it }
         return try {
-            val profile = sendQuery<TdApi.User>(TdApi.GetUser(userId)).toUserProfile()
-            userCache[userId] = profile
-            profile
+            cacheUser(sendQuery<TdApi.User>(TdApi.GetUser(userId)))
         } catch (e: TdLibException) {
             if (e.code == 400 || e.code == 404) {
                 null
@@ -249,32 +257,75 @@ class TdLibClientImpl(
             chatIds = chats.chatIds
         }
         if (chatIds == null || chatIds.isEmpty()) {
+            _cachedChats.value = emptyList()
             return emptyList()
         }
-        return buildList {
-            for (chatId in chatIds) {
-                getOrFetchChat(chatId)?.toTelegramChatSummary()?.let(::add)
-            }
-        }.sortedWith(
-            compareByDescending<TelegramChatSummary> { it.lastMessageEpochMs }
-                .thenBy { it.chatId },
-        )
+        val fetchedChats = coroutineScope {
+            chatIds.map { chatId ->
+                async { getOrFetchChat(chatId) }
+            }.awaitAll()
+        }
+        val result = fetchedChats
+            .filterNotNull()
+            .map { it.toTelegramChatSummary() }
+            .sortedWith(
+                compareByDescending<TelegramChatSummary> { it.lastMessageEpochMs }
+                    .thenBy { it.chatId },
+            )
+        _cachedChats.value = result
+        return result
     }
 
     override suspend fun getChatMessages(chatId: Long, limit: Int): List<TelegramChatMessage> {
-        val history = sendQuery<TdApi.Messages>(
-            TdApi.GetChatHistory(
-                /* chatId = */ chatId,
-                /* fromMessageId = */ 0L,
-                /* offset = */ 0,
-                /* limit = */ limit,
-                /* onlyLocal = */ false,
-            ),
-        )
+        val collectedById = LinkedHashMap<Long, TdApi.Message>()
+        var fromMessageId = 0L
+        var iterations = 0
+        while (iterations < 5 && collectedById.size < limit) {
+            val remaining = (limit - collectedById.size).coerceAtLeast(1)
+            val history = sendQuery<TdApi.Messages>(
+                TdApi.GetChatHistory(
+                    /* chatId = */ chatId,
+                    /* fromMessageId = */ fromMessageId,
+                    /* offset = */ 0,
+                    /* limit = */ remaining,
+                    /* onlyLocal = */ false,
+                ),
+            )
+            val batch = history.messages?.filterNotNull().orEmpty()
+            if (batch.isEmpty()) break
+            for (msg in batch) {
+                collectedById[msg.id] = msg
+            }
+            val oldestId = batch.minOf { it.id }
+            if (oldestId <= 0L || oldestId == fromMessageId) break
+            fromMessageId = oldestId
+            iterations++
+        }
+
         val fallbackChatTitle = getOrFetchChat(chatId)?.title.orEmpty()
-        val messages = history.messages ?: return emptyList()
-        val mapped = messages.filterNotNull()
-            .map { message -> mapTdMessage(message, fallbackChatTitle) }
+        if (collectedById.isEmpty()) return emptyList()
+
+        val missingUserIds = collectedById.values
+            .mapNotNull { (it.senderId as? TdApi.MessageSenderUser)?.userId }
+            .distinct()
+            .filter { !userCache.containsKey(it) }
+        if (missingUserIds.isNotEmpty()) {
+            coroutineScope {
+                missingUserIds.map { uid ->
+                    async {
+                        try {
+                            getUser(uid)
+                        } catch (e: CancellationException) {
+                            throw e
+                        } catch (_: Throwable) {
+                            null
+                        }
+                    }
+                }.awaitAll()
+            }
+        }
+
+        val mapped = collectedById.values.map { message -> mapTdMessage(message, fallbackChatTitle) }
         val byId = mapped.associateBy { it.id }
         return mapped
             .map { message ->
@@ -399,6 +450,101 @@ class TdLibClientImpl(
         )
     }
 
+    override suspend fun deleteMessages(chatId: Long, messageIds: List<Long>, revoke: Boolean) {
+        if (messageIds.isEmpty()) return
+        sendUnitQuery(TdApi.DeleteMessages(chatId, messageIds.toLongArray(), revoke))
+        _chatUpdates.tryEmit(chatId)
+    }
+
+    override suspend fun editTextMessage(
+        chatId: Long,
+        messageId: Long,
+        newText: String,
+    ): TelegramChatMessage {
+        val edited = sendQuery<TdApi.Message>(
+            TdApi.EditMessageText(
+                /* chatId = */ chatId,
+                /* messageId = */ messageId,
+                /* replyMarkup = */ null,
+                /* inputMessageContent = */ TdApi.InputMessageText(
+                    /* text = */ TdApi.FormattedText(newText, null),
+                    /* linkPreviewOptions = */ null,
+                    /* clearDraft = */ true,
+                ),
+            ),
+        )
+        _chatUpdates.tryEmit(chatId)
+        return mapTdMessage(edited, chatCache[chatId]?.title.orEmpty())
+    }
+
+    override suspend fun forwardMessages(
+        fromChatId: Long,
+        toChatId: Long,
+        messageIds: List<Long>,
+    ) {
+        if (messageIds.isEmpty()) return
+        sendQuery<TdApi.Messages>(
+            TdApi.ForwardMessages(
+                /* chatId = */ toChatId,
+                /* topicId = */ null,
+                /* fromChatId = */ fromChatId,
+                /* messageIds = */ messageIds.toLongArray(),
+                /* options = */ null,
+                /* sendCopy = */ false,
+                /* removeCaption = */ false,
+            ),
+        )
+        _chatUpdates.tryEmit(toChatId)
+    }
+
+    override suspend fun setChatMuted(chatId: Long, muted: Boolean) {
+        val settings = buildNotificationSettings(
+            chatId = chatId,
+            muteForSeconds = if (muted) Int.MAX_VALUE else 0,
+        )
+        sendUnitQuery(TdApi.SetChatNotificationSettings(chatId, settings))
+        chatCache[chatId]?.notificationSettings = settings
+        _cachedChats.update { list ->
+            list.map { summary ->
+                if (summary.chatId == chatId) summary.copy(isMuted = muted) else summary
+            }
+        }
+        _chatUpdates.tryEmit(chatId)
+    }
+
+    override suspend fun setChatArchived(chatId: Long, archived: Boolean) {
+        sendUnitQuery(
+            TdApi.AddChatToList(
+                chatId,
+                if (archived) TdApi.ChatListArchive() else TdApi.ChatListMain(),
+            ),
+        )
+        _chatUpdates.tryEmit(chatId)
+    }
+
+    override suspend fun createPrivateChat(userId: Long): TelegramChatSummary {
+        val chat = sendQuery<TdApi.Chat>(TdApi.CreatePrivateChat(userId, false))
+        chatCache[chat.id] = chat
+        _chatUpdates.tryEmit(chat.id)
+        return chat.toTelegramChatSummary()
+    }
+
+    override suspend fun createBasicGroupChat(
+        userIds: List<Long>,
+        title: String,
+    ): TelegramChatSummary {
+        val created = sendQuery<TdApi.CreatedBasicGroupChat>(
+            TdApi.CreateNewBasicGroupChat(userIds.toLongArray(), title, 0),
+        )
+        val chat = getOrFetchChat(created.chatId)
+        _chatUpdates.tryEmit(created.chatId)
+        return chat?.toTelegramChatSummary() ?: TelegramChatSummary(
+            chatId = created.chatId,
+            title = title,
+            kind = TelegramChatKind.BASIC_GROUP,
+        )
+    }
+
     override suspend fun blockSender(userId: Long) {
         sendUnitQuery(
             TdApi.SetMessageSenderBlockList(
@@ -470,8 +616,7 @@ class TdLibClientImpl(
             }
             is TdApi.UpdateUser -> {
                 val user = update.user ?: return
-                val profile = user.toUserProfile()
-                userCache[profile.id] = profile
+                val profile = cacheUser(user)
                 if (cachedCurrentUser?.id == profile.id) {
                     cachedCurrentUser = profile
                 }
@@ -577,7 +722,9 @@ class TdLibClientImpl(
                     resetReadyGateLocked(clearPendingMessages = true)
                     cachedCurrentUser = null
                     userCache.clear()
+                    userAvatarCache.clear()
                     chatCache.clear()
+                    _cachedChats.value = emptyList()
                     rawClient = null
                     _authState.value = AuthState.Closed
                 }
@@ -624,10 +771,10 @@ class TdLibClientImpl(
         try {
             if (!isCurrentGeneration(expectedGeneration)) return
 
-            val me = sendQuery<TdApi.User>(TdApi.GetMe()).toUserProfile()
+            val tdMe = sendQuery<TdApi.User>(TdApi.GetMe())
             if (!isCurrentGeneration(expectedGeneration)) return
+            val me = cacheUser(tdMe)
             cachedCurrentUser = me
-            userCache[me.id] = me
 
             val contacts = sendQuery<TdApi.Users>(TdApi.GetContacts())
             val contactIds = contacts.userIds ?: LongArray(0)
@@ -635,9 +782,9 @@ class TdLibClientImpl(
                 if (!isCurrentGeneration(expectedGeneration)) return
                 if (!userCache.containsKey(userId)) {
                     try {
-                        val profile = sendQuery<TdApi.User>(TdApi.GetUser(userId)).toUserProfile()
+                        val tdUser = sendQuery<TdApi.User>(TdApi.GetUser(userId))
                         if (!isCurrentGeneration(expectedGeneration)) return
-                        userCache[userId] = profile
+                        cacheUser(tdUser)
                     } catch (e: TdLibException) {
                         if (e.code != 400 && e.code != 404) {
                             throw e
@@ -786,10 +933,24 @@ class TdLibClientImpl(
         _incomingEvents.emit(event)
     }
 
+    private fun cacheUser(user: TdApi.User): UserProfile {
+        val profile = user.toUserProfile()
+        userCache[profile.id] = profile
+        val smallPhoto = user.profilePhoto?.small?.takeIf { it.id > 0 }
+        if (smallPhoto != null) {
+            userAvatarCache[profile.id] = smallPhoto.id to smallPhoto.toLocalPathOrNull()
+        } else {
+            userAvatarCache.remove(profile.id)
+        }
+        return profile
+    }
+
     private suspend fun mapTdMessage(
         message: TdApi.Message,
         fallbackChatTitle: String,
     ): TelegramChatMessage {
+        var senderAvatarFileId: Int? = null
+        var senderAvatarLocalPath: String? = null
         val (senderUserId, senderName) = when (val sender = message.senderId) {
             is TdApi.MessageSenderUser -> {
                 val userId = sender.userId
@@ -800,6 +961,9 @@ class TdLibClientImpl(
                 } catch (_: Throwable) {
                     null
                 }
+                val avatar = userAvatarCache[userId]
+                senderAvatarFileId = avatar?.first
+                senderAvatarLocalPath = avatar?.second
                 val formattedName = if (user != null) {
                     listOf(user.firstName, user.lastName)
                         .filter { it.isNotBlank() }
@@ -832,6 +996,11 @@ class TdLibClientImpl(
             media = message.content.extractMediaInfo(),
             replyToMessageId = (message.replyTo as? TdApi.MessageReplyToMessage)?.messageId?.takeIf { it > 0L },
             reactions = message.extractReactions(),
+            senderAvatarFileId = senderAvatarFileId,
+            senderAvatarLocalPath = senderAvatarLocalPath,
+            linkPreview = message.content.extractLinkPreview(),
+            canBeEdited = message.isOutgoing && message.content is TdApi.MessageText,
+            canBeDeletedForAll = message.isOutgoing,
         )
     }
 

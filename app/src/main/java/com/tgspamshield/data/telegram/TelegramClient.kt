@@ -12,6 +12,7 @@ interface TelegramClient {
     val connectionState: StateFlow<ConnectionState>
     val incomingEvents: Flow<IncomingEvent>
     val chatUpdates: Flow<Long>
+    val cachedChats: StateFlow<List<TelegramChatSummary>>
 
     suspend fun initialize()
     suspend fun submitPhoneNumber(phoneNumber: String)
@@ -39,6 +40,13 @@ interface TelegramClient {
     suspend fun downloadFile(fileId: Int): String?
     suspend fun toggleReaction(chatId: Long, messageId: Long, emoji: String, currentlyChosen: Boolean)
     suspend fun markChatRead(chatId: Long, messageIds: List<Long>)
+    suspend fun deleteMessages(chatId: Long, messageIds: List<Long>, revoke: Boolean)
+    suspend fun editTextMessage(chatId: Long, messageId: Long, newText: String): TelegramChatMessage
+    suspend fun forwardMessages(fromChatId: Long, toChatId: Long, messageIds: List<Long>)
+    suspend fun setChatMuted(chatId: Long, muted: Boolean)
+    suspend fun setChatArchived(chatId: Long, archived: Boolean)
+    suspend fun createPrivateChat(userId: Long): TelegramChatSummary
+    suspend fun createBasicGroupChat(userIds: List<Long>, title: String): TelegramChatSummary
 
     suspend fun blockSender(userId: Long)
     suspend fun unblockSender(userId: Long)
