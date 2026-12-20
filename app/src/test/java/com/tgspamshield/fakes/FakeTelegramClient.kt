@@ -12,6 +12,8 @@ import com.tgspamshield.domain.messaging.TelegramMediaKind
 import com.tgspamshield.domain.messaging.TelegramReactionCount
 import com.tgspamshield.domain.messaging.TelegramReplyPreview
 import com.tgspamshield.domain.model.IncomingEvent
+import com.tgspamshield.domain.model.TelegramInlineResult
+import com.tgspamshield.domain.model.TelegramMentionSuggestion
 import com.tgspamshield.domain.model.UserProfile
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.flow.Flow
@@ -100,6 +102,22 @@ class FakeTelegramClient(
     val chatArchivedCalls: MutableList<Pair<Long, Boolean>> = mutableListOf()
     val createdPrivateChatUserIds: MutableList<Long> = mutableListOf()
     val createdBasicGroupChats: MutableList<Pair<List<Long>, String>> = mutableListOf()
+
+    data class SentInlineResultRecord(
+        val chatId: Long,
+        val queryId: Long,
+        val resultId: String,
+        val replyToMessageId: Long,
+    )
+
+    val mentionSuggestionsByChat: MutableMap<Long, List<TelegramMentionSuggestion>> = mutableMapOf()
+    val defaultMentionSuggestions: MutableList<TelegramMentionSuggestion> = mutableListOf()
+    val mentionSearchQueries: MutableList<Pair<Long, String>> = mutableListOf()
+    val inlineResultsByBot: MutableMap<String, List<TelegramInlineResult>> = mutableMapOf()
+    var inlineQueryHandler: ((chatId: Long, botUsername: String, query: String) -> List<TelegramInlineResult>)? = null
+    val inlineBotQueries: MutableList<Triple<Long, String, String>> = mutableListOf()
+    val sentInlineResults: MutableList<SentInlineResultRecord> = mutableListOf()
+    var sendInlineQueryResultSuccess: Boolean = true
 
     val blockedUserIds: MutableList<Long> = mutableListOf()
     val unblockedUserIds: MutableList<Long> = mutableListOf()
@@ -574,6 +592,73 @@ class FakeTelegramClient(
         syncCachedChats()
         chatUpdatesFlow.tryEmit(created.chatId)
         return created
+    }
+
+    override suspend fun searchChatMembersForMention(
+        chatId: Long,
+        query: String,
+    ): List<TelegramMentionSuggestion> {
+        record("searchChatMembersForMention", chatId)
+        mentionSearchQueries.add(chatId to query)
+        val trimmed = query.trim().removePrefix("@")
+        val source = mentionSuggestionsByChat[chatId] ?: defaultMentionSuggestions
+        return source.filter { suggestion ->
+            suggestion.username.isNotBlank() && (
+                trimmed.isEmpty() ||
+                    suggestion.username.contains(trimmed, ignoreCase = true) ||
+                    suggestion.displayName.contains(trimmed, ignoreCase = true)
+                )
+        }
+    }
+
+    override suspend fun queryInlineBot(
+        chatId: Long,
+        botUsername: String,
+        query: String,
+    ): List<TelegramInlineResult> {
+        record("queryInlineBot", chatId)
+        inlineBotQueries.add(Triple(chatId, botUsername, query))
+        val custom = inlineQueryHandler?.invoke(chatId, botUsername, query)
+        if (custom != null) return custom
+        return inlineResultsByBot[botUsername.trim().removePrefix("@").lowercase()].orEmpty()
+    }
+
+    override suspend fun sendInlineQueryResult(
+        chatId: Long,
+        queryId: Long,
+        resultId: String,
+        replyToMessageId: Long,
+    ): Boolean {
+        record("sendInlineQueryResult", chatId)
+        if (!sendInlineQueryResultSuccess) return false
+        sentInlineResults.add(
+            SentInlineResultRecord(
+                chatId = chatId,
+                queryId = queryId,
+                resultId = resultId,
+                replyToMessageId = replyToMessageId,
+            ),
+        )
+        val chatMessages = messagesByChat.getOrPut(chatId) { mutableListOf() }
+        val nextId = (chatMessages.maxOfOrNull { it.id } ?: 0L) + 1L
+        val nextTimestamp = maxOf(
+            System.currentTimeMillis(),
+            (chatMessages.maxOfOrNull { it.timestampEpochMs } ?: 0L) + 1L,
+        )
+        chatMessages.add(
+            TelegramChatMessage(
+                id = nextId,
+                chatId = chatId,
+                senderName = formatCurrentUserName(),
+                senderUserId = currentUser.id,
+                text = "[Inline result $resultId]",
+                timestampEpochMs = nextTimestamp,
+                isOutgoing = true,
+                replyToMessageId = replyToMessageId.takeIf { it > 0L },
+            ),
+        )
+        chatUpdatesFlow.tryEmit(chatId)
+        return true
     }
 
     override suspend fun blockSender(userId: Long) {

@@ -3,6 +3,8 @@ package com.tgspamshield.data.telegram
 import com.tgspamshield.domain.messaging.TelegramChatMessage
 import com.tgspamshield.domain.messaging.TelegramChatSummary
 import com.tgspamshield.domain.model.IncomingEvent
+import com.tgspamshield.domain.model.TelegramInlineResult
+import com.tgspamshield.domain.model.TelegramMentionSuggestion
 import com.tgspamshield.domain.model.UserProfile
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.StateFlow
@@ -49,6 +51,19 @@ interface TelegramClient {
     suspend fun setChatArchived(chatId: Long, archived: Boolean)
     suspend fun createPrivateChat(userId: Long): TelegramChatSummary
     suspend fun createBasicGroupChat(userIds: List<Long>, title: String): TelegramChatSummary
+
+    suspend fun searchChatMembersForMention(chatId: Long, query: String): List<TelegramMentionSuggestion> =
+        emptyList()
+
+    suspend fun queryInlineBot(chatId: Long, botUsername: String, query: String): List<TelegramInlineResult> =
+        emptyList()
+
+    suspend fun sendInlineQueryResult(
+        chatId: Long,
+        queryId: Long,
+        resultId: String,
+        replyToMessageId: Long = 0L,
+    ): Boolean = false
 
     suspend fun blockSender(userId: Long)
     suspend fun unblockSender(userId: Long)
