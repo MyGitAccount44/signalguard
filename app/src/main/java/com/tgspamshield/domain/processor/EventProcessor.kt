@@ -11,6 +11,7 @@ import com.tgspamshield.domain.model.EnforcementMode
 import com.tgspamshield.domain.model.EventType
 import com.tgspamshield.domain.model.FilterDecision
 import com.tgspamshield.domain.model.GroupAddEvent
+import com.tgspamshield.domain.model.GroupMessageEvent
 import com.tgspamshield.domain.model.IncomingEvent
 import com.tgspamshield.domain.model.PrivateMessageEvent
 import com.tgspamshield.domain.model.ShieldSettings
@@ -56,6 +57,7 @@ class EventProcessor(
         return when (event) {
             is PrivateMessageEvent -> processPrivateMessage(event)
             is GroupAddEvent -> processGroupAdd(event)
+            is GroupMessageEvent -> processGroupMessage(event)
         }
     }
 
@@ -89,7 +91,13 @@ class EventProcessor(
                     if (settings.activatedAtEpochSec > 0L && event.messageEpochSec >= settings.activatedAtEpochSec) {
                         settingsRepository.updateLastProcessedMessageEpochSec(event.messageEpochSec)
                     }
-                    if (settings.notifyAllowedDms && decision.reason !in NON_NOTIFIABLE_ALLOW_REASONS) {
+                    val isChatMuted = event.isMuted ||
+                        telegramClient.cachedChats.value.firstOrNull { it.chatId == event.chatId }?.isMuted == true
+                    if (settings.notifyAllowedDms &&
+                        !isChatMuted &&
+                        decision.reason !in NON_NOTIFIABLE_ALLOW_REASONS &&
+                        allowedMessageNotifier.activeChatId != event.chatId
+                    ) {
                         val sender = ctx.senderProfile(event.senderUserId)
                         val displayName = sender?.displayName?.takeIf { it.isNotBlank() }
                             ?: if (event.senderUserId == 777000L) "Telegram" else "User ${event.senderUserId}"
@@ -261,6 +269,81 @@ class EventProcessor(
             burstKeyToRelease?.let { key ->
                 actionThrottler.releaseBurst(key)
             }
+            return ProcessResult.Failed(t)
+        }
+    }
+
+    private suspend fun processGroupMessage(event: GroupMessageEvent): ProcessResult {
+        try {
+            val settings = settingsRepository.getSettings()
+            if (!settings.protectionEnabled) {
+                return ProcessResult.Allowed("protection_disabled")
+            }
+            if (settings.activatedAtEpochSec <= 0L || event.messageEpochSec < settings.activatedAtEpochSec) {
+                return ProcessResult.Allowed("pre_activation_message")
+            }
+            settingsRepository.updateLastProcessedMessageEpochSec(event.messageEpochSec)
+
+            val currentUserId = resolveCurrentUserId()
+            if (event.isOutgoing || (currentUserId > 0L && event.senderUserId == currentUserId)) {
+                return ProcessResult.Allowed("outgoing")
+            }
+
+            val isChatMuted = event.isMuted ||
+                telegramClient.cachedChats.value.firstOrNull { it.chatId == event.chatId }?.isMuted == true
+            if (isChatMuted ||
+                !settings.notifyAllowedDms ||
+                allowedMessageNotifier.activeChatId == event.chatId
+            ) {
+                return ProcessResult.Allowed("group_message")
+            }
+
+            val sender = if (event.senderUserId > 0L) {
+                telegramClient.getUser(event.senderUserId)
+            } else {
+                null
+            }
+            val senderName = sender?.let { profile ->
+                listOf(profile.firstName.trim(), profile.lastName.trim())
+                    .filter { it.isNotEmpty() }
+                    .joinToString(" ")
+                    .ifEmpty { profile.username?.let { "@$it" }.orEmpty() }
+            }?.takeIf { it.isNotBlank() }
+                ?: event.senderName?.takeIf { it.isNotBlank() }
+                ?: ""
+
+            val snippet = if (event.messageText.isBlank()) {
+                "[Media]"
+            } else {
+                event.messageText.take(MAX_SNIPPET_CHARS)
+            }
+            val groupTitle = event.chatTitle.trim().ifBlank { "Group Chat" }
+
+            try {
+                allowedMessageNotifier.notifyAllowedMessage(
+                    AllowedMessageNotification(
+                        chatId = event.chatId,
+                        senderUserId = event.senderUserId,
+                        senderDisplayName = senderName,
+                        senderUsername = sender?.username,
+                        messageSnippet = snippet,
+                        allowReason = "group_message",
+                        timestampEpochSec = event.messageEpochSec,
+                        chatTitle = groupTitle,
+                        isGroup = true,
+                        isSupergroup = event.isSupergroup,
+                    ),
+                )
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Throwable) {
+                // non-fatal
+            }
+
+            return ProcessResult.Allowed("group_message")
+        } catch (e: CancellationException) {
+            throw e
+        } catch (t: Throwable) {
             return ProcessResult.Failed(t)
         }
     }

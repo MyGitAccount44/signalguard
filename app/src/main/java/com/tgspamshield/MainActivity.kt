@@ -10,6 +10,7 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import com.tgspamshield.domain.messaging.TelegramChatKind
 import com.tgspamshield.service.AndroidAllowedMessageNotifier
 import com.tgspamshield.sms.AndroidIncomingSmsNotifier
 import com.tgspamshield.ui.navigation.ShieldApp
@@ -79,10 +80,14 @@ internal fun parseTelegramDeepLink(intent: Intent?): TelegramDeepLink? {
         AndroidAllowedMessageNotifier.EXTRA_OPEN_TG_PEER_ID,
         0L,
     ).takeIf { it > 0L }
+    val kindName = intent.getStringExtra(AndroidAllowedMessageNotifier.EXTRA_OPEN_TG_KIND)
+    val kind = TelegramChatKind.entries.firstOrNull { it.name == kindName }
+        ?: TelegramChatKind.PRIVATE
     return TelegramDeepLink(
         chatId = chatId,
         title = title,
         peerUserId = peerUserId,
+        kind = kind,
     )
 }
 

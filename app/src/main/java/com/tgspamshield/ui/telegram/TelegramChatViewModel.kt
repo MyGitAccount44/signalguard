@@ -13,6 +13,7 @@ import com.tgspamshield.domain.model.TelegramMentionQuery
 import com.tgspamshield.domain.model.TelegramMentionSuggestion
 import com.tgspamshield.domain.model.applyMentionSuggestion
 import com.tgspamshield.domain.model.parseTelegramAtQuery
+import com.tgspamshield.domain.notifier.AllowedMessageNotifier
 import com.tgspamshield.domain.repository.SettingsRepository
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
@@ -65,6 +66,7 @@ class TelegramChatViewModel(
     kind: TelegramChatKind,
     peerUserId: Long?,
     private val settingsRepository: SettingsRepository? = null,
+    private val allowedMessageNotifier: AllowedMessageNotifier? = null,
 ) : ViewModel() {
 
     private val _uiState = MutableStateFlow(
@@ -87,6 +89,10 @@ class TelegramChatViewModel(
     private val failedDownloadFileIds = mutableSetOf<Int>()
 
     init {
+        if (chatId != 0L) {
+            allowedMessageNotifier?.activeChatId = chatId
+            allowedMessageNotifier?.cancelChatNotification(chatId)
+        }
         refresh()
         viewModelScope.launch {
             telegramClient.chatUpdates
@@ -108,6 +114,9 @@ class TelegramChatViewModel(
 
     fun refresh() {
         refreshJob?.cancel()
+        if (chatId != 0L) {
+            allowedMessageNotifier?.cancelChatNotification(chatId)
+        }
         _uiState.update { it.copy(isLoading = true, errorMessage = null) }
         refreshJob = viewModelScope.launch {
             try {
@@ -858,6 +867,13 @@ class TelegramChatViewModel(
         _uiState.update { it.copy(errorMessage = null) }
     }
 
+    override fun onCleared() {
+        if (chatId != 0L && allowedMessageNotifier?.activeChatId == chatId) {
+            allowedMessageNotifier.activeChatId = null
+        }
+        super.onCleared()
+    }
+
     companion object {
         val DEFAULT_TELEGRAM_REACTIONS: List<String> = TelegramClient.DEFAULT_TELEGRAM_REACTIONS
         val QUICK_INLINE_BOTS: List<String> = listOf("gif", "pic", "vid")
@@ -869,6 +885,7 @@ class TelegramChatViewModel(
             kind: TelegramChatKind,
             peerUserId: Long?,
             settingsRepository: SettingsRepository? = null,
+            allowedMessageNotifier: AllowedMessageNotifier? = null,
         ): ViewModelProvider.Factory = object : ViewModelProvider.Factory {
             @Suppress("UNCHECKED_CAST")
             override fun <T : ViewModel> create(modelClass: Class<T>): T {
@@ -882,6 +899,7 @@ class TelegramChatViewModel(
                     kind = kind,
                     peerUserId = peerUserId,
                     settingsRepository = settingsRepository,
+                    allowedMessageNotifier = allowedMessageNotifier,
                 ) as T
             }
         }
