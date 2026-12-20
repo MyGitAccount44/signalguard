@@ -19,4 +19,7 @@ data class ShieldSettings(
     val smsProtectionEnabled: Boolean = true,
     val smsSkipSavedContacts: Boolean = true,
     val unifiedInboxEnabled: Boolean = false,
+    val defaultReactionEmoji: String = "❤️",
+    val mutedSmsThreadIds: Set<Long> = emptySet(),
 )
+

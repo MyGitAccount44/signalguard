@@ -9,6 +9,7 @@ object UnifiedInboxMerger {
         smsThreads: List<SmsThreadSummary>,
         filter: InboxSourceFilter = InboxSourceFilter.ALL,
         includeArchivedTelegram: Boolean = false,
+        mutedSmsThreadIds: Set<Long> = emptySet(),
     ): List<UnifiedConversation> {
         val includeTelegram = filter == InboxSourceFilter.ALL || filter == InboxSourceFilter.TELEGRAM
         val includeSms = filter == InboxSourceFilter.ALL || filter == InboxSourceFilter.SMS
@@ -30,6 +31,9 @@ object UnifiedInboxMerger {
                             telegramChatKind = chat.kind,
                             peerUserId = chat.peerUserId,
                             smsAddress = null,
+                            isMuted = chat.isMuted,
+                            avatarFileId = chat.avatarFileId,
+                            avatarLocalPath = chat.avatarLocalPath,
                         )
                     )
                 }
@@ -41,6 +45,7 @@ object UnifiedInboxMerger {
                     val resolvedTitle = thread.displayName?.takeIf { it.isNotBlank() } ?: thread.address
                     val resolvedSubtitle = if (hasDisplayName) thread.address else null
                     val key = if (thread.threadId > 0L) "sms:${thread.threadId}" else "sms:${thread.address}"
+                    val isMuted = thread.threadId > 0L && thread.threadId in mutedSmsThreadIds
 
                     add(
                         UnifiedConversation(
@@ -55,6 +60,9 @@ object UnifiedInboxMerger {
                             telegramChatKind = null,
                             peerUserId = null,
                             smsAddress = thread.address,
+                            isMuted = isMuted,
+                            avatarFileId = null,
+                            avatarLocalPath = null,
                         )
                     )
                 }
@@ -66,3 +74,4 @@ object UnifiedInboxMerger {
         )
     }
 }
+
