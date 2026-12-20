@@ -92,6 +92,7 @@ fun TdApi.Chat.toTelegramChatSummary(): TelegramChatSummary {
         isMuted = (notificationSettings?.muteFor ?: 0) > 0,
         avatarFileId = photo?.small?.id?.takeIf { it > 0 },
         avatarLocalPath = photo?.small?.toLocalPathOrNull(),
+        lastReadOutboxMessageId = lastReadOutboxMessageId,
     )
 }
 
@@ -266,6 +267,9 @@ fun TdApi.MessageContent?.extractMediaInfo(): TelegramMediaInfo? = when (this) {
     }
     else -> null
 }
+
+fun TdApi.Message.isSendingPending(): Boolean =
+    sendingState is TdApi.MessageSendingStatePending
 
 fun TdApi.Message.extractReactions(): List<TelegramReactionCount> {
     val rawReactions = interactionInfo?.reactions?.reactions ?: return emptyList()

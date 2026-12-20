@@ -101,6 +101,7 @@ import com.tgspamshield.domain.messaging.TelegramChatKind
 import com.tgspamshield.domain.messaging.TelegramChatMessage
 import com.tgspamshield.domain.messaging.TelegramMediaInfo
 import com.tgspamshield.domain.messaging.TelegramMediaKind
+import com.tgspamshield.domain.messaging.resolveTelegramDeliveryStatus
 import com.tgspamshield.domain.model.TelegramInlineResult
 import com.tgspamshield.domain.model.TelegramMentionSuggestion
 import com.tgspamshield.ui.common.ChatDateDivider
@@ -109,6 +110,7 @@ import com.tgspamshield.ui.common.ConversationAvatar
 import com.tgspamshield.ui.common.FloatingComposerBar
 import com.tgspamshield.ui.common.LinkifiedMessageText
 import com.tgspamshield.ui.common.LoopingGifVideoView
+import com.tgspamshield.ui.common.MessageDeliveryStatusIcon
 import com.tgspamshield.ui.common.TelegramLinkPreviewCard
 import com.tgspamshield.ui.common.chatBubbleBackground
 import com.tgspamshield.ui.common.formatChatDateDivider
@@ -531,6 +533,7 @@ fun TelegramChatContent(
                                     }
                                     TelegramMessageBubble(
                                         message = message,
+                                        lastReadOutboxMessageId = uiState.lastReadOutboxMessageId,
                                         showSenderName = showSenderNameInBubbles && !isGroupedWithPrevious,
                                         showSenderAvatarColumn = showSenderNameInBubbles && !message.isOutgoing,
                                         showSenderAvatar = showSenderNameInBubbles && !message.isOutgoing && !isGroupedWithPrevious,
@@ -836,6 +839,7 @@ fun TelegramChatContent(
 @Composable
 private fun TelegramMessageBubble(
     message: TelegramChatMessage,
+    lastReadOutboxMessageId: Long,
     showSenderName: Boolean,
     showSenderAvatarColumn: Boolean,
     showSenderAvatar: Boolean,
@@ -1265,14 +1269,33 @@ private fun TelegramMessageBubble(
                         )
                     }
 
-                    if (message.timestampEpochMs > 0L) {
-                        Text(
-                            text = formatTgMessageTimestamp(message.timestampEpochMs),
-                            style = MaterialTheme.typography.labelSmall,
-                            fontWeight = FontWeight.Normal,
-                            color = contentColor.copy(alpha = 0.75f),
+                    if (message.timestampEpochMs > 0L || message.isOutgoing) {
+                        Row(
                             modifier = Modifier.align(Alignment.End),
-                        )
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(4.dp),
+                        ) {
+                            if (message.timestampEpochMs > 0L) {
+                                Text(
+                                    text = formatTgMessageTimestamp(message.timestampEpochMs),
+                                    style = MaterialTheme.typography.labelSmall,
+                                    fontWeight = FontWeight.Normal,
+                                    color = contentColor.copy(alpha = 0.75f),
+                                )
+                            }
+                            if (message.isOutgoing) {
+                                val deliveryStatus = resolveTelegramDeliveryStatus(
+                                    isPending = message.isPending,
+                                    messageId = message.id,
+                                    lastReadOutboxMessageId = lastReadOutboxMessageId,
+                                )
+                                MessageDeliveryStatusIcon(
+                                    status = deliveryStatus,
+                                    messageId = message.id,
+                                    tint = contentColor.copy(alpha = 0.78f),
+                                )
+                            }
+                        }
                     }
                 }
             }

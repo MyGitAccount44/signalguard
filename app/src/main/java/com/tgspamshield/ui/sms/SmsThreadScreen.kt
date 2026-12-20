@@ -87,6 +87,7 @@ import com.tgspamshield.ui.common.ChatDateDivider
 import com.tgspamshield.ui.common.ChatWallpaperBackground
 import com.tgspamshield.ui.common.FloatingComposerBar
 import com.tgspamshield.ui.common.LinkifiedMessageText
+import com.tgspamshield.ui.common.MessageDeliveryStatusIcon
 import com.tgspamshield.ui.common.chatBubbleBackground
 import com.tgspamshield.ui.common.formatChatDateDivider
 import com.tgspamshield.ui.common.modernBubbleShape
@@ -714,15 +715,29 @@ private fun SmsMessageBubble(
                             color = contentColor,
                             style = messageBodyStyle,
                         )
-                        if (message.dateEpochMs > 0L) {
+                        if (message.dateEpochMs > 0L || !message.isIncoming) {
                             Spacer(modifier = Modifier.height(4.dp))
-                            Text(
-                                text = formatMessageTimestamp(message.dateEpochMs),
-                                style = MaterialTheme.typography.labelSmall,
-                                fontWeight = FontWeight.Normal,
-                                color = contentColor.copy(alpha = 0.75f),
+                            Row(
                                 modifier = Modifier.align(Alignment.End),
-                            )
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(4.dp),
+                            ) {
+                                if (message.dateEpochMs > 0L) {
+                                    Text(
+                                        text = formatMessageTimestamp(message.dateEpochMs),
+                                        style = MaterialTheme.typography.labelSmall,
+                                        fontWeight = FontWeight.Normal,
+                                        color = contentColor.copy(alpha = 0.75f),
+                                    )
+                                }
+                                if (!message.isIncoming) {
+                                    MessageDeliveryStatusIcon(
+                                        status = message.deliveryStatus,
+                                        messageId = message.id,
+                                        tint = contentColor.copy(alpha = 0.78f),
+                                    )
+                                }
+                            }
                         }
                     }
                 }

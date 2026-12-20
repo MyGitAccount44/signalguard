@@ -59,6 +59,7 @@ data class TelegramChatUiState(
     val activeInlineBotUsername: String? = null,
     val inlineResults: List<TelegramInlineResult> = emptyList(),
     val isLoadingInlineResults: Boolean = false,
+    val lastReadOutboxMessageId: Long = 0L,
 )
 
 class TelegramChatViewModel(
@@ -104,6 +105,15 @@ class TelegramChatViewModel(
                     refresh()
                 }
         }
+        viewModelScope.launch {
+            telegramClient.chatReadOutboxUpdates
+                .filter { (updatedChatId, _) -> updatedChatId == chatId }
+                .collect { (_, readOutboxId) ->
+                    _uiState.update { state ->
+                        state.copy(lastReadOutboxMessageId = readOutboxId)
+                    }
+                }
+        }
         if (settingsRepository != null) {
             viewModelScope.launch {
                 settingsRepository.settings.collect { settings ->
@@ -124,10 +134,18 @@ class TelegramChatViewModel(
             try {
                 val loaded = telegramClient.getChatMessages(chatId, 50)
                     .sortedWith(compareBy<TelegramChatMessage> { it.timestampEpochMs }.thenBy { it.id })
+                val readOutboxId = try {
+                    telegramClient.getChatLastReadOutboxMessageId(chatId)
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (_: Exception) {
+                    _uiState.value.lastReadOutboxMessageId
+                }
                 _uiState.update { state ->
                     val downloaded = state.downloadedPaths
                     state.copy(
                         messages = loaded.map { it.withDownloadedPaths(downloaded) },
+                        lastReadOutboxMessageId = readOutboxId,
                         isLoading = false,
                         errorMessage = null,
                     )

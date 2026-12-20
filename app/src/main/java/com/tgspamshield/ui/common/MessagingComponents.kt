@@ -25,6 +25,7 @@ import androidx.compose.material.icons.automirrored.filled.Send
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -52,10 +53,13 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.Shape
+import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.lerp
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.graphics.vector.path
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.positionInWindow
@@ -75,6 +79,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.tgspamshield.R
+import com.tgspamshield.domain.messaging.MessageDeliveryStatus
 import com.tgspamshield.domain.messaging.MessageSource
 import com.tgspamshield.domain.messaging.TelegramLinkPreview
 import com.tgspamshield.domain.model.ChatBackgroundPattern
@@ -910,5 +915,126 @@ fun TelegramLinkPreviewCard(
             }
         }
     }
+}
+
+private data class DeliveryStatusIconSpec(
+    val icon: ImageVector,
+    val size: Dp,
+    val contentDescription: String,
+    val tag: String?,
+)
+
+@Composable
+fun MessageDeliveryStatusIcon(
+    status: MessageDeliveryStatus,
+    messageId: Long?,
+    tint: Color,
+    modifier: Modifier = Modifier,
+    testTagOverride: String? = null,
+) {
+    val spec = when (status) {
+        MessageDeliveryStatus.SENDING -> DeliveryStatusIconSpec(
+            icon = ReceiptScheduleIcon,
+            size = 14.dp,
+            contentDescription = "Sending",
+            tag = messageId?.let { "receipt_sending_$it" },
+        )
+        MessageDeliveryStatus.SENT -> DeliveryStatusIconSpec(
+            icon = Icons.Rounded.Check,
+            size = 15.dp,
+            contentDescription = "Sent",
+            tag = messageId?.let { "receipt_sent_$it" },
+        )
+        MessageDeliveryStatus.READ -> DeliveryStatusIconSpec(
+            icon = ReceiptDoneAllIcon,
+            size = 15.dp,
+            contentDescription = "Read",
+            tag = messageId?.let { "receipt_read_$it" },
+        )
+    }
+    val resolvedTag = testTagOverride ?: spec.tag
+    Icon(
+        imageVector = spec.icon,
+        contentDescription = spec.contentDescription,
+        tint = tint,
+        modifier = modifier
+            .size(spec.size)
+            .then(if (resolvedTag != null) Modifier.testTag(resolvedTag) else Modifier),
+    )
+}
+
+private val ReceiptDoneAllIcon: ImageVector by lazy {
+    ImageVector.Builder(
+        name = "ReceiptDoneAll",
+        defaultWidth = 24.dp,
+        defaultHeight = 24.dp,
+        viewportWidth = 24f,
+        viewportHeight = 24f,
+    ).apply {
+        path(fill = SolidColor(Color.Black)) {
+            moveTo(17.3f, 6.3f)
+            curveToRelative(-0.39f, -0.39f, -1.02f, -0.39f, -1.41f, 0.0f)
+            lineToRelative(-5.64f, 5.64f)
+            lineToRelative(1.41f, 1.41f)
+            lineTo(17.3f, 7.7f)
+            curveToRelative(0.38f, -0.38f, 0.38f, -1.02f, 0.0f, -1.4f)
+            close()
+            moveTo(21.54f, 6.29f)
+            lineToRelative(-9.88f, 9.88f)
+            lineToRelative(-3.48f, -3.47f)
+            curveToRelative(-0.39f, -0.39f, -1.02f, -0.39f, -1.41f, 0.0f)
+            curveToRelative(-0.39f, 0.39f, -0.39f, 1.02f, 0.0f, 1.41f)
+            lineToRelative(4.18f, 4.18f)
+            curveToRelative(0.39f, 0.39f, 1.02f, 0.39f, 1.41f, 0.0f)
+            lineTo(22.95f, 7.71f)
+            curveToRelative(0.39f, -0.39f, 0.39f, -1.02f, 0.0f, -1.41f)
+            curveToRelative(-0.38f, -0.39f, -1.02f, -0.39f, -1.41f, -0.01f)
+            close()
+            moveTo(1.12f, 14.12f)
+            lineTo(5.3f, 18.3f)
+            curveToRelative(0.39f, 0.39f, 1.02f, 0.39f, 1.41f, 0.0f)
+            lineToRelative(0.7f, -0.7f)
+            lineToRelative(-4.88f, -4.9f)
+            curveToRelative(-0.39f, -0.39f, -1.02f, -0.39f, -1.41f, 0.0f)
+            curveToRelative(-0.39f, 0.39f, -0.39f, 1.03f, 0.0f, 1.42f)
+            close()
+        }
+    }.build()
+}
+
+private val ReceiptScheduleIcon: ImageVector by lazy {
+    ImageVector.Builder(
+        name = "ReceiptSchedule",
+        defaultWidth = 24.dp,
+        defaultHeight = 24.dp,
+        viewportWidth = 24f,
+        viewportHeight = 24f,
+    ).apply {
+        path(fill = SolidColor(Color.Black)) {
+            moveTo(11.99f, 2.0f)
+            curveTo(6.47f, 2.0f, 2.0f, 6.48f, 2.0f, 12.0f)
+            reflectiveCurveToRelative(4.47f, 10.0f, 9.99f, 10.0f)
+            curveTo(17.52f, 22.0f, 22.0f, 17.52f, 22.0f, 12.0f)
+            reflectiveCurveTo(17.52f, 2.0f, 11.99f, 2.0f)
+            close()
+            moveTo(12.0f, 20.0f)
+            curveToRelative(-4.42f, 0.0f, -8.0f, -3.58f, -8.0f, -8.0f)
+            reflectiveCurveToRelative(3.58f, -8.0f, 8.0f, -8.0f)
+            reflectiveCurveToRelative(8.0f, 3.58f, 8.0f, 8.0f)
+            reflectiveCurveToRelative(-3.58f, 8.0f, -8.0f, 8.0f)
+            close()
+            moveTo(11.75f, 7.0f)
+            curveToRelative(-0.41f, 0.0f, -0.75f, 0.34f, -0.75f, 0.75f)
+            verticalLineToRelative(4.68f)
+            curveToRelative(0.0f, 0.35f, 0.18f, 0.68f, 0.49f, 0.86f)
+            lineToRelative(4.15f, 2.49f)
+            curveToRelative(0.36f, 0.21f, 0.82f, 0.1f, 1.03f, -0.26f)
+            curveToRelative(0.21f, -0.36f, 0.1f, -0.82f, -0.26f, -1.03f)
+            lineToRelative(-3.91f, -2.34f)
+            verticalLineTo(7.75f)
+            curveTo(12.5f, 7.34f, 12.16f, 7.0f, 11.75f, 7.0f)
+            close()
+        }
+    }.build()
 }
 

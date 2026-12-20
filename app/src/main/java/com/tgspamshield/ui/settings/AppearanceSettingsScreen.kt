@@ -60,6 +60,7 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewModelScope
+import com.tgspamshield.domain.messaging.MessageDeliveryStatus
 import com.tgspamshield.domain.model.AppColorTheme
 import com.tgspamshield.domain.model.ChatBackgroundPattern
 import com.tgspamshield.domain.model.MAX_MESSAGE_CORNER_DP
@@ -72,6 +73,7 @@ import com.tgspamshield.domain.model.clampMessageCornerRadiusDp
 import com.tgspamshield.domain.model.clampMessageTextSizeSp
 import com.tgspamshield.domain.repository.SettingsRepository
 import com.tgspamshield.ui.common.ChatWallpaperBackground
+import com.tgspamshield.ui.common.MessageDeliveryStatusIcon
 import com.tgspamshield.ui.common.modernBubbleShape
 import com.tgspamshield.ui.theme.ChatAppearanceConfig
 import com.tgspamshield.ui.theme.ChatBubbleColors
@@ -646,12 +648,23 @@ private fun LiveChatPreviewCard(
                                     style = bodyStyle,
                                     color = bubbleColors.outgoingContent,
                                 )
-                                Text(
-                                    text = "09:42",
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = bubbleColors.outgoingContent.copy(alpha = 0.75f),
+                                Row(
                                     modifier = Modifier.align(Alignment.End),
-                                )
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                                ) {
+                                    Text(
+                                        text = "09:42",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = bubbleColors.outgoingContent.copy(alpha = 0.75f),
+                                    )
+                                    MessageDeliveryStatusIcon(
+                                        status = MessageDeliveryStatus.READ,
+                                        messageId = null,
+                                        tint = bubbleColors.outgoingContent.copy(alpha = 0.78f),
+                                        testTagOverride = "preview_receipt_read",
+                                    )
+                                }
                             }
                         }
                     }

@@ -1,6 +1,7 @@
 package com.tgspamshield.ui.sms
 
 import android.Manifest
+import android.provider.Telephony
 import androidx.activity.OnBackPressedDispatcher
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.LocalOnBackPressedDispatcherOwner
@@ -24,11 +25,13 @@ import androidx.lifecycle.ViewModelStore
 import androidx.test.core.app.ApplicationProvider
 import com.tgspamshield.ShieldApplication
 import com.tgspamshield.data.repository.InMemorySettingsRepository
+import com.tgspamshield.domain.messaging.MessageDeliveryStatus
 import com.tgspamshield.domain.model.ShieldSettings
 import com.tgspamshield.domain.sms.SmsMessageRecord
 import com.tgspamshield.domain.sms.SmsThreadSummary
 import com.tgspamshield.fakes.FakeIncomingSmsNotifier
 import com.tgspamshield.fakes.FakeSmsStore
+import com.tgspamshield.sms.mapSmsDeliveryStatus
 import com.tgspamshield.ui.theme.TgSpamShieldTheme
 import kotlinx.coroutines.CompletableDeferred
 import org.junit.Assert.assertEquals
@@ -814,5 +817,110 @@ class SmsScreensTest {
 
         viewModelStore.clear()
         assertNull(fakeNotifier.activeThreadId)
+    }
+
+    @Test
+    fun mapSmsDeliveryStatusMapsCompleteOutboxQueuedAndSent() {
+        assertEquals(
+            MessageDeliveryStatus.READ,
+            mapSmsDeliveryStatus(
+                type = Telephony.Sms.MESSAGE_TYPE_SENT,
+                status = Telephony.Sms.STATUS_COMPLETE,
+            ),
+        )
+        assertEquals(
+            MessageDeliveryStatus.SENDING,
+            mapSmsDeliveryStatus(
+                type = Telephony.Sms.MESSAGE_TYPE_OUTBOX,
+                status = Telephony.Sms.STATUS_NONE,
+            ),
+        )
+        assertEquals(
+            MessageDeliveryStatus.SENDING,
+            mapSmsDeliveryStatus(
+                type = Telephony.Sms.MESSAGE_TYPE_QUEUED,
+                status = Telephony.Sms.STATUS_PENDING,
+            ),
+        )
+        assertEquals(
+            MessageDeliveryStatus.SENT,
+            mapSmsDeliveryStatus(
+                type = Telephony.Sms.MESSAGE_TYPE_SENT,
+                status = Telephony.Sms.STATUS_NONE,
+            ),
+        )
+    }
+
+    @Test
+    @Config(qualifiers = "w411dp-h891dp")
+    fun smsThreadRendersDeliveryStatusCheckmarksOnOutgoingBubblesOnly() {
+        val fakeStore = FakeSmsStore(
+            initialMessages = mapOf(
+                42L to listOf(
+                    SmsMessageRecord(
+                        id = 1L,
+                        threadId = 42L,
+                        address = "+15550100",
+                        body = "Incoming message",
+                        dateEpochMs = 1_735_000_100_000L,
+                        isIncoming = true,
+                        isRead = true,
+                        deliveryStatus = MessageDeliveryStatus.SENT,
+                    ),
+                    SmsMessageRecord(
+                        id = 2L,
+                        threadId = 42L,
+                        address = "+15550100",
+                        body = "Queued SMS",
+                        dateEpochMs = 1_735_000_200_000L,
+                        isIncoming = false,
+                        isRead = true,
+                        deliveryStatus = MessageDeliveryStatus.SENDING,
+                    ),
+                    SmsMessageRecord(
+                        id = 3L,
+                        threadId = 42L,
+                        address = "+15550100",
+                        body = "Sent SMS",
+                        dateEpochMs = 1_735_000_300_000L,
+                        isIncoming = false,
+                        isRead = true,
+                        deliveryStatus = MessageDeliveryStatus.SENT,
+                    ),
+                    SmsMessageRecord(
+                        id = 4L,
+                        threadId = 42L,
+                        address = "+15550100",
+                        body = "Delivered SMS",
+                        dateEpochMs = 1_735_000_400_000L,
+                        isIncoming = false,
+                        isRead = true,
+                        deliveryStatus = MessageDeliveryStatus.READ,
+                    ),
+                ),
+            ),
+        )
+        val viewModel = SmsThreadViewModel(
+            smsStore = fakeStore,
+            initialThreadId = 42L,
+            initialAddress = "+15550100",
+        )
+
+        composeRule.setContent {
+            TgSpamShieldTheme {
+                SmsThreadRoute(
+                    viewModel = viewModel,
+                    onBack = {},
+                )
+            }
+        }
+
+        assertEquals(0, composeRule.onAllNodesWithTag("receipt_sent_1", useUnmergedTree = true).fetchSemanticsNodes().size)
+        assertEquals(0, composeRule.onAllNodesWithTag("receipt_read_1", useUnmergedTree = true).fetchSemanticsNodes().size)
+        assertEquals(0, composeRule.onAllNodesWithTag("receipt_sending_1", useUnmergedTree = true).fetchSemanticsNodes().size)
+
+        composeRule.onNodeWithTag("receipt_sending_2", useUnmergedTree = true).assertIsDisplayed()
+        composeRule.onNodeWithTag("receipt_sent_3", useUnmergedTree = true).assertIsDisplayed()
+        composeRule.onNodeWithTag("receipt_read_4", useUnmergedTree = true).assertIsDisplayed()
     }
 }
