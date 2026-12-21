@@ -3593,4 +3593,160 @@ class TdLibClientImplTest {
         assertEquals(6008, tgsPending.thumbnailFileId)
         assertNull(tgsPending.thumbnailLocalPath)
     }
+
+    @Test
+    fun getChatMessagesMapsMessageAnimatedEmojiWithAndWithoutStickerAsset() = runTest {
+        val fakeRaw = FakeTdRawClient()
+        val alice = tdUser(id = 301L, firstName = "Alice")
+        val client = createClient(fakeRaw = fakeRaw)
+        bringClientToReady(client = client, fakeRaw = fakeRaw, contacts = listOf(alice))
+
+        val chatId = 301L
+        val tgsAnimatedEmojiMsg = tdMessage(
+            id = 1L,
+            chatId = chatId,
+            senderUserId = 301L,
+            date = 1_700_000_100,
+            content = TdApi.MessageAnimatedEmoji().apply {
+                emoji = "👍"
+                animatedEmoji = TdApi.AnimatedEmoji().apply {
+                    stickerWidth = 512
+                    stickerHeight = 512
+                    sticker = TdApi.Sticker().apply {
+                        width = 512
+                        height = 512
+                        emoji = ""
+                        format = TdApi.StickerFormatTgs()
+                        sticker = tdFile(
+                            id = 7001,
+                            localPath = "/cache/thumbs_up.tgs",
+                            isDownloadingCompleted = true,
+                        )
+                        thumbnail = TdApi.Thumbnail().apply {
+                            file = tdFile(
+                                id = 7002,
+                                localPath = "/cache/thumbs_up_thumb.webp",
+                                isDownloadingCompleted = true,
+                            )
+                        }
+                    }
+                }
+            },
+        )
+        val webmAnimatedEmojiMsg = tdMessage(
+            id = 2L,
+            chatId = chatId,
+            senderUserId = 301L,
+            date = 1_700_000_200,
+            content = TdApi.MessageAnimatedEmoji().apply {
+                emoji = "🔥"
+                animatedEmoji = TdApi.AnimatedEmoji().apply {
+                    stickerWidth = 512
+                    stickerHeight = 512
+                    sticker = TdApi.Sticker().apply {
+                        width = 512
+                        height = 512
+                        emoji = "🔥"
+                        format = TdApi.StickerFormatWebm()
+                        sticker = tdFile(
+                            id = 7003,
+                            localPath = "/cache/fire.webm",
+                            isDownloadingCompleted = true,
+                        )
+                        thumbnail = TdApi.Thumbnail().apply {
+                            file = tdFile(
+                                id = 7004,
+                                localPath = "/cache/fire_thumb.webp",
+                                isDownloadingCompleted = true,
+                            )
+                        }
+                    }
+                }
+            },
+        )
+        val nullAnimatedEmojiMsg = tdMessage(
+            id = 3L,
+            chatId = chatId,
+            senderUserId = 301L,
+            date = 1_700_000_300,
+            content = TdApi.MessageAnimatedEmoji().apply {
+                emoji = "🎉"
+                animatedEmoji = null
+            },
+        )
+        val nullStickerInsideAnimatedEmojiMsg = tdMessage(
+            id = 4L,
+            chatId = chatId,
+            senderUserId = 301L,
+            date = 1_700_000_400,
+            content = TdApi.MessageAnimatedEmoji().apply {
+                emoji = "❤️"
+                animatedEmoji = TdApi.AnimatedEmoji().apply {
+                    sticker = null
+                }
+            },
+        )
+
+        fakeRaw.registerHandler<TdApi.GetChatHistory> { query ->
+            if (query.fromMessageId == 0L) {
+                TdApi.Messages(
+                    4,
+                    arrayOf(
+                        nullStickerInsideAnimatedEmojiMsg,
+                        nullAnimatedEmojiMsg,
+                        webmAnimatedEmojiMsg,
+                        tgsAnimatedEmojiMsg,
+                    ),
+                )
+            } else {
+                TdApi.Messages(0, emptyArray())
+            }
+        }
+
+        val messages = client.getChatMessages(chatId = chatId, limit = 20)
+        assertEquals(4, messages.size)
+
+        val tgsMapped = messages[0]
+        assertEquals("👍", tgsMapped.text)
+        assertFalse(tgsMapped.isMediaPlaceholder)
+        assertTrue(tgsMapped.isAnimatedEmoji)
+        assertFalse(tgsMapped.isLargeEmoji)
+        val tgsMedia = tgsMapped.media!!
+        assertEquals(TelegramMediaKind.STICKER, tgsMedia.kind)
+        assertEquals(TelegramStickerFormat.TGS, tgsMedia.stickerFormat)
+        assertEquals("👍", tgsMedia.stickerEmoji)
+        assertEquals(7002, tgsMedia.fileId)
+        assertEquals("/cache/thumbs_up_thumb.webp", tgsMedia.localPath)
+        assertEquals(7002, tgsMedia.thumbnailFileId)
+        assertEquals("/cache/thumbs_up_thumb.webp", tgsMedia.thumbnailLocalPath)
+
+        val webmMapped = messages[1]
+        assertEquals("🔥", webmMapped.text)
+        assertFalse(webmMapped.isMediaPlaceholder)
+        assertTrue(webmMapped.isAnimatedEmoji)
+        assertFalse(webmMapped.isLargeEmoji)
+        val webmMedia = webmMapped.media!!
+        assertEquals(TelegramMediaKind.STICKER, webmMedia.kind)
+        assertEquals(TelegramStickerFormat.WEBM, webmMedia.stickerFormat)
+        assertEquals("🔥", webmMedia.stickerEmoji)
+        assertEquals(7003, webmMedia.fileId)
+        assertEquals("/cache/fire.webm", webmMedia.localPath)
+        assertEquals(7004, webmMedia.thumbnailFileId)
+        assertEquals("/cache/fire_thumb.webp", webmMedia.thumbnailLocalPath)
+
+        val noAnimatedEmojiMapped = messages[2]
+        assertEquals("🎉", noAnimatedEmojiMapped.text)
+        assertFalse(noAnimatedEmojiMapped.isMediaPlaceholder)
+        assertTrue(noAnimatedEmojiMapped.isAnimatedEmoji)
+        assertTrue(noAnimatedEmojiMapped.isLargeEmoji)
+        assertNull(noAnimatedEmojiMapped.media)
+        assertEquals("🎉", nullAnimatedEmojiMsg.content.extractMessageSnippet())
+
+        val noStickerMapped = messages[3]
+        assertEquals("❤️", noStickerMapped.text)
+        assertFalse(noStickerMapped.isMediaPlaceholder)
+        assertTrue(noStickerMapped.isAnimatedEmoji)
+        assertTrue(noStickerMapped.isLargeEmoji)
+        assertNull(noStickerMapped.media)
+    }
 }
