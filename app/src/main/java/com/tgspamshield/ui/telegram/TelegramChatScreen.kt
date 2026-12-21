@@ -93,6 +93,7 @@ import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -421,8 +422,10 @@ fun TelegramChatContent(
         if (targetIndex != null) {
             pendingJumpMessageId = null
             lastLoadedOldestIdForJump = null
-            listState.animateScrollToItem(targetIndex)
-            highlightedMessageId = targetId
+            coroutineScope.launch {
+                listState.animateScrollToItem(targetIndex)
+                highlightedMessageId = targetId
+            }
         } else if (!uiState.isLoadingOlder) {
             if (!uiState.hasMoreOlderMessages) {
                 pendingJumpMessageId = null
@@ -1706,6 +1709,7 @@ private fun TelegramMessageBubble(
                             textColor = contentColor,
                             textStyle = messageBodyStyle,
                             showMeta = useInlineMetaInPlainText,
+                            modifier = Modifier.semantics(mergeDescendants = true) {},
                         ) {
                             TelegramMessageMeta(
                                 message = message,
