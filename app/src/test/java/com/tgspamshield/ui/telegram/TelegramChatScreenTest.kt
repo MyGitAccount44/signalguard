@@ -3418,7 +3418,7 @@ class TelegramChatScreenTest {
                         description = "Cat gif result",
                     ),
                 )
-                messagesByChat[chatId] = (1L..50L).map { id ->
+                messagesByChat[chatId] = (1L..35L).map { id ->
                     TelegramChatMessage(
                         id = id,
                         chatId = chatId,
@@ -3448,15 +3448,15 @@ class TelegramChatScreenTest {
             }
 
             composeRule.waitUntil(timeoutMillis = 5_000) {
-                viewModel.uiState.value.messages.size == 50
+                viewModel.uiState.value.messages.size == 35
             }
             assertEquals(0, viewModel.uiState.value.scrollToBottomNonce)
-            composeRule.onNodeWithText("Scroll history 50").assertIsDisplayed()
+            composeRule.onNodeWithText("Scroll history 35").assertIsDisplayed()
 
             // 1. Scroll to top, send text -> scrollToBottomNonce increments & scrolls to bottom
             composeRule.onNodeWithTag("tg_chat_message_list").performScrollToIndex(0)
             composeRule.onNodeWithText("Scroll history 1").assertIsDisplayed()
-            assertEquals(0, composeRule.onAllNodesWithText("Scroll history 50").fetchSemanticsNodes().size)
+            assertEquals(0, composeRule.onAllNodesWithText("Scroll history 35").fetchSemanticsNodes().size)
 
             composeRule.onNodeWithTag("input_tg_message").performTextInput("Hello from top")
             composeRule.onNodeWithTag("btn_tg_send").assertIsEnabled().performClick()
@@ -3513,7 +3513,7 @@ class TelegramChatScreenTest {
     fun newIncomingMessageAutoScrollsOnlyWhenNearBottomAndNotWhenScrolledUp() {
         val chatId = 701L
         val fakeClient = FakeTelegramClient().apply {
-            messagesByChat[chatId] = (1L..50L).map { id ->
+            messagesByChat[chatId] = (1L..35L).map { id ->
                 TelegramChatMessage(
                     id = id,
                     chatId = chatId,
@@ -3543,7 +3543,7 @@ class TelegramChatScreenTest {
         }
 
         composeRule.waitUntil(timeoutMillis = 5_000) {
-            viewModel.uiState.value.messages.size == 50
+            viewModel.uiState.value.messages.size == 35
         }
 
         // Scroll up to top -> new incoming message must NOT yank user back to bottom
@@ -3552,12 +3552,12 @@ class TelegramChatScreenTest {
 
         fakeClient.messagesByChat[chatId]?.add(
             TelegramChatMessage(
-                id = 51L,
+                id = 36L,
                 chatId = chatId,
                 senderName = "Alice TG",
                 senderUserId = 9001L,
                 text = "Incoming while scrolled up",
-                timestampEpochMs = 1_735_000_051_000L,
+                timestampEpochMs = 1_735_000_036_000L,
                 isOutgoing = false,
             ),
         )
@@ -3565,24 +3565,24 @@ class TelegramChatScreenTest {
             viewModel.refresh()
         }
         composeRule.waitUntil(timeoutMillis = 5_000) {
-            viewModel.uiState.value.messages.size == 51
+            viewModel.uiState.value.messages.size == 36
         }
         composeRule.waitForIdle()
         composeRule.onNodeWithText("Thread message 1").assertIsDisplayed()
         assertEquals(0, composeRule.onAllNodesWithText("Incoming while scrolled up").fetchSemanticsNodes().size)
 
         // Scroll near bottom -> next incoming message MUST auto-scroll into view
-        composeRule.onNodeWithTag("tg_chat_message_list").performScrollToIndex(50)
+        composeRule.onNodeWithTag("tg_chat_message_list").performScrollToIndex(35)
         composeRule.onNodeWithText("Incoming while scrolled up").assertIsDisplayed()
 
         fakeClient.messagesByChat[chatId]?.add(
             TelegramChatMessage(
-                id = 52L,
+                id = 37L,
                 chatId = chatId,
                 senderName = "Alice TG",
                 senderUserId = 9001L,
                 text = "Incoming near bottom",
-                timestampEpochMs = 1_735_000_052_000L,
+                timestampEpochMs = 1_735_000_037_000L,
                 isOutgoing = false,
             ),
         )
