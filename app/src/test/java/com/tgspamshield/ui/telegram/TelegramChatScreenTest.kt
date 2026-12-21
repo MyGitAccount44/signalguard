@@ -3755,4 +3755,154 @@ class TelegramChatScreenTest {
         assertEquals(2, computeTelegramMessageLazyIndex(messages, targetMessageId = 2L, isLoadingOlder = true))
         assertNull(computeTelegramMessageLazyIndex(messages, targetMessageId = 999L, isLoadingOlder = false))
     }
+
+    @Test
+    fun reactionPillRendersMiniReactorAvatarsInsteadOfCountWhenAtMostThreeWithAvatars() {
+        val avatar1 = createTempPngFile()
+        val avatar2 = createTempPngFile()
+        try {
+            val chatId = -100600L
+            val msgId = 10L
+            val fakeClient = FakeTelegramClient().apply {
+                messagesByChat[chatId] = mutableListOf(
+                    TelegramChatMessage(
+                        id = msgId,
+                        chatId = chatId,
+                        senderName = "Alice TG",
+                        senderUserId = 201L,
+                        text = "Shipped!",
+                        timestampEpochMs = 1_735_000_100_000L,
+                        isOutgoing = false,
+                        reactions = listOf(
+                            TelegramReactionCount(
+                                emoji = "👍",
+                                count = 3,
+                                isChosen = true,
+                                recentReactorAvatarPaths = listOf(
+                                    avatar1.absolutePath,
+                                    avatar2.absolutePath,
+                                    "/nonexistent/fallback_avatar.png",
+                                    avatar1.absolutePath,
+                                ),
+                            ),
+                            TelegramReactionCount(
+                                emoji = "🎉",
+                                count = 1,
+                                isChosen = false,
+                                recentReactorAvatarPaths = listOf(avatar1.absolutePath),
+                            ),
+                        ),
+                    ),
+                )
+            }
+            val viewModel = TelegramChatViewModel(
+                telegramClient = fakeClient,
+                chatId = chatId,
+                title = "Release Group",
+                kind = TelegramChatKind.SUPERGROUP,
+                peerUserId = null,
+            )
+
+            composeRule.setContent {
+                TgSpamShieldTheme {
+                    TelegramChatRoute(
+                        viewModel = viewModel,
+                        onBack = {},
+                    )
+                }
+            }
+
+            composeRule.onNodeWithTag("reaction_pill_${msgId}_👍").assertIsDisplayed()
+            composeRule.onNodeWithTag("reaction_avatar_${msgId}_👍_0", useUnmergedTree = true).assertIsDisplayed()
+            composeRule.onNodeWithTag("reaction_avatar_${msgId}_👍_1", useUnmergedTree = true).assertIsDisplayed()
+            composeRule.onNodeWithTag("reaction_avatar_${msgId}_👍_2", useUnmergedTree = true).assertIsDisplayed()
+            composeRule.onAllNodesWithTag("reaction_avatar_${msgId}_👍_3", useUnmergedTree = true).assertCountEquals(0)
+            composeRule.onNodeWithText("👍", useUnmergedTree = true).assertIsDisplayed()
+            composeRule.onAllNodesWithText("👍 3", useUnmergedTree = true).assertCountEquals(0)
+            composeRule.onAllNodesWithText("👍 3").assertCountEquals(0)
+
+            composeRule.onNodeWithTag("reaction_pill_${msgId}_🎉").assertIsDisplayed()
+            composeRule.onNodeWithTag("reaction_avatar_${msgId}_🎉_0", useUnmergedTree = true).assertIsDisplayed()
+            composeRule.onNodeWithText("🎉", useUnmergedTree = true).assertIsDisplayed()
+            composeRule.onAllNodesWithText("🎉 1", useUnmergedTree = true).assertCountEquals(0)
+            composeRule.onAllNodesWithText("🎉 1").assertCountEquals(0)
+
+            composeRule.onNodeWithTag("reaction_pill_${msgId}_🎉").performClick()
+            assertTrue(
+                fakeClient.toggledReactions.contains(
+                    FakeTelegramClient.ToggledReactionRecord(
+                        chatId = chatId,
+                        messageId = msgId,
+                        emoji = "🎉",
+                        currentlyChosen = false,
+                    ),
+                ),
+            )
+        } finally {
+            avatar1.delete()
+            avatar2.delete()
+        }
+    }
+
+    @Test
+    fun reactionPillFallsBackToNumericCountWhenCountExceedsThreeOrAvatarsEmpty() {
+        val avatar1 = createTempPngFile()
+        try {
+            val chatId = -100601L
+            val msgId = 11L
+            val fakeClient = FakeTelegramClient().apply {
+                messagesByChat[chatId] = mutableListOf(
+                    TelegramChatMessage(
+                        id = msgId,
+                        chatId = chatId,
+                        senderName = "Bob TG",
+                        senderUserId = 202L,
+                        text = "Big thread",
+                        timestampEpochMs = 1_735_000_200_000L,
+                        isOutgoing = false,
+                        reactions = listOf(
+                            TelegramReactionCount(
+                                emoji = "🔥",
+                                count = 4,
+                                isChosen = false,
+                                recentReactorAvatarPaths = listOf(avatar1.absolutePath),
+                            ),
+                            TelegramReactionCount(
+                                emoji = "❤",
+                                count = 2,
+                                isChosen = true,
+                                recentReactorAvatarPaths = emptyList(),
+                            ),
+                        ),
+                    ),
+                )
+            }
+            val viewModel = TelegramChatViewModel(
+                telegramClient = fakeClient,
+                chatId = chatId,
+                title = "Release Group",
+                kind = TelegramChatKind.SUPERGROUP,
+                peerUserId = null,
+            )
+
+            composeRule.setContent {
+                TgSpamShieldTheme {
+                    TelegramChatRoute(
+                        viewModel = viewModel,
+                        onBack = {},
+                    )
+                }
+            }
+
+            composeRule.onNodeWithTag("reaction_pill_${msgId}_🔥").assertIsDisplayed()
+            composeRule.onNodeWithText("🔥 4").assertIsDisplayed()
+            composeRule.onAllNodesWithTag("reaction_avatar_${msgId}_🔥_0", useUnmergedTree = true).assertCountEquals(0)
+
+            composeRule.onNodeWithTag("reaction_pill_${msgId}_❤").assertIsDisplayed()
+            composeRule.onNodeWithText("❤ 2").assertIsDisplayed()
+            composeRule.onAllNodesWithTag("reaction_avatar_${msgId}_❤_0", useUnmergedTree = true).assertCountEquals(0)
+        } finally {
+            avatar1.delete()
+        }
+    }
 }
