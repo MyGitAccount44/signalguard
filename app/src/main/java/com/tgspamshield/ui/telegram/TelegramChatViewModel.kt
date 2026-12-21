@@ -9,6 +9,7 @@ import com.tgspamshield.domain.messaging.TelegramChatKind
 import com.tgspamshield.domain.messaging.TelegramChatMessage
 import com.tgspamshield.domain.messaging.TelegramChatSummary
 import com.tgspamshield.domain.messaging.TelegramMediaKind
+import com.tgspamshield.domain.messaging.TelegramMessageReactor
 import com.tgspamshield.domain.model.TelegramInlineResult
 import com.tgspamshield.domain.model.TelegramMentionQuery
 import com.tgspamshield.domain.model.TelegramMentionSuggestion
@@ -62,6 +63,10 @@ data class TelegramChatUiState(
     val lastReadOutboxMessageId: Long = 0L,
     val chatAvatarLocalPath: String? = null,
     val chatSubtitle: String? = null,
+    val inspectingReactionMessageId: Long? = null,
+    val inspectingReactionFilterEmoji: String? = null,
+    val reactors: List<TelegramMessageReactor> = emptyList(),
+    val isLoadingReactors: Boolean = false,
 )
 
 class TelegramChatViewModel(
@@ -93,6 +98,7 @@ class TelegramChatViewModel(
 
     private var refreshJob: Job? = null
     private var reactionsLoadJob: Job? = null
+    private var reactionInspectorJob: Job? = null
     private var mentionSearchJob: Job? = null
     private var inlineQueryJob: Job? = null
     private var chatAvatarFileId: Int? = null
@@ -187,10 +193,10 @@ class TelegramChatViewModel(
                         requestMediaDownload(thumbnailFileId)
                     }
                     val media = message.media
-                    if (media != null && media.kind == TelegramMediaKind.ANIMATION) {
-                        val animThumbFileId = media.thumbnailFileId
-                        if (media.thumbnailLocalPath.isNullOrBlank() && animThumbFileId != null && animThumbFileId > 0) {
-                            requestMediaDownload(animThumbFileId)
+                    if (media != null && (media.kind == TelegramMediaKind.ANIMATION || media.kind == TelegramMediaKind.STICKER)) {
+                        val mediaThumbFileId = media.thumbnailFileId
+                        if (media.thumbnailLocalPath.isNullOrBlank() && mediaThumbFileId != null && mediaThumbFileId > 0) {
+                            requestMediaDownload(mediaThumbFileId)
                         }
                         if (media.localPath.isNullOrBlank() && media.fileId > 0) {
                             requestMediaDownload(media.fileId)
@@ -764,6 +770,72 @@ class TelegramChatViewModel(
             requestedEmoji = emoji,
             fetchAvailableFirst = false,
         )
+    }
+
+    fun inspectMessageReactions(messageId: Long, emoji: String? = null) {
+        reactionInspectorJob?.cancel()
+        _uiState.update {
+            it.copy(
+                actionMenuMessage = null,
+                inspectingReactionMessageId = messageId,
+                inspectingReactionFilterEmoji = emoji,
+                reactors = emptyList(),
+                isLoadingReactors = true,
+            )
+        }
+        reactionInspectorJob = viewModelScope.launch {
+            try {
+                val fetched = telegramClient.getMessageAddedReactions(
+                    chatId = chatId,
+                    messageId = messageId,
+                    emoji = emoji,
+                )
+                _uiState.update { state ->
+                    if (state.inspectingReactionMessageId == messageId &&
+                        state.inspectingReactionFilterEmoji == emoji
+                    ) {
+                        state.copy(
+                            reactors = fetched,
+                            isLoadingReactors = false,
+                        )
+                    } else {
+                        state
+                    }
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                _uiState.update { state ->
+                    if (state.inspectingReactionMessageId == messageId &&
+                        state.inspectingReactionFilterEmoji == emoji
+                    ) {
+                        state.copy(
+                            reactors = emptyList(),
+                            isLoadingReactors = false,
+                        )
+                    } else {
+                        state
+                    }
+                }
+            }
+        }
+    }
+
+    fun filterInspectedReactions(emoji: String?) {
+        val messageId = _uiState.value.inspectingReactionMessageId ?: return
+        inspectMessageReactions(messageId = messageId, emoji = emoji)
+    }
+
+    fun dismissReactionInspector() {
+        reactionInspectorJob?.cancel()
+        _uiState.update {
+            it.copy(
+                inspectingReactionMessageId = null,
+                inspectingReactionFilterEmoji = null,
+                reactors = emptyList(),
+                isLoadingReactors = false,
+            )
+        }
     }
 
     fun dismissStatusMessage() {

@@ -43,6 +43,7 @@
 | M24: Phase 6 — GIF Playback, Compact Reaction Picker, Full Telegram Notifications & Messages-First Launch (`v0.8.0`, `versionCode = 10`) | `milestone-24-p6-gifs-ux` | PR Open | Pending Lead (`334/334` tests, `0` lint errors) | Pending |
 | M25: Phase 7 — Gradient Bubble Themes, Read Receipts & Chat TopAppBar Avatars (`v0.9.0`, `versionCode = 11`) | `milestone-25-p7-gradients-receipts` | PR Open | Pending Lead (`359/359` tests, `0` lint errors) | Pending |
 | M26: Hotfix `v0.9.1` — Vibrant Gradients on Incoming & Outgoing Bubbles + Carousel Order (`versionCode = 12`) | `milestone-26-gradient-all-bubbles` | PR Open | Pending Lead (`363/363` tests, `0` lint errors) | Pending |
+| M27: Inline Stickers (WebP/WebM/TGS) & Reaction Reactor Inspector (`v0.9.2`, `versionCode = 13`) | `milestone-27-stickers-reactors` | PR Open | Pending Lead (`374/374` tests, `0` lint errors) | Pending |
 
 ## Ticket Board
 | ID | GH Issue / PR | Milestone | Tier | Role | Summary | Status |
@@ -124,6 +125,10 @@
 | `T-2504` | `#266` / `Pending` | M25 | `flash` | `qa_worker` | Mandatory QA & Audit: `BUG-2501` fix (`ChatBubbleBox`), `TICKETS.md`, invariant audit & Gradle QA (`359/359` tests, `0` lint errors, `assembleDebug`/`lintDebug` PASS, all invariants PASS) | DONE |
 | `T-2601` | `#273` / `PR #275` | M26 | `flash` | `dev_worker` | Vibrant Gradients on BOTH Incoming & Outgoing Bubbles + Carousel Order + `v0.9.1` (`versionCode = 12`) Bump | DONE (Merged `PR #275`) |
 | `T-2602` | `#274` / `Pending` | M26 | `flash` | `qa_worker` | Mandatory QA, Lint, Build & Invariant Audit (`363/363` tests, `0` lint errors, `assembleDebug`/`lintDebug` PASS, all invariants PASS) | DONE |
+| `T-2701` | `#278` / `PR #281` | M27 | `flash` | `dev_worker` | Inline Telegram Sticker Rendering (WebP, WebM Video & TGS Thumbnail) | DONE (Merged `PR #281`) |
+| `T-2702` | `#279` / `PR #282` | M27 | `flash` | `dev_worker` | Long-Press Reaction Pill Reactor Inspector & `v0.9.2` (`versionCode = 13`) Bump | DONE (Merged `PR #282`) |
+| `BUG-2701` | `#283` / `PR #284` | M27 | `flash` | `dev_worker` | Use unmerged semantics tree for non-clickable sticker fallback assertions in `TelegramChatScreenTest` | DONE (Merged `PR #284`) |
+| `T-2703` | `#280` / `Pending` | M27 | `flash` | `qa_worker` | Mandatory QA, Lint, Build & Invariant Audit (`374/374` tests, `0` lint errors, `assembleDebug`/`lintDebug` PASS, all invariants PASS) | DONE |
 
 ## Bug Tracker (`BUG-*` synced with GitHub Issues)
 | Bug ID | GH Issue | Milestone | Found By | Summary | Status |
@@ -148,3 +153,4 @@
 | `BUG-2201` | `#239` | M22 | `qa_worker` (`T-2204`) | `SmsScreensTest.smsThreadBackHandlerDismissesActionDialogForwardDialogAndMultiSelectBeforeNavigatingBack` hangs with `AppNotIdleException` at `SmsScreensTest.kt:760` (`AlertDialog` missing `usePlatformDefaultWidth = false` in `SmsThreadScreen.kt`) | Closed (`PR #240`) |
 | `BUG-2401` | `#259` | M24 | `dev_worker` | `FakeIncomingSmsNotifier` in `SmsProcessorTest.kt` missing `override val activeThreadId` after `IncomingSmsNotifier` interface update | Closed (`PR #260`) |
 | `BUG-2501` | `—` | M25 | `qa_worker` (`T-2504`) | `@Composable fun Modifier.chatBubbleBackground` in `MessagingComponents.kt` triggered `ModifierDeclarationDetector` `NoClassDefFoundError: androidx/compose/lint/Names$Ui$Layout` crash in `:app:lintAnalyzeDebug`; refactored to `ChatBubbleBox` composable | Fixed in `T-2504` |
+| `BUG-2701` | `#283` | M27 | `qa_worker` (`T-2703`) | `TelegramChatScreenTest.downloadingOrUnavailableStickerShowsEmojiFallbackAndProgressIndicator` failed because non-clickable `media_sticker_*` merged into `ChatBubbleBox` semantics; fixed with `useUnmergedTree = true` | Closed (`PR #284`) |

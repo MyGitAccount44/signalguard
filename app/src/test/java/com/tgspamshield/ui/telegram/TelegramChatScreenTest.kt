@@ -30,6 +30,9 @@ import com.tgspamshield.domain.messaging.TelegramChatSummary
 import com.tgspamshield.domain.messaging.TelegramLinkPreview
 import com.tgspamshield.domain.messaging.TelegramMediaInfo
 import com.tgspamshield.domain.messaging.TelegramMediaKind
+import com.tgspamshield.domain.messaging.TelegramMessageReactor
+import com.tgspamshield.domain.messaging.TelegramReactionCount
+import com.tgspamshield.domain.messaging.TelegramStickerFormat
 import com.tgspamshield.domain.model.AppColorTheme
 import com.tgspamshield.domain.model.ShieldSettings
 import com.tgspamshield.domain.model.TelegramInlineResult
@@ -500,10 +503,10 @@ class TelegramChatScreenTest {
             ),
         )
         composeRule.waitUntil(timeoutMillis = 5_000) {
-            composeRule.onAllNodesWithTag("reaction_chip_${msgId}_👍")
+            composeRule.onAllNodesWithTag("reaction_pill_${msgId}_👍")
                 .fetchSemanticsNodes().isNotEmpty()
         }
-        composeRule.onNodeWithTag("reaction_chip_${msgId}_👍").assertIsDisplayed().performClick()
+        composeRule.onNodeWithTag("reaction_pill_${msgId}_👍").assertIsDisplayed().performClick()
 
         assertTrue(
             fakeClient.toggledReactions.contains(
@@ -516,7 +519,7 @@ class TelegramChatScreenTest {
             ),
         )
         composeRule.waitUntil(timeoutMillis = 5_000) {
-            composeRule.onAllNodesWithTag("reaction_chip_${msgId}_👍")
+            composeRule.onAllNodesWithTag("reaction_pill_${msgId}_👍")
                 .fetchSemanticsNodes().isEmpty()
         }
     }
@@ -839,10 +842,10 @@ class TelegramChatScreenTest {
             }
         }
         composeRule.waitUntil(timeoutMillis = 5_000) {
-            composeRule.onAllNodesWithTag("reaction_chip_${msgId}_🔥")
+            composeRule.onAllNodesWithTag("reaction_pill_${msgId}_🔥")
                 .fetchSemanticsNodes().isNotEmpty()
         }
-        composeRule.onNodeWithTag("reaction_chip_${msgId}_🔥").assertIsDisplayed()
+        composeRule.onNodeWithTag("reaction_pill_${msgId}_🔥").assertIsDisplayed()
     }
 
     @Test
@@ -1047,7 +1050,7 @@ class TelegramChatScreenTest {
             }
         }
         composeRule.waitUntil(timeoutMillis = 5_000) {
-            composeRule.onAllNodesWithTag("reaction_chip_${msgId}_❤")
+            composeRule.onAllNodesWithTag("reaction_pill_${msgId}_❤")
                 .fetchSemanticsNodes().isNotEmpty()
         }
 
@@ -1106,7 +1109,7 @@ class TelegramChatScreenTest {
             }
         }
         composeRule.waitUntil(timeoutMillis = 5_000) {
-            composeRule.onAllNodesWithTag("reaction_chip_${msgId}_👍")
+            composeRule.onAllNodesWithTag("reaction_pill_${msgId}_👍")
                 .fetchSemanticsNodes().isNotEmpty()
         }
     }
@@ -2270,5 +2273,649 @@ class TelegramChatScreenTest {
         composeRule.onNodeWithText("Incoming gradient hello").assertIsDisplayed()
         composeRule.onNodeWithTag("tg_message_2").assertIsDisplayed()
         composeRule.onNodeWithText("Outgoing gradient reply").assertIsDisplayed()
+    }
+
+    @Test
+    fun viewModelReactionInspectorInspectsFiltersDismissesAndHandlesErrors() {
+        val chatId = -100300L
+        val msgId = 77L
+        val aliceReactor = TelegramMessageReactor(
+            userId = 201L,
+            displayName = "Alice TG",
+            username = "alice_tg",
+            emoji = "👍",
+            reactedAtEpochSec = 100L,
+        )
+        val bobReactor = TelegramMessageReactor(
+            userId = 202L,
+            displayName = "Bob TG",
+            username = null,
+            emoji = "🔥",
+            reactedAtEpochSec = 200L,
+        )
+        val fakeClient = FakeTelegramClient().apply {
+            addedReactionsByMessage[chatId to msgId] = listOf(aliceReactor, bobReactor)
+        }
+        val viewModel = TelegramChatViewModel(
+            telegramClient = fakeClient,
+            chatId = chatId,
+            title = "Team Chat",
+            kind = TelegramChatKind.SUPERGROUP,
+            peerUserId = null,
+        )
+
+        composeRule.setContent {
+            TgSpamShieldTheme {
+                TelegramChatRoute(
+                    viewModel = viewModel,
+                    onBack = {},
+                )
+            }
+        }
+
+        composeRule.runOnUiThread {
+            viewModel.inspectMessageReactions(msgId, "👍")
+        }
+        composeRule.waitUntil(timeoutMillis = 5_000) {
+            !viewModel.uiState.value.isLoadingReactors &&
+                viewModel.uiState.value.reactors == listOf(aliceReactor)
+        }
+        assertEquals(msgId, viewModel.uiState.value.inspectingReactionMessageId)
+        assertEquals("👍", viewModel.uiState.value.inspectingReactionFilterEmoji)
+
+        composeRule.runOnUiThread {
+            viewModel.filterInspectedReactions(null)
+        }
+        composeRule.waitUntil(timeoutMillis = 5_000) {
+            !viewModel.uiState.value.isLoadingReactors &&
+                viewModel.uiState.value.reactors == listOf(bobReactor, aliceReactor)
+        }
+        assertNull(viewModel.uiState.value.inspectingReactionFilterEmoji)
+
+        fakeClient.failNextGetMessageAddedReactions = IllegalStateException("Network error")
+        composeRule.runOnUiThread {
+            viewModel.filterInspectedReactions("🔥")
+        }
+        composeRule.waitUntil(timeoutMillis = 5_000) {
+            !viewModel.uiState.value.isLoadingReactors &&
+                viewModel.uiState.value.inspectingReactionFilterEmoji == "🔥"
+        }
+        assertTrue(viewModel.uiState.value.reactors.isEmpty())
+
+        composeRule.runOnUiThread {
+            viewModel.dismissReactionInspector()
+        }
+        composeRule.waitUntil(timeoutMillis = 5_000) {
+            viewModel.uiState.value.inspectingReactionMessageId == null
+        }
+        assertNull(viewModel.uiState.value.inspectingReactionFilterEmoji)
+        assertTrue(viewModel.uiState.value.reactors.isEmpty())
+        assertEquals(false, viewModel.uiState.value.isLoadingReactors)
+    }
+
+    @Test
+    fun longPressReactionPillOpensReactorInspectorAndFiltersByEmoji() {
+        val chatId = -100400L
+        val msgId = 10L
+        val fakeClient = FakeTelegramClient().apply {
+            messagesByChat[chatId] = mutableListOf(
+                TelegramChatMessage(
+                    id = msgId,
+                    chatId = chatId,
+                    senderName = "Alice TG",
+                    senderUserId = 201L,
+                    text = "Launch day!",
+                    timestampEpochMs = 1_735_000_100_000L,
+                    isOutgoing = false,
+                    reactions = listOf(
+                        TelegramReactionCount(emoji = "👍", count = 2, isChosen = true),
+                        TelegramReactionCount(emoji = "🔥", count = 1, isChosen = false),
+                    ),
+                ),
+            )
+            addedReactionsByMessage[chatId to msgId] = listOf(
+                TelegramMessageReactor(
+                    userId = 201L,
+                    displayName = "Alice TG",
+                    username = "alice_tg",
+                    emoji = "👍",
+                    reactedAtEpochSec = 300L,
+                ),
+                TelegramMessageReactor(
+                    userId = 202L,
+                    displayName = "Bob NoUser",
+                    username = null,
+                    emoji = "👍",
+                    reactedAtEpochSec = 200L,
+                ),
+                TelegramMessageReactor(
+                    userId = 203L,
+                    displayName = "Carol TG",
+                    username = "carol_tg",
+                    emoji = "🔥",
+                    reactedAtEpochSec = 400L,
+                ),
+            )
+        }
+        val viewModel = TelegramChatViewModel(
+            telegramClient = fakeClient,
+            chatId = chatId,
+            title = "Launch Group",
+            kind = TelegramChatKind.SUPERGROUP,
+            peerUserId = null,
+        )
+
+        composeRule.setContent {
+            TgSpamShieldTheme {
+                TelegramChatRoute(
+                    viewModel = viewModel,
+                    onBack = {},
+                )
+            }
+        }
+
+        composeRule.onNodeWithTag("reaction_pill_${msgId}_👍")
+            .assertIsDisplayed()
+            .performTouchInput { longClick() }
+
+        composeRule.waitUntil(timeoutMillis = 5_000) {
+            composeRule.onAllNodesWithTag("reactor_row_201_👍")
+                .fetchSemanticsNodes().isNotEmpty()
+        }
+        composeRule.onNodeWithTag("reaction_inspector_dialog").assertIsDisplayed()
+        composeRule.onNodeWithText("Reactions").assertIsDisplayed()
+        composeRule.onNodeWithTag("reactor_row_201_👍").assertIsDisplayed()
+        composeRule.onNodeWithTag("reactor_row_202_👍").assertIsDisplayed()
+        composeRule.onNodeWithText("@alice_tg").assertIsDisplayed()
+        composeRule.onAllNodesWithTag("reactor_row_203_🔥").assertCountEquals(0)
+
+        composeRule.onNodeWithTag("reaction_filter_all").performClick()
+        composeRule.waitUntil(timeoutMillis = 5_000) {
+            composeRule.onAllNodesWithTag("reactor_row_203_🔥")
+                .fetchSemanticsNodes().isNotEmpty()
+        }
+        composeRule.onNodeWithTag("reactor_row_201_👍").assertIsDisplayed()
+        composeRule.onNodeWithTag("reactor_row_203_🔥").assertIsDisplayed()
+
+        composeRule.onNodeWithTag("reaction_filter_🔥").performClick()
+        composeRule.waitUntil(timeoutMillis = 5_000) {
+            composeRule.onAllNodesWithTag("reactor_row_201_👍")
+                .fetchSemanticsNodes().isEmpty()
+        }
+        composeRule.onNodeWithTag("reactor_row_203_🔥").assertIsDisplayed()
+        composeRule.onNodeWithText("@carol_tg").assertIsDisplayed()
+    }
+
+    @Test
+    fun messageActionMenuReactionsItemOpensInspectorAndBackHandlerDismisses() {
+        val chatId = -100500L
+        val msgWithReactions = 1L
+        val msgWithoutReactions = 2L
+        val fakeClient = FakeTelegramClient().apply {
+            messagesByChat[chatId] = mutableListOf(
+                TelegramChatMessage(
+                    id = msgWithReactions,
+                    chatId = chatId,
+                    senderName = "Alice TG",
+                    senderUserId = 201L,
+                    text = "Has reactions",
+                    timestampEpochMs = 1_735_000_100_000L,
+                    isOutgoing = false,
+                    reactions = listOf(TelegramReactionCount(emoji = "❤", count = 1)),
+                ),
+                TelegramChatMessage(
+                    id = msgWithoutReactions,
+                    chatId = chatId,
+                    senderName = "Alice TG",
+                    senderUserId = 201L,
+                    text = "No reactions yet",
+                    timestampEpochMs = 1_735_000_200_000L,
+                    isOutgoing = false,
+                    reactions = emptyList(),
+                ),
+            )
+            addedReactionsByMessage[chatId to msgWithReactions] = listOf(
+                TelegramMessageReactor(
+                    userId = 201L,
+                    displayName = "Alice TG",
+                    username = "alice_tg",
+                    emoji = "❤",
+                    reactedAtEpochSec = 500L,
+                ),
+            )
+        }
+        val viewModel = TelegramChatViewModel(
+            telegramClient = fakeClient,
+            chatId = chatId,
+            title = "Group Chat",
+            kind = TelegramChatKind.BASIC_GROUP,
+            peerUserId = null,
+        )
+
+        var backDispatcher: OnBackPressedDispatcher? = null
+        var backCalls = 0
+        composeRule.setContent {
+            backDispatcher = LocalOnBackPressedDispatcherOwner.current?.onBackPressedDispatcher
+            TgSpamShieldTheme {
+                BackHandler(enabled = true) {
+                    backCalls += 1
+                }
+                TelegramChatRoute(
+                    viewModel = viewModel,
+                    onBack = { backCalls += 1 },
+                )
+            }
+        }
+
+        // Message without reactions should not show "Reactions" action item
+        composeRule.onNodeWithText("No reactions yet").performClick()
+        composeRule.mainClock.advanceTimeBy(400L)
+        composeRule.onNodeWithTag("message_action_dialog").assertIsDisplayed()
+        composeRule.onAllNodesWithTag("btn_inspect_reactions").assertCountEquals(0)
+
+        composeRule.runOnIdle { backDispatcher!!.onBackPressed() }
+        composeRule.waitForIdle()
+        assertEquals(0, composeRule.onAllNodesWithTag("message_action_dialog").fetchSemanticsNodes().size)
+
+        // Message with reactions shows "Reactions" action item and opens inspector on tap
+        composeRule.onNodeWithText("Has reactions").performClick()
+        composeRule.mainClock.advanceTimeBy(400L)
+        composeRule.onNodeWithTag("btn_inspect_reactions").assertIsDisplayed().performClick()
+
+        composeRule.waitUntil(timeoutMillis = 5_000) {
+            composeRule.onAllNodesWithTag("reactor_row_201_❤")
+                .fetchSemanticsNodes().isNotEmpty()
+        }
+        assertEquals(0, composeRule.onAllNodesWithTag("message_action_dialog").fetchSemanticsNodes().size)
+        composeRule.onNodeWithTag("reaction_inspector_dialog").assertIsDisplayed()
+        assertNull(viewModel.uiState.value.inspectingReactionFilterEmoji)
+
+        // BackHandler dismisses reactor sheet without leaving chat
+        composeRule.runOnIdle { backDispatcher!!.onBackPressed() }
+        composeRule.waitForIdle()
+        assertEquals(0, composeRule.onAllNodesWithTag("reaction_inspector_dialog").fetchSemanticsNodes().size)
+        assertNull(viewModel.uiState.value.inspectingReactionMessageId)
+        assertEquals(0, backCalls)
+    }
+
+    @Test
+    fun stickerViewModelAutoDownloadsFileAndThumbnailAndUpdatesPathsReactively() {
+        val chatId = 701L
+        val fakeClient = FakeTelegramClient().apply {
+            downloadableFiles[811] = "/cache/sticker_811.webm"
+            downloadableFiles[812] = "/cache/sticker_thumb_812.webp"
+            downloadableFiles[813] = "/cache/sticker_tgs_thumb_813.webp"
+            messagesByChat[chatId] = mutableListOf(
+                TelegramChatMessage(
+                    id = 1L,
+                    chatId = chatId,
+                    senderName = "Alice TG",
+                    senderUserId = 9001L,
+                    text = "[Media]",
+                    timestampEpochMs = 1_735_000_100_000L,
+                    isOutgoing = false,
+                    isMediaPlaceholder = true,
+                    media = TelegramMediaInfo(
+                        kind = TelegramMediaKind.STICKER,
+                        fileId = 811,
+                        localPath = null,
+                        thumbnailFileId = 812,
+                        thumbnailLocalPath = null,
+                        stickerFormat = TelegramStickerFormat.WEBM,
+                        stickerEmoji = "🕺",
+                    ),
+                ),
+                TelegramChatMessage(
+                    id = 2L,
+                    chatId = chatId,
+                    senderName = "Alice TG",
+                    senderUserId = 9001L,
+                    text = "[Media]",
+                    timestampEpochMs = 1_735_000_200_000L,
+                    isOutgoing = false,
+                    isMediaPlaceholder = true,
+                    media = TelegramMediaInfo(
+                        kind = TelegramMediaKind.STICKER,
+                        fileId = 813,
+                        localPath = null,
+                        thumbnailFileId = 813,
+                        thumbnailLocalPath = null,
+                        stickerFormat = TelegramStickerFormat.TGS,
+                        stickerEmoji = "🚀",
+                    ),
+                ),
+            )
+        }
+
+        val viewModel = TelegramChatViewModel(
+            telegramClient = fakeClient,
+            chatId = chatId,
+            title = "Alice TG",
+            kind = TelegramChatKind.PRIVATE,
+            peerUserId = 9001L,
+        )
+        ShadowLooper.idleMainLooper()
+        composeRule.waitForIdle()
+
+        val state = viewModel.uiState.value
+        assertEquals("/cache/sticker_811.webm", state.downloadedPaths[811])
+        assertEquals("/cache/sticker_thumb_812.webp", state.downloadedPaths[812])
+        assertEquals("/cache/sticker_tgs_thumb_813.webp", state.downloadedPaths[813])
+        assertTrue(811 in fakeClient.downloadedFileIds)
+        assertTrue(812 in fakeClient.downloadedFileIds)
+        assertTrue(813 in fakeClient.downloadedFileIds)
+
+        val webmMedia = state.messages[0].media!!
+        assertEquals("/cache/sticker_811.webm", webmMedia.localPath)
+        assertEquals("/cache/sticker_thumb_812.webp", webmMedia.thumbnailLocalPath)
+
+        val tgsMedia = state.messages[1].media!!
+        assertEquals("/cache/sticker_tgs_thumb_813.webp", tgsMedia.localPath)
+        assertEquals("/cache/sticker_tgs_thumb_813.webp", tgsMedia.thumbnailLocalPath)
+    }
+
+    @Test
+    fun webpStickerDownloadsRendersInlineImageAndOpensLightbox() {
+        val stickerFile = File.createTempFile("tg_sticker_", ".webp").apply {
+            deleteOnExit()
+            val bitmap = Bitmap.createBitmap(32, 32, Bitmap.Config.ARGB_8888)
+            try {
+                outputStream().use { out ->
+                    @Suppress("DEPRECATION")
+                    assertTrue(bitmap.compress(Bitmap.CompressFormat.WEBP, 100, out))
+                }
+            } finally {
+                bitmap.recycle()
+            }
+        }
+        try {
+            val chatId = 701L
+            val fileId = 910
+            val messageId = 1L
+            val fakeClient = FakeTelegramClient().apply {
+                downloadableFiles[fileId] = stickerFile.absolutePath
+                messagesByChat[chatId] = mutableListOf(
+                    TelegramChatMessage(
+                        id = messageId,
+                        chatId = chatId,
+                        senderName = "Alice TG",
+                        senderUserId = 9001L,
+                        text = "[Media]",
+                        timestampEpochMs = 1_735_000_100_000L,
+                        isOutgoing = false,
+                        isMediaPlaceholder = true,
+                        media = TelegramMediaInfo(
+                            kind = TelegramMediaKind.STICKER,
+                            fileId = fileId,
+                            localPath = null,
+                            width = 512,
+                            height = 512,
+                            stickerFormat = TelegramStickerFormat.WEBP,
+                            stickerEmoji = "😎",
+                        ),
+                    ),
+                )
+            }
+            val viewModel = TelegramChatViewModel(
+                telegramClient = fakeClient,
+                chatId = chatId,
+                title = "Alice TG",
+                kind = TelegramChatKind.PRIVATE,
+                peerUserId = 9001L,
+            )
+
+            composeRule.setContent {
+                TgSpamShieldTheme {
+                    TelegramChatRoute(
+                        viewModel = viewModel,
+                        onBack = {},
+                    )
+                }
+            }
+
+            composeRule.waitUntil(timeoutMillis = 5_000) {
+                composeRule.onAllNodesWithTag("media_sticker_image_$messageId", useUnmergedTree = true)
+                    .fetchSemanticsNodes().isNotEmpty()
+            }
+
+            assertTrue(fileId in fakeClient.downloadedFileIds)
+            assertEquals(0, composeRule.onAllNodesWithTag("media_card_$messageId").fetchSemanticsNodes().size)
+            composeRule.onNodeWithTag("media_sticker_$messageId").assertIsDisplayed()
+            composeRule.onNodeWithTag("media_sticker_image_$messageId", useUnmergedTree = true).assertIsDisplayed()
+
+            composeRule.onNodeWithTag("media_sticker_$messageId").performClick()
+            composeRule.onNodeWithTag("btn_close_lightbox").assertIsDisplayed()
+            composeRule.waitUntil(timeoutMillis = 10_000) {
+                composeRule.onAllNodesWithTag("lightbox_image")
+                    .fetchSemanticsNodes().isNotEmpty()
+            }
+            composeRule.onNodeWithTag("lightbox_image").assertIsDisplayed()
+
+            composeRule.onNodeWithTag("btn_close_lightbox").performClick()
+            assertEquals(0, composeRule.onAllNodesWithTag("btn_close_lightbox").fetchSemanticsNodes().size)
+        } finally {
+            stickerFile.delete()
+        }
+    }
+
+    @Test
+    fun webmStickerRendersLoopingVideoAndOpensAnimationLightbox() {
+        val thumbFile = createTempPngFile()
+        val webmFile = File.createTempFile("tg_sticker_", ".webm").apply {
+            deleteOnExit()
+            writeBytes(byteArrayOf(0x1A, 0x45, (0xDF).toByte(), (0xA3).toByte()))
+        }
+        try {
+            val chatId = 701L
+            val fileId = 920
+            val thumbFileId = 921
+            val messageId = 1L
+            val fakeClient = FakeTelegramClient().apply {
+                downloadableFiles[fileId] = webmFile.absolutePath
+                downloadableFiles[thumbFileId] = thumbFile.absolutePath
+                messagesByChat[chatId] = mutableListOf(
+                    TelegramChatMessage(
+                        id = messageId,
+                        chatId = chatId,
+                        senderName = "Alice TG",
+                        senderUserId = 9001L,
+                        text = "[Media]",
+                        timestampEpochMs = 1_735_000_100_000L,
+                        isOutgoing = false,
+                        isMediaPlaceholder = true,
+                        media = TelegramMediaInfo(
+                            kind = TelegramMediaKind.STICKER,
+                            fileId = fileId,
+                            localPath = null,
+                            width = 512,
+                            height = 512,
+                            thumbnailFileId = thumbFileId,
+                            thumbnailLocalPath = null,
+                            stickerFormat = TelegramStickerFormat.WEBM,
+                            stickerEmoji = "🕺",
+                        ),
+                    ),
+                )
+            }
+            val viewModel = TelegramChatViewModel(
+                telegramClient = fakeClient,
+                chatId = chatId,
+                title = "Alice TG",
+                kind = TelegramChatKind.PRIVATE,
+                peerUserId = 9001L,
+            )
+
+            composeRule.setContent {
+                TgSpamShieldTheme {
+                    TelegramChatRoute(
+                        viewModel = viewModel,
+                        onBack = {},
+                    )
+                }
+            }
+
+            composeRule.waitUntil(timeoutMillis = 5_000) {
+                val media = viewModel.uiState.value.messages.firstOrNull()?.media
+                media?.localPath == webmFile.absolutePath &&
+                    media.thumbnailLocalPath == thumbFile.absolutePath
+            }
+
+            assertTrue(fileId in fakeClient.downloadedFileIds)
+            assertTrue(thumbFileId in fakeClient.downloadedFileIds)
+            composeRule.onNodeWithTag("media_sticker_$messageId").assertIsDisplayed()
+            composeRule.onNodeWithTag("media_sticker_video_$messageId", useUnmergedTree = true).assertIsDisplayed()
+
+            composeRule.onNodeWithTag("media_sticker_$messageId").performClick()
+            composeRule.onNodeWithTag("btn_close_lightbox").assertIsDisplayed()
+            composeRule.onNodeWithTag("lightbox_animation").assertIsDisplayed()
+
+            composeRule.onNodeWithTag("btn_close_lightbox").performClick()
+            assertEquals(0, composeRule.onAllNodesWithTag("lightbox_animation").fetchSemanticsNodes().size)
+        } finally {
+            thumbFile.delete()
+            webmFile.delete()
+        }
+    }
+
+    @Test
+    fun tgsStickerDownloadsThumbnailRendersInlineAndOpensLightbox() {
+        val thumbFile = createTempPngFile()
+        try {
+            val chatId = 701L
+            val thumbFileId = 930
+            val messageId = 1L
+            val fakeClient = FakeTelegramClient().apply {
+                downloadableFiles[thumbFileId] = thumbFile.absolutePath
+                messagesByChat[chatId] = mutableListOf(
+                    TelegramChatMessage(
+                        id = messageId,
+                        chatId = chatId,
+                        senderName = "Alice TG",
+                        senderUserId = 9001L,
+                        text = "[Media]",
+                        timestampEpochMs = 1_735_000_100_000L,
+                        isOutgoing = false,
+                        isMediaPlaceholder = true,
+                        media = TelegramMediaInfo(
+                            kind = TelegramMediaKind.STICKER,
+                            fileId = thumbFileId,
+                            localPath = null,
+                            width = 512,
+                            height = 512,
+                            thumbnailFileId = thumbFileId,
+                            thumbnailLocalPath = null,
+                            stickerFormat = TelegramStickerFormat.TGS,
+                            stickerEmoji = "🚀",
+                        ),
+                    ),
+                )
+            }
+            val viewModel = TelegramChatViewModel(
+                telegramClient = fakeClient,
+                chatId = chatId,
+                title = "Alice TG",
+                kind = TelegramChatKind.PRIVATE,
+                peerUserId = 9001L,
+            )
+
+            composeRule.setContent {
+                TgSpamShieldTheme {
+                    TelegramChatRoute(
+                        viewModel = viewModel,
+                        onBack = {},
+                    )
+                }
+            }
+
+            composeRule.waitUntil(timeoutMillis = 5_000) {
+                composeRule.onAllNodesWithTag("media_sticker_image_$messageId", useUnmergedTree = true)
+                    .fetchSemanticsNodes().isNotEmpty()
+            }
+
+            assertTrue(thumbFileId in fakeClient.downloadedFileIds)
+            composeRule.onNodeWithTag("media_sticker_$messageId").assertIsDisplayed()
+            composeRule.onNodeWithTag("media_sticker_image_$messageId", useUnmergedTree = true).assertIsDisplayed()
+
+            composeRule.onNodeWithTag("media_sticker_$messageId").performClick()
+            composeRule.waitUntil(timeoutMillis = 10_000) {
+                composeRule.onAllNodesWithTag("lightbox_image")
+                    .fetchSemanticsNodes().isNotEmpty()
+            }
+            composeRule.onNodeWithTag("lightbox_image").assertIsDisplayed()
+
+            composeRule.onNodeWithTag("btn_close_lightbox").performClick()
+            assertEquals(0, composeRule.onAllNodesWithTag("btn_close_lightbox").fetchSemanticsNodes().size)
+        } finally {
+            thumbFile.delete()
+        }
+    }
+
+    @Test
+    fun downloadingOrUnavailableStickerShowsEmojiFallbackAndProgressIndicator() {
+        val chatId = 701L
+        val fakeClient = FakeTelegramClient().apply {
+            messagesByChat[chatId] = mutableListOf(
+                TelegramChatMessage(
+                    id = 1L,
+                    chatId = chatId,
+                    senderName = "Alice TG",
+                    senderUserId = 9001L,
+                    text = "[Media]",
+                    timestampEpochMs = 1_735_000_100_000L,
+                    isOutgoing = false,
+                    isMediaPlaceholder = true,
+                    media = TelegramMediaInfo(
+                        kind = TelegramMediaKind.STICKER,
+                        fileId = 940,
+                        localPath = null,
+                        stickerFormat = TelegramStickerFormat.WEBP,
+                        stickerEmoji = "🦊",
+                    ),
+                ),
+                TelegramChatMessage(
+                    id = 2L,
+                    chatId = chatId,
+                    senderName = "Alice TG",
+                    senderUserId = 9001L,
+                    text = "[Media]",
+                    timestampEpochMs = 1_735_000_200_000L,
+                    isOutgoing = false,
+                    isMediaPlaceholder = true,
+                    media = TelegramMediaInfo(
+                        kind = TelegramMediaKind.STICKER,
+                        fileId = 941,
+                        localPath = null,
+                        stickerFormat = TelegramStickerFormat.TGS,
+                        stickerEmoji = null,
+                    ),
+                ),
+            )
+        }
+        val viewModel = TelegramChatViewModel(
+            telegramClient = fakeClient,
+            chatId = chatId,
+            title = "Alice TG",
+            kind = TelegramChatKind.PRIVATE,
+            peerUserId = 9001L,
+        )
+
+        composeRule.setContent {
+            TgSpamShieldTheme {
+                TelegramChatRoute(
+                    viewModel = viewModel,
+                    onBack = {},
+                )
+            }
+        }
+
+        composeRule.onNodeWithTag("media_sticker_1", useUnmergedTree = true).assertIsDisplayed()
+        composeRule.onNodeWithText("🦊").assertIsDisplayed()
+        composeRule.onNodeWithTag("media_sticker_loading_1", useUnmergedTree = true).assertIsDisplayed()
+        assertEquals(0, composeRule.onAllNodesWithTag("media_card_1").fetchSemanticsNodes().size)
+
+        composeRule.onNodeWithTag("media_sticker_2", useUnmergedTree = true).assertIsDisplayed()
+        composeRule.onNodeWithText("🎭").assertIsDisplayed()
+        composeRule.onNodeWithTag("media_sticker_loading_2", useUnmergedTree = true).assertIsDisplayed()
+        assertEquals(0, composeRule.onAllNodesWithTag("media_card_2").fetchSemanticsNodes().size)
     }
 }

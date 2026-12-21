@@ -6,6 +6,7 @@ import com.tgspamshield.BuildConfig
 import com.tgspamshield.domain.messaging.TelegramChatKind
 import com.tgspamshield.domain.messaging.TelegramChatMessage
 import com.tgspamshield.domain.messaging.TelegramChatSummary
+import com.tgspamshield.domain.messaging.TelegramMessageReactor
 import com.tgspamshield.domain.messaging.TelegramReplyPreview
 import com.tgspamshield.domain.model.GroupAddEvent
 import com.tgspamshield.domain.model.GroupMessageEvent
@@ -473,6 +474,160 @@ class TdLibClientImpl(
         } catch (_: Throwable) {
             TelegramClient.DEFAULT_TELEGRAM_REACTIONS
         }
+    }
+
+    override suspend fun getMessageAddedReactions(
+        chatId: Long,
+        messageId: Long,
+        emoji: String?,
+        limit: Int,
+    ): List<TelegramMessageReactor> {
+        val reactionType = emoji
+            ?.let(::normalizeTelegramReactionEmoji)
+            ?.takeIf { it.isNotEmpty() }
+            ?.let { TdApi.ReactionTypeEmoji(it) }
+        val response = sendQuery<TdApi.AddedReactions>(
+            TdApi.GetMessageAddedReactions(
+                /* chatId = */ chatId,
+                /* messageId = */ messageId,
+                /* reactionType = */ reactionType,
+                /* offset = */ "",
+                /* limit = */ limit,
+            ),
+        )
+        val addedEntries = response.reactions
+            ?.filterNotNull()
+            ?.mapNotNull { added ->
+                val reactorEmoji = (added.type as? TdApi.ReactionTypeEmoji)
+                    ?.emoji
+                    ?.takeIf { it.isNotBlank() }
+                    ?: return@mapNotNull null
+                added to reactorEmoji
+            }
+            .orEmpty()
+        if (addedEntries.isEmpty()) return emptyList()
+
+        val senderUserIds = addedEntries
+            .mapNotNull { (added, _) -> (added.senderId as? TdApi.MessageSenderUser)?.userId }
+            .distinct()
+        val senderChatIds = addedEntries
+            .mapNotNull { (added, _) -> (added.senderId as? TdApi.MessageSenderChat)?.chatId }
+            .distinct()
+
+        val missingUserIds = senderUserIds.filter { !userCache.containsKey(it) }
+        if (missingUserIds.isNotEmpty()) {
+            coroutineScope {
+                missingUserIds.map { uid ->
+                    async {
+                        try {
+                            getUser(uid)
+                        } catch (e: CancellationException) {
+                            throw e
+                        } catch (_: Throwable) {
+                            null
+                        }
+                    }
+                }.awaitAll()
+            }
+        }
+
+        val missingChatIds = senderChatIds.filter { !chatCache.containsKey(it) }
+        if (missingChatIds.isNotEmpty()) {
+            coroutineScope {
+                missingChatIds.map { cid ->
+                    async {
+                        try {
+                            getOrFetchChat(cid)
+                        } catch (e: CancellationException) {
+                            throw e
+                        } catch (_: Throwable) {
+                            null
+                        }
+                    }
+                }.awaitAll()
+            }
+        }
+
+        val userPendingAvatarFileIds = senderUserIds.mapNotNull { uid ->
+            val entry = userAvatarCache[uid]
+            if (entry != null && entry.first > 0 && entry.second.isNullOrBlank()) entry.first else null
+        }
+        val chatPendingAvatarFileIds = senderChatIds.mapNotNull { cid ->
+            val small = chatCache[cid]?.photo?.small?.takeIf { it.id > 0 }
+            if (small != null && small.toLocalPathOrNull().isNullOrBlank()) small.id else null
+        }
+        val downloadedAvatars = mutableMapOf<Int, String>()
+        val pendingFileIds = (userPendingAvatarFileIds + chatPendingAvatarFileIds).distinct()
+        if (pendingFileIds.isNotEmpty()) {
+            coroutineScope {
+                pendingFileIds.map { fileId ->
+                    async {
+                        val path = try {
+                            downloadFile(fileId)
+                        } catch (e: CancellationException) {
+                            throw e
+                        } catch (_: Throwable) {
+                            null
+                        }
+                        if (!path.isNullOrBlank()) fileId to path else null
+                    }
+                }.awaitAll().filterNotNull().forEach { (fileId, path) ->
+                    downloadedAvatars[fileId] = path
+                }
+            }
+        }
+
+        return addedEntries
+            .mapNotNull { (added, reactorEmoji) ->
+                val reactedAtEpochSec = added.date.toLong()
+                when (val sender = added.senderId) {
+                    is TdApi.MessageSenderUser -> {
+                        val userId = sender.userId
+                        val user = userCache[userId]
+                        val displayName = if (user != null) {
+                            listOf(user.firstName, user.lastName)
+                                .filter { it.isNotBlank() }
+                                .joinToString(" ")
+                                .ifBlank { user.username?.let { "@$it" } ?: "User $userId" }
+                        } else {
+                            "User $userId"
+                        }
+                        val avatarEntry = userAvatarCache[userId]
+                        val avatarLocalPath = avatarEntry?.second?.takeIf { it.isNotBlank() }
+                            ?: avatarEntry?.first?.let { fileId ->
+                                downloadedAvatars[fileId]?.also { resolvedPath ->
+                                    userAvatarCache[userId] = fileId to resolvedPath
+                                }
+                            }
+                        TelegramMessageReactor(
+                            userId = userId,
+                            displayName = displayName,
+                            username = user?.username,
+                            avatarLocalPath = avatarLocalPath,
+                            emoji = reactorEmoji,
+                            reactedAtEpochSec = reactedAtEpochSec,
+                        )
+                    }
+                    is TdApi.MessageSenderChat -> {
+                        val senderChatId = sender.chatId
+                        val chat = chatCache[senderChatId]
+                        val displayName = chat?.title?.takeIf { it.isNotBlank() } ?: "Chat $senderChatId"
+                        val smallPhoto = chat?.photo?.small?.takeIf { it.id > 0 }
+                        val avatarLocalPath = smallPhoto?.toLocalPathOrNull()
+                            ?: smallPhoto?.id?.let { downloadedAvatars[it] }
+                        TelegramMessageReactor(
+                            userId = senderChatId,
+                            displayName = displayName,
+                            username = null,
+                            avatarLocalPath = avatarLocalPath,
+                            emoji = reactorEmoji,
+                            reactedAtEpochSec = reactedAtEpochSec,
+                        )
+                    }
+                    else -> null
+                }
+            }
+            .sortedByDescending { it.reactedAtEpochSec }
     }
 
     override suspend fun markChatRead(chatId: Long, messageIds: List<Long>) {

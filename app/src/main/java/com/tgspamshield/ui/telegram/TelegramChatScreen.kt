@@ -59,6 +59,7 @@ import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -83,6 +84,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
@@ -97,10 +99,13 @@ import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.tgspamshield.data.telegram.TelegramClient
+import com.tgspamshield.data.telegram.normalizeTelegramReactionEmoji
 import com.tgspamshield.domain.messaging.TelegramChatKind
 import com.tgspamshield.domain.messaging.TelegramChatMessage
 import com.tgspamshield.domain.messaging.TelegramMediaInfo
 import com.tgspamshield.domain.messaging.TelegramMediaKind
+import com.tgspamshield.domain.messaging.TelegramMessageReactor
+import com.tgspamshield.domain.messaging.TelegramStickerFormat
 import com.tgspamshield.domain.messaging.resolveTelegramDeliveryStatus
 import com.tgspamshield.domain.model.TelegramInlineResult
 import com.tgspamshield.domain.model.TelegramMentionSuggestion
@@ -119,6 +124,7 @@ import com.tgspamshield.ui.theme.LocalChatAppearance
 import com.tgspamshield.ui.theme.effectiveIncomingGradient
 import com.tgspamshield.ui.theme.effectiveOutgoingGradient
 import kotlinx.coroutines.launch
+import java.io.File
 import java.time.Instant
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
@@ -200,6 +206,9 @@ fun TelegramChatRoute(
         onSelectMention = viewModel::onSelectMention,
         onSelectQuickBot = viewModel::onSelectQuickBot,
         onSelectInlineResult = viewModel::onSelectInlineResult,
+        onInspectMessageReactions = viewModel::inspectMessageReactions,
+        onFilterInspectedReactions = viewModel::filterInspectedReactions,
+        onDismissReactionInspector = viewModel::dismissReactionInspector,
         modifier = modifier,
     )
 }
@@ -240,6 +249,9 @@ fun TelegramChatContent(
     onSelectMention: (String) -> Unit = {},
     onSelectQuickBot: (String) -> Unit = {},
     onSelectInlineResult: (TelegramInlineResult) -> Unit = {},
+    onInspectMessageReactions: (Long, String?) -> Unit = { _, _ -> },
+    onFilterInspectedReactions: (String?) -> Unit = {},
+    onDismissReactionInspector: () -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     val listState = rememberLazyListState()
@@ -257,6 +269,7 @@ fun TelegramChatContent(
     val hasActiveOverlayOrMode = uiState.showForwardPickerForIds.isNotEmpty() ||
         uiState.pendingDeleteMessageIds.isNotEmpty() ||
         uiState.lightboxPhotoPath != null ||
+        uiState.inspectingReactionMessageId != null ||
         uiState.actionMenuMessage != null ||
         isMultiSelectMode ||
         uiState.editingMessage != null ||
@@ -267,6 +280,7 @@ fun TelegramChatContent(
             uiState.showForwardPickerForIds.isNotEmpty() -> onDismissForwardPicker()
             uiState.pendingDeleteMessageIds.isNotEmpty() -> onDismissDeleteDialog()
             uiState.lightboxPhotoPath != null -> onCloseLightbox()
+            uiState.inspectingReactionMessageId != null -> onDismissReactionInspector()
             uiState.actionMenuMessage != null -> onCloseMessageActions()
             isMultiSelectMode -> onClearSelection()
             uiState.editingMessage != null -> onCancelEdit()
@@ -296,7 +310,9 @@ fun TelegramChatContent(
     if (lightboxPath != null) {
         PhotoLightboxDialog(
             photoPath = lightboxPath,
-            isAnimation = uiState.lightboxIsAnimation || lightboxPath.endsWith(".mp4", ignoreCase = true),
+            isAnimation = uiState.lightboxIsAnimation ||
+                lightboxPath.endsWith(".mp4", ignoreCase = true) ||
+                lightboxPath.endsWith(".webm", ignoreCase = true),
             onDismiss = onCloseLightbox,
         )
     }
@@ -317,7 +333,30 @@ fun TelegramChatContent(
             onEdit = onStartEdit,
             onDelete = { msg -> onRequestDelete(listOf(msg.id)) },
             onSelect = { msg -> onEnterSelectionMode(msg.id) },
+            onInspectReactions = { msg -> onInspectMessageReactions(msg.id, null) },
             onDismiss = onCloseMessageActions,
+        )
+    }
+
+    val inspectingMessageId = uiState.inspectingReactionMessageId
+    if (inspectingMessageId != null) {
+        val inspectedMessage = remember(uiState.messages, inspectingMessageId) {
+            uiState.messages.firstOrNull { it.id == inspectingMessageId }
+        }
+        val filterEmojis = remember(inspectedMessage?.reactions, uiState.reactors) {
+            val fromMessage = inspectedMessage?.reactions?.map { it.emoji }.orEmpty()
+            val fromReactors = uiState.reactors.map { it.emoji }
+            (fromMessage + fromReactors)
+                .filter { it.isNotBlank() }
+                .distinctBy { normalizeTelegramReactionEmoji(it) }
+        }
+        ReactionInspectorDialog(
+            filterEmojis = filterEmojis,
+            selectedFilterEmoji = uiState.inspectingReactionFilterEmoji,
+            reactors = uiState.reactors,
+            isLoading = uiState.isLoadingReactors,
+            onSelectFilter = onFilterInspectedReactions,
+            onDismiss = onDismissReactionInspector,
         )
     }
 
@@ -556,6 +595,9 @@ fun TelegramChatContent(
                                         onEnterSelectionMode = onEnterSelectionMode,
                                         onToggleSelection = onToggleMessageSelection,
                                         onToggleReaction = onToggleReaction,
+                                        onInspectReaction = { msg, emoji ->
+                                            onInspectMessageReactions(msg.id, emoji)
+                                        },
                                         modifier = Modifier.padding(
                                             top = if (isGroupedWithPrevious) 2.dp else 8.dp,
                                         ),
@@ -862,6 +904,7 @@ private fun TelegramMessageBubble(
     onEnterSelectionMode: (Long) -> Unit,
     onToggleSelection: (Long) -> Unit,
     onToggleReaction: (TelegramChatMessage, String) -> Unit,
+    onInspectReaction: (TelegramChatMessage, String) -> Unit = { _, _ -> },
     modifier: Modifier = Modifier,
 ) {
     val uriHandler = LocalUriHandler.current
@@ -1174,6 +1217,141 @@ private fun TelegramMessageBubble(
                         }
                     }
 
+                    media != null && media.kind == TelegramMediaKind.STICKER -> {
+                        val effectiveLocalPath = media.localPath?.takeIf { it.isNotBlank() }
+                            ?: downloadedPaths[media.fileId]?.takeIf { it.isNotBlank() }
+                        val effectiveThumbPath = media.thumbnailLocalPath?.takeIf { it.isNotBlank() }
+                            ?: media.thumbnailFileId?.let { downloadedPaths[it] }?.takeIf { it.isNotBlank() }
+
+                        if (effectiveLocalPath == null && media.fileId > 0) {
+                            LaunchedEffect(media.fileId) {
+                                onRequestMediaDownload(media.fileId)
+                            }
+                        }
+                        val thumbFileId = media.thumbnailFileId
+                        if (effectiveThumbPath == null && thumbFileId != null && thumbFileId > 0) {
+                            LaunchedEffect(thumbFileId) {
+                                onRequestMediaDownload(thumbFileId)
+                            }
+                        }
+
+                        val stickerAspectRatio = remember(media.width, media.height) {
+                            val w = media.width ?: 0
+                            val h = media.height ?: 0
+                            if (w > 0 && h > 0) (w.toFloat() / h.toFloat()).coerceIn(0.5f, 2.0f) else 1f
+                        }
+                        val stickerWidth = if (stickerAspectRatio >= 1f) 168.dp else (168f * stickerAspectRatio).dp
+                        val stickerHeight = if (stickerAspectRatio <= 1f) 168.dp else (168f / stickerAspectRatio).dp
+
+                        val isWebmReady = media.stickerFormat == TelegramStickerFormat.WEBM &&
+                            effectiveLocalPath != null &&
+                            File(effectiveLocalPath).let { it.exists() && it.isFile }
+                        val imagePath = when {
+                            isWebmReady -> null
+                            media.stickerFormat == TelegramStickerFormat.TGS -> {
+                                effectiveThumbPath ?: effectiveLocalPath
+                            }
+                            else -> effectiveLocalPath ?: effectiveThumbPath
+                        }
+
+                        var stickerBitmap by remember(imagePath) {
+                            mutableStateOf<ImageBitmap?>(
+                                if (imagePath != null) LocalBitmapCache.getCached(imagePath, 512) else null,
+                            )
+                        }
+                        LaunchedEffect(imagePath) {
+                            if (imagePath != null && stickerBitmap == null) {
+                                stickerBitmap = LocalBitmapCache.loadDownsampledBitmap(imagePath, maxDimensionPx = 512)
+                            }
+                        }
+
+                        val decodedSticker = stickerBitmap
+                        val lightboxTargetPath = when {
+                            isWebmReady -> effectiveLocalPath
+                            decodedSticker != null -> imagePath
+                            else -> null
+                        }
+
+                        Box(
+                            modifier = Modifier
+                                .size(width = stickerWidth, height = stickerHeight)
+                                .clip(RoundedCornerShape(12.dp))
+                                .then(
+                                    if (lightboxTargetPath != null) {
+                                        Modifier.clickable {
+                                            if (isMultiSelectMode) {
+                                                onToggleSelection(message.id)
+                                            } else if (isWebmReady) {
+                                                onOpenAnimationLightbox(effectiveLocalPath)
+                                            } else {
+                                                onOpenLightbox(lightboxTargetPath)
+                                            }
+                                        }
+                                    } else {
+                                        Modifier
+                                    },
+                                )
+                                .testTag("media_sticker_${message.id}"),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            when {
+                                isWebmReady -> {
+                                    LoopingGifVideoView(
+                                        filePath = effectiveLocalPath,
+                                        thumbnailPath = effectiveThumbPath,
+                                        contentScale = ContentScale.Fit,
+                                        modifier = Modifier
+                                            .fillMaxSize()
+                                            .testTag("media_sticker_video_${message.id}"),
+                                    )
+                                }
+
+                                decodedSticker != null -> {
+                                    Image(
+                                        bitmap = decodedSticker,
+                                        contentDescription = media.stickerEmoji
+                                            ?.takeIf { it.isNotBlank() }
+                                            ?.let { "Sticker $it" }
+                                            ?: "Sticker",
+                                        contentScale = ContentScale.Fit,
+                                        modifier = Modifier
+                                            .fillMaxSize()
+                                            .testTag("media_sticker_image_${message.id}"),
+                                    )
+                                }
+
+                                else -> {
+                                    val fallbackEmoji = media.stickerEmoji?.takeIf { it.isNotBlank() } ?: "🎭"
+                                    Column(
+                                        horizontalAlignment = Alignment.CenterHorizontally,
+                                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                                    ) {
+                                        Text(
+                                            text = fallbackEmoji,
+                                            fontSize = 48.sp,
+                                        )
+                                        CircularProgressIndicator(
+                                            modifier = Modifier
+                                                .size(20.dp)
+                                                .testTag("media_sticker_loading_${message.id}"),
+                                            strokeWidth = 2.dp,
+                                        )
+                                    }
+                                }
+                            }
+                        }
+
+                        val caption = message.text.trim()
+                        val isBracketedLabel = caption.startsWith("[") && caption.endsWith("]")
+                        if (caption.isNotEmpty() && !isBracketedLabel) {
+                            LinkifiedMessageText(
+                                text = caption,
+                                color = contentColor,
+                                style = messageBodyStyle,
+                            )
+                        }
+                    }
+
                     media != null && media.kind != TelegramMediaKind.NONE -> {
                         Surface(
                             color = contentColor.copy(alpha = 0.12f),
@@ -1337,8 +1515,11 @@ private fun TelegramMessageBubble(
                         border = chipBorder,
                         modifier = Modifier
                             .clip(RoundedCornerShape(12.dp))
-                            .clickable { onToggleReaction(message, reaction.emoji) }
-                            .testTag("reaction_chip_${message.id}_${reaction.emoji}"),
+                            .combinedClickable(
+                                onClick = { onToggleReaction(message, reaction.emoji) },
+                                onLongClick = { onInspectReaction(message, reaction.emoji) },
+                            )
+                            .testTag("reaction_pill_${message.id}_${reaction.emoji}"),
                     ) {
                         Text(
                             text = "${reaction.emoji} ${reaction.count}",
@@ -1431,14 +1612,24 @@ private fun PhotoLightboxDialog(
     onDismiss: () -> Unit,
 ) {
     var bitmap by remember(photoPath, isAnimation) {
-        mutableStateOf(if (!isAnimation) LocalBitmapCache.getCached(photoPath, 2048) else null)
+        mutableStateOf(
+            if (!isAnimation) {
+                LocalBitmapCache.getCached(photoPath, 2048)
+                    ?: LocalBitmapCache.getCached(photoPath, 1080)
+                    ?: LocalBitmapCache.getCached(photoPath, 512)
+            } else {
+                null
+            },
+        )
     }
     LaunchedEffect(photoPath, isAnimation) {
-        if (!isAnimation && bitmap == null) {
-            bitmap = LocalBitmapCache.loadDownsampledBitmap(
+        if (!isAnimation && LocalBitmapCache.getCached(photoPath, 2048) == null) {
+            LocalBitmapCache.loadDownsampledBitmap(
                 path = photoPath,
                 maxDimensionPx = 2048,
-            )
+            )?.let { loaded ->
+                bitmap = loaded
+            }
         }
     }
 
@@ -1508,6 +1699,7 @@ private fun MessageActionDialog(
     onEdit: (TelegramChatMessage) -> Unit,
     onDelete: (TelegramChatMessage) -> Unit,
     onSelect: (TelegramChatMessage) -> Unit,
+    onInspectReactions: (TelegramChatMessage) -> Unit = {},
     onDismiss: () -> Unit,
 ) {
     var isReactionsExpanded by remember(message.id) { mutableStateOf(false) }
@@ -1712,6 +1904,13 @@ private fun MessageActionDialog(
                             testTag = "btn_edit_message",
                         )
                     }
+                    if (message.reactions.isNotEmpty()) {
+                        MessageActionMenuItem(
+                            label = "Reactions",
+                            onClick = { onInspectReactions(message) },
+                            testTag = "btn_inspect_reactions",
+                        )
+                    }
                     MessageActionMenuItem(
                         label = "Select",
                         onClick = { onSelect(message) },
@@ -1727,6 +1926,153 @@ private fun MessageActionDialog(
             }
         }
     }
+}
+
+@Composable
+private fun ReactionInspectorDialog(
+    filterEmojis: List<String>,
+    selectedFilterEmoji: String?,
+    reactors: List<TelegramMessageReactor>,
+    isLoading: Boolean,
+    onSelectFilter: (String?) -> Unit,
+    onDismiss: () -> Unit,
+) {
+    val normalizedSelected = selectedFilterEmoji
+        ?.let(::normalizeTelegramReactionEmoji)
+        ?.takeIf { it.isNotEmpty() }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        modifier = Modifier.testTag("reaction_inspector_dialog"),
+        title = { Text("Reactions") },
+        text = {
+            Column(
+                modifier = Modifier.fillMaxWidth(),
+                verticalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                LazyRow(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("reaction_inspector_filters"),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    item(key = "filter_all") {
+                        FilterChip(
+                            selected = normalizedSelected == null,
+                            onClick = { onSelectFilter(null) },
+                            label = { Text("All") },
+                            modifier = Modifier.testTag("reaction_filter_all"),
+                        )
+                    }
+                    items(
+                        items = filterEmojis,
+                        key = { normalizeTelegramReactionEmoji(it) },
+                    ) { emoji ->
+                        val isSelected = normalizedSelected != null &&
+                            normalizeTelegramReactionEmoji(emoji) == normalizedSelected
+                        FilterChip(
+                            selected = isSelected,
+                            onClick = { onSelectFilter(emoji) },
+                            label = { Text(emoji) },
+                            modifier = Modifier.testTag("reaction_filter_$emoji"),
+                        )
+                    }
+                }
+
+                when {
+                    isLoading -> {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(vertical = 24.dp),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            CircularProgressIndicator(
+                                modifier = Modifier
+                                    .size(28.dp)
+                                    .testTag("reaction_inspector_loading"),
+                                strokeWidth = 2.5.dp,
+                            )
+                        }
+                    }
+
+                    reactors.isEmpty() -> {
+                        Text(
+                            text = "No reactions yet.",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier
+                                .padding(vertical = 12.dp)
+                                .testTag("reaction_inspector_empty"),
+                        )
+                    }
+
+                    else -> {
+                        LazyColumn(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .heightIn(max = 320.dp)
+                                .testTag("reaction_inspector_list"),
+                            verticalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            itemsIndexed(
+                                items = reactors,
+                                key = { index, reactor -> "${reactor.userId}_${reactor.emoji}_$index" },
+                            ) { _, reactor ->
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(vertical = 4.dp)
+                                        .testTag("reactor_row_${reactor.userId}_${reactor.emoji}"),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                ) {
+                                    ConversationAvatar(
+                                        title = reactor.displayName,
+                                        source = null,
+                                        avatarLocalPath = reactor.avatarLocalPath,
+                                        size = 36.dp,
+                                    )
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(
+                                            text = reactor.displayName,
+                                            style = MaterialTheme.typography.bodyMedium,
+                                            fontWeight = FontWeight.Medium,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                        )
+                                        val username = reactor.username?.trim()?.takeIf { it.isNotEmpty() }
+                                        if (username != null) {
+                                            Text(
+                                                text = "@$username",
+                                                style = MaterialTheme.typography.bodySmall,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis,
+                                            )
+                                        }
+                                    }
+                                    Text(
+                                        text = reactor.emoji,
+                                        style = MaterialTheme.typography.titleMedium,
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        confirmButton = {},
+        dismissButton = {
+            TextButton(
+                onClick = onDismiss,
+                modifier = Modifier.testTag("btn_close_reaction_inspector"),
+            ) {
+                Text("Close")
+            }
+        },
+    )
 }
 
 @Composable

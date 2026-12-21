@@ -8,8 +8,10 @@ import com.tgspamshield.data.repository.InMemorySettingsRepository
 import com.tgspamshield.domain.filter.FilterPipeline
 import com.tgspamshield.domain.messaging.TelegramChatKind
 import com.tgspamshield.domain.messaging.TelegramMediaKind
+import com.tgspamshield.domain.messaging.TelegramMessageReactor
 import com.tgspamshield.domain.messaging.TelegramReactionCount
 import com.tgspamshield.domain.messaging.TelegramReplyPreview
+import com.tgspamshield.domain.messaging.TelegramStickerFormat
 import com.tgspamshield.domain.model.ActionTaken
 import com.tgspamshield.domain.model.EnforcementMode
 import com.tgspamshield.domain.model.GroupAddEvent
@@ -2373,6 +2375,174 @@ class TdLibClientImplTest {
         collectJob.cancel()
     }
 
+    @Test
+    fun getMessageAddedReactionsResolvesUsersChatsDownloadsAvatarsAndSortsMostRecent() = runTest {
+        val fakeRaw = FakeTdRawClient()
+        val alice = tdUser(
+            id = 201L,
+            firstName = "Alice",
+            lastName = "Smith",
+            editableUsername = "alice_s",
+        ).apply {
+            profilePhoto = TdApi.ProfilePhoto().apply {
+                small = tdFile(id = 701, localPath = "/cache/alice.jpg", isDownloadingCompleted = true)
+            }
+        }
+        val bob = tdUser(
+            id = 202L,
+            firstName = "Bob",
+            lastName = "",
+            editableUsername = "bob_b",
+        ).apply {
+            profilePhoto = TdApi.ProfilePhoto().apply {
+                small = tdFile(id = 702, localPath = "", isDownloadingCompleted = false)
+            }
+        }
+        val channelChat = tdChat(
+            id = -100999L,
+            type = TdApi.ChatTypeSupergroup(999L, true),
+            title = "News Channel",
+        ).apply {
+            photo = TdApi.ChatPhotoInfo().apply {
+                small = tdFile(id = 703, localPath = "/cache/news.jpg", isDownloadingCompleted = true)
+            }
+        }
+
+        val client = createClient(fakeRaw = fakeRaw)
+        bringClientToReady(client = client, fakeRaw = fakeRaw, contacts = listOf(alice))
+
+        fakeRaw.registerHandler<TdApi.GetUser> { query ->
+            when (query.userId) {
+                201L -> alice
+                202L -> bob
+                else -> TdApi.Error(404, "Not found")
+            }
+        }
+        fakeRaw.registerHandler<TdApi.GetChat> { query ->
+            if (query.chatId == -100999L) channelChat else TdApi.Error(404, "Not found")
+        }
+        fakeRaw.registerHandler<TdApi.DownloadFile> { query ->
+            if (query.fileId == 702) {
+                tdFile(id = 702, localPath = "/cache/bob_downloaded.jpg", isDownloadingCompleted = true)
+            } else {
+                TdApi.Error(404, "File not found")
+            }
+        }
+        fakeRaw.registerHandler<TdApi.GetMessageAddedReactions> { query ->
+            assertEquals(-100555L, query.chatId)
+            assertEquals(42L, query.messageId)
+            assertNull(query.reactionType)
+            assertEquals("", query.offset)
+            assertEquals(50, query.limit)
+            TdApi.AddedReactions(
+                4,
+                arrayOf(
+                    TdApi.AddedReaction(
+                        TdApi.ReactionTypeEmoji("👍"),
+                        TdApi.MessageSenderUser(201L),
+                        false,
+                        1_700_000_100,
+                    ),
+                    TdApi.AddedReaction(
+                        TdApi.ReactionTypeEmoji("🔥"),
+                        TdApi.MessageSenderUser(202L),
+                        false,
+                        1_700_000_300,
+                    ),
+                    TdApi.AddedReaction(
+                        TdApi.ReactionTypeEmoji("❤"),
+                        TdApi.MessageSenderChat(-100999L),
+                        false,
+                        1_700_000_200,
+                    ),
+                    TdApi.AddedReaction(
+                        TdApi.ReactionTypeCustomEmoji(99999L),
+                        TdApi.MessageSenderUser(201L),
+                        false,
+                        1_700_000_400,
+                    ),
+                    TdApi.AddedReaction(
+                        TdApi.ReactionTypeEmoji("  "),
+                        TdApi.MessageSenderUser(201L),
+                        false,
+                        1_700_000_500,
+                    ),
+                ),
+                "",
+            )
+        }
+
+        val reactors = client.getMessageAddedReactions(chatId = -100555L, messageId = 42L)
+        assertEquals(
+            listOf(
+                TelegramMessageReactor(
+                    userId = 202L,
+                    displayName = "Bob",
+                    username = "bob_b",
+                    avatarLocalPath = "/cache/bob_downloaded.jpg",
+                    emoji = "🔥",
+                    reactedAtEpochSec = 1_700_000_300L,
+                ),
+                TelegramMessageReactor(
+                    userId = -100999L,
+                    displayName = "News Channel",
+                    username = null,
+                    avatarLocalPath = "/cache/news.jpg",
+                    emoji = "❤",
+                    reactedAtEpochSec = 1_700_000_200L,
+                ),
+                TelegramMessageReactor(
+                    userId = 201L,
+                    displayName = "Alice Smith",
+                    username = "alice_s",
+                    avatarLocalPath = "/cache/alice.jpg",
+                    emoji = "👍",
+                    reactedAtEpochSec = 1_700_000_100L,
+                ),
+            ),
+            reactors,
+        )
+        assertEquals(listOf(702), fakeRaw.queriesOfType<TdApi.DownloadFile>().map { it.fileId })
+    }
+
+    @Test
+    fun getMessageAddedReactionsNormalizesEmojiFilterAndPassesLimit() = runTest {
+        val fakeRaw = FakeTdRawClient()
+        val alice = tdUser(id = 201L, firstName = "Alice")
+        val client = createClient(fakeRaw = fakeRaw)
+        bringClientToReady(client = client, fakeRaw = fakeRaw, contacts = listOf(alice))
+
+        fakeRaw.registerHandler<TdApi.GetMessageAddedReactions> { query ->
+            assertEquals(555L, query.chatId)
+            assertEquals(99L, query.messageId)
+            assertEquals("❤", (query.reactionType as TdApi.ReactionTypeEmoji).emoji)
+            assertEquals("", query.offset)
+            assertEquals(20, query.limit)
+            TdApi.AddedReactions(
+                1,
+                arrayOf(
+                    TdApi.AddedReaction(
+                        TdApi.ReactionTypeEmoji("❤"),
+                        TdApi.MessageSenderUser(201L),
+                        false,
+                        1_700_000_999,
+                    ),
+                ),
+                "",
+            )
+        }
+
+        val reactors = client.getMessageAddedReactions(
+            chatId = 555L,
+            messageId = 99L,
+            emoji = "❤️",
+            limit = 20,
+        )
+        assertEquals(1, reactors.size)
+        assertEquals("Alice", reactors.single().displayName)
+        assertEquals("❤", reactors.single().emoji)
+    }
+
     // -------------------------------------------------------------------------
     // Pagination, Caching, Avatars, Link Previews, & Mutations (T-1903)
     // -------------------------------------------------------------------------
@@ -3255,5 +3425,172 @@ class TdLibClientImplTest {
         val cached = client.getChatSummary(chatId)
         assertEquals(summary, cached)
         assertEquals(1, getChatCalls)
+    }
+
+    @Test
+    fun getChatMessagesMapsWebpWebmAndTgsStickersWithFormatEmojiAndThumbnail() = runTest {
+        val fakeRaw = FakeTdRawClient()
+        val alice = tdUser(id = 301L, firstName = "Alice")
+        val client = createClient(fakeRaw = fakeRaw)
+        bringClientToReady(client = client, fakeRaw = fakeRaw, contacts = listOf(alice))
+
+        val chatId = 301L
+        val webpMsg = tdMessage(
+            id = 1L,
+            chatId = chatId,
+            senderUserId = 301L,
+            date = 1_700_000_100,
+            content = TdApi.MessageSticker().apply {
+                sticker = TdApi.Sticker().apply {
+                    width = 512
+                    height = 512
+                    emoji = "😎"
+                    format = TdApi.StickerFormatWebp()
+                    sticker = tdFile(
+                        id = 6001,
+                        localPath = "/cache/sticker.webp",
+                        isDownloadingCompleted = true,
+                    )
+                    thumbnail = TdApi.Thumbnail().apply {
+                        file = tdFile(
+                            id = 6002,
+                            localPath = "/cache/sticker_thumb.webp",
+                            isDownloadingCompleted = true,
+                        )
+                    }
+                }
+            },
+        )
+        val webmMsg = tdMessage(
+            id = 2L,
+            chatId = chatId,
+            senderUserId = 301L,
+            date = 1_700_000_200,
+            content = TdApi.MessageSticker().apply {
+                sticker = TdApi.Sticker().apply {
+                    width = 512
+                    height = 384
+                    emoji = "🕺"
+                    format = TdApi.StickerFormatWebm()
+                    sticker = tdFile(
+                        id = 6003,
+                        localPath = "/cache/part.webm",
+                        isDownloadingActive = true,
+                        isDownloadingCompleted = false,
+                    )
+                    thumbnail = TdApi.Thumbnail().apply {
+                        file = tdFile(
+                            id = 6004,
+                            localPath = "/cache/webm_thumb.webp",
+                            isDownloadingCompleted = true,
+                        )
+                    }
+                }
+            },
+        )
+        val tgsDownloadedMsg = tdMessage(
+            id = 3L,
+            chatId = chatId,
+            senderUserId = 301L,
+            date = 1_700_000_300,
+            content = TdApi.MessageSticker().apply {
+                sticker = TdApi.Sticker().apply {
+                    width = 512
+                    height = 512
+                    emoji = "🚀"
+                    format = TdApi.StickerFormatTgs()
+                    sticker = tdFile(
+                        id = 6005,
+                        localPath = "/cache/anim.tgs",
+                        isDownloadingCompleted = true,
+                    )
+                    thumbnail = TdApi.Thumbnail().apply {
+                        file = tdFile(
+                            id = 6006,
+                            localPath = "/cache/tgs_thumb.webp",
+                            isDownloadingCompleted = true,
+                        )
+                    }
+                }
+            },
+        )
+        val tgsPendingMsg = tdMessage(
+            id = 4L,
+            chatId = chatId,
+            senderUserId = 301L,
+            date = 1_700_000_400,
+            content = TdApi.MessageSticker().apply {
+                sticker = TdApi.Sticker().apply {
+                    width = 512
+                    height = 512
+                    emoji = ""
+                    format = TdApi.StickerFormatTgs()
+                    sticker = tdFile(
+                        id = 6007,
+                        localPath = "",
+                        isDownloadingCompleted = false,
+                    )
+                    thumbnail = TdApi.Thumbnail().apply {
+                        file = tdFile(
+                            id = 6008,
+                            localPath = "",
+                            isDownloadingCompleted = false,
+                        )
+                    }
+                }
+            },
+        )
+
+        fakeRaw.registerHandler<TdApi.GetChatHistory> { query ->
+            if (query.fromMessageId == 0L) {
+                TdApi.Messages(4, arrayOf(tgsPendingMsg, tgsDownloadedMsg, webmMsg, webpMsg))
+            } else {
+                TdApi.Messages(0, emptyArray())
+            }
+        }
+
+        val messages = client.getChatMessages(chatId = chatId, limit = 20)
+        assertEquals(4, messages.size)
+
+        val webp = messages[0].media!!
+        assertEquals(TelegramMediaKind.STICKER, webp.kind)
+        assertEquals(TelegramStickerFormat.WEBP, webp.stickerFormat)
+        assertEquals("😎", webp.stickerEmoji)
+        assertEquals(6001, webp.fileId)
+        assertEquals("/cache/sticker.webp", webp.localPath)
+        assertEquals(6002, webp.thumbnailFileId)
+        assertEquals("/cache/sticker_thumb.webp", webp.thumbnailLocalPath)
+        assertEquals(512, webp.width)
+        assertEquals(512, webp.height)
+
+        val webm = messages[1].media!!
+        assertEquals(TelegramMediaKind.STICKER, webm.kind)
+        assertEquals(TelegramStickerFormat.WEBM, webm.stickerFormat)
+        assertEquals("🕺", webm.stickerEmoji)
+        assertEquals(6003, webm.fileId)
+        assertNull(webm.localPath)
+        assertTrue(webm.isDownloading)
+        assertEquals(6004, webm.thumbnailFileId)
+        assertEquals("/cache/webm_thumb.webp", webm.thumbnailLocalPath)
+        assertEquals(512, webm.width)
+        assertEquals(384, webm.height)
+
+        val tgsReady = messages[2].media!!
+        assertEquals(TelegramMediaKind.STICKER, tgsReady.kind)
+        assertEquals(TelegramStickerFormat.TGS, tgsReady.stickerFormat)
+        assertEquals("🚀", tgsReady.stickerEmoji)
+        assertEquals(6006, tgsReady.fileId)
+        assertEquals("/cache/tgs_thumb.webp", tgsReady.localPath)
+        assertEquals(6006, tgsReady.thumbnailFileId)
+        assertEquals("/cache/tgs_thumb.webp", tgsReady.thumbnailLocalPath)
+
+        val tgsPending = messages[3].media!!
+        assertEquals(TelegramMediaKind.STICKER, tgsPending.kind)
+        assertEquals(TelegramStickerFormat.TGS, tgsPending.stickerFormat)
+        assertNull(tgsPending.stickerEmoji)
+        assertEquals(6008, tgsPending.fileId)
+        assertNull(tgsPending.localPath)
+        assertEquals(6008, tgsPending.thumbnailFileId)
+        assertNull(tgsPending.thumbnailLocalPath)
     }
 }
