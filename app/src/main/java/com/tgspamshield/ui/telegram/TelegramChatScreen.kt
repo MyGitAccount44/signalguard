@@ -329,10 +329,11 @@ fun TelegramChatContent(
         } else {
             val prevFirstId = previousFirstMessageId
             val prevLastId = previousLastMessageId
+            val prevLastTimestampMs = previousLastTimestampMs
             val isNewMessageAppended = prevLastId != null &&
                 lastId != prevLastId &&
                 count >= previousMessageCount &&
-                (previousLastTimestampMs == null || lastMessage.timestampEpochMs >= previousLastTimestampMs)
+                (prevLastTimestampMs == null || lastMessage.timestampEpochMs >= prevLastTimestampMs)
             if (prevFirstId != null && firstId != prevFirstId && count > previousMessageCount) {
                 val anchorIndex = messages.indexOfFirst { it.id == prevFirstId }
                 if (anchorIndex > 0) {
