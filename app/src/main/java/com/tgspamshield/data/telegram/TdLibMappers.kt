@@ -69,7 +69,9 @@ fun TdApi.UserPrivacySettingRules.isContactsOnlyInvitePrivacy(): Boolean {
     return hasAllowContacts && !hasAllowAll
 }
 
-fun TdApi.Chat.toTelegramChatSummary(): TelegramChatSummary {
+fun TdApi.Chat.toTelegramChatSummary(
+    onlineUserIds: Set<Long> = emptySet(),
+): TelegramChatSummary {
     val (kind, peerUserId) = when (val chatType = type) {
         is TdApi.ChatTypePrivate -> TelegramChatKind.PRIVATE to chatType.userId
         is TdApi.ChatTypeBasicGroup -> TelegramChatKind.BASIC_GROUP to null
@@ -83,6 +85,9 @@ fun TdApi.Chat.toTelegramChatSummary(): TelegramChatSummary {
         }
         else -> TelegramChatKind.PRIVATE to null
     }
+    val isOnline = kind == TelegramChatKind.PRIVATE &&
+        peerUserId != null &&
+        peerUserId in onlineUserIds
 
     return TelegramChatSummary(
         chatId = id,
@@ -97,6 +102,7 @@ fun TdApi.Chat.toTelegramChatSummary(): TelegramChatSummary {
         avatarFileId = photo?.small?.id?.takeIf { it > 0 },
         avatarLocalPath = photo?.small?.toLocalPathOrNull(),
         lastReadOutboxMessageId = lastReadOutboxMessageId,
+        isOnline = isOnline,
     )
 }
 
@@ -323,19 +329,48 @@ private fun TdApi.Sticker.toTelegramStickerMediaInfo(
 fun TdApi.Message.isSendingPending(): Boolean =
     sendingState is TdApi.MessageSendingStatePending
 
-fun TdApi.Message.extractReactions(): List<TelegramReactionCount> {
-    val rawReactions = interactionInfo?.reactions?.reactions ?: return emptyList()
+internal fun TdApi.MessageReaction.toReactionEmojiOrNull(): String? {
+    if (totalCount <= 0) return null
+    return when (val reactionType = type) {
+        is TdApi.ReactionTypeEmoji -> reactionType.emoji?.takeIf { it.isNotBlank() }
+        is TdApi.ReactionTypeCustomEmoji -> "✨"
+        is TdApi.ReactionTypePaid -> "⭐"
+        null -> null
+        else -> "✨"
+    }
+}
+
+internal fun TdApi.MessageReaction.extractRecentReactorUserIds(): List<Long> =
+    recentSenderIds
+        ?.filterNotNull()
+        ?.mapNotNull { (it as? TdApi.MessageSenderUser)?.userId?.takeIf { uid -> uid > 0L } }
+        ?.distinct()
+        ?.take(3)
+        .orEmpty()
+
+fun TdApi.MessageInteractionInfo?.extractReactions(
+    resolveAvatarPath: (Long) -> String? = { null },
+): List<TelegramReactionCount> {
+    val rawReactions = this?.reactions?.reactions ?: return emptyList()
     return rawReactions.filterNotNull().mapNotNull { reaction ->
-        if (reaction.totalCount <= 0) return@mapNotNull null
-        val emojiType = reaction.type as? TdApi.ReactionTypeEmoji ?: return@mapNotNull null
-        val emoji = emojiType.emoji?.takeIf { it.isNotBlank() } ?: return@mapNotNull null
+        val emoji = reaction.toReactionEmojiOrNull() ?: return@mapNotNull null
+        val recentUserIds = reaction.extractRecentReactorUserIds()
+        val avatarPaths = recentUserIds
+            .mapNotNull { uid -> resolveAvatarPath(uid)?.takeIf { it.isNotBlank() } }
+            .take(3)
         TelegramReactionCount(
             emoji = emoji,
             count = reaction.totalCount,
             isChosen = reaction.isChosen,
+            recentReactorAvatarPaths = avatarPaths,
+            recentReactorUserIds = recentUserIds,
         )
     }
 }
+
+fun TdApi.Message.extractReactions(
+    resolveAvatarPath: (Long) -> String? = { null },
+): List<TelegramReactionCount> = interactionInfo.extractReactions(resolveAvatarPath)
 
 private fun TdApi.Photo?.selectInlineThumbnailFile(): TdApi.File? {
     val validSizes = this?.sizes

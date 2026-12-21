@@ -6,6 +6,7 @@ import androidx.lifecycle.viewModelScope
 import com.tgspamshield.data.telegram.TelegramClient
 import com.tgspamshield.domain.messaging.InboxSourceFilter
 import com.tgspamshield.domain.messaging.MessageSource
+import com.tgspamshield.domain.messaging.TelegramChatKind
 import com.tgspamshield.domain.messaging.TelegramChatSummary
 import com.tgspamshield.domain.messaging.UnifiedConversation
 import com.tgspamshield.domain.messaging.UnifiedInboxMerger
@@ -29,6 +30,7 @@ data class UnifiedInboxUiState(
     val selectedFilter: InboxSourceFilter = InboxSourceFilter.ALL,
     val selectedKeys: Set<String> = emptySet(),
     val downloadedAvatarPaths: Map<Int, String> = emptyMap(),
+    val onlineUserIds: Set<Long> = emptySet(),
     val isLoading: Boolean = false,
     val errorMessage: String? = null,
 )
@@ -43,6 +45,7 @@ class UnifiedInboxViewModel(
     private var cachedSmsThreads: List<SmsThreadSummary> = smsStore.cachedThreads.value
     private var currentMutedSmsThreadIds: Set<Long> =
         settingsRepository?.settings?.value?.mutedSmsThreadIds.orEmpty()
+    private var currentOnlineUserIds: Set<Long> = telegramClient.onlineUserIds.value
 
     private val _uiState = MutableStateFlow(
         UnifiedInboxUiState(
@@ -51,7 +54,9 @@ class UnifiedInboxViewModel(
                 smsThreads = cachedSmsThreads,
                 filter = InboxSourceFilter.ALL,
                 mutedSmsThreadIds = currentMutedSmsThreadIds,
+                onlineUserIds = currentOnlineUserIds,
             ),
+            onlineUserIds = currentOnlineUserIds,
         ),
     )
     val uiState: StateFlow<UnifiedInboxUiState> = _uiState.asStateFlow()
@@ -74,9 +79,37 @@ class UnifiedInboxViewModel(
                                     smsThreads = cachedSmsThreads,
                                     filter = current.selectedFilter,
                                     mutedSmsThreadIds = currentMutedSmsThreadIds,
+                                    onlineUserIds = currentOnlineUserIds,
                                 ),
                             )
                         }
+                    }
+                }
+            }
+        }
+        viewModelScope.launch {
+            telegramClient.onlineUserIds.collect { onlineIds ->
+                if (currentOnlineUserIds != onlineIds) {
+                    currentOnlineUserIds = onlineIds
+                    cachedTelegramChats = cachedTelegramChats.map { chat ->
+                        if (chat.kind == TelegramChatKind.PRIVATE && chat.peerUserId != null) {
+                            val online = chat.peerUserId in onlineIds
+                            if (chat.isOnline != online) chat.copy(isOnline = online) else chat
+                        } else {
+                            chat
+                        }
+                    }
+                    _uiState.update { current ->
+                        current.copy(
+                            onlineUserIds = onlineIds,
+                            items = UnifiedInboxMerger.merge(
+                                telegramChats = cachedTelegramChats,
+                                smsThreads = cachedSmsThreads,
+                                filter = current.selectedFilter,
+                                mutedSmsThreadIds = currentMutedSmsThreadIds,
+                                onlineUserIds = onlineIds,
+                            ),
+                        )
                     }
                 }
             }
@@ -146,6 +179,7 @@ class UnifiedInboxViewModel(
                         smsThreads = cachedSmsThreads,
                         filter = filter,
                         mutedSmsThreadIds = currentMutedSmsThreadIds,
+                        onlineUserIds = currentOnlineUserIds,
                     ),
                     isLoading = false,
                     errorMessage = errorMessage,
@@ -199,6 +233,7 @@ class UnifiedInboxViewModel(
                     smsThreads = cachedSmsThreads,
                     filter = filter,
                     mutedSmsThreadIds = currentMutedSmsThreadIds,
+                    onlineUserIds = currentOnlineUserIds,
                 ),
             )
         }

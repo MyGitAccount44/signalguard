@@ -3,6 +3,7 @@ package com.tgspamshield.data.telegram
 import com.tgspamshield.domain.messaging.TelegramChatMessage
 import com.tgspamshield.domain.messaging.TelegramChatSummary
 import com.tgspamshield.domain.messaging.TelegramMessageReactor
+import com.tgspamshield.domain.messaging.TelegramReactionUpdate
 import com.tgspamshield.domain.model.IncomingEvent
 import com.tgspamshield.domain.model.TelegramInlineResult
 import com.tgspamshield.domain.model.TelegramMentionSuggestion
@@ -16,6 +17,8 @@ interface TelegramClient {
     val incomingEvents: Flow<IncomingEvent>
     val chatUpdates: Flow<Long>
     val chatReadOutboxUpdates: Flow<Pair<Long, Long>>
+    val reactionUpdates: Flow<TelegramReactionUpdate>
+    val onlineUserIds: StateFlow<Set<Long>>
     val cachedChats: StateFlow<List<TelegramChatSummary>>
 
     suspend fun initialize()

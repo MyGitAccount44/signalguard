@@ -477,4 +477,57 @@ class TelegramInboxScreenTest {
         assertEquals("Project Squad", openedChats.single().title)
         assertEquals(TelegramChatKind.BASIC_GROUP, openedChats.single().kind)
     }
+
+    @Test
+    fun onlineIndicatorShowsOnlyForOnlinePrivateChatsAndUpdatesReactively() {
+        val fakeClient = FakeTelegramClient().apply {
+            chats.addAll(
+                listOf(
+                    TelegramChatSummary(
+                        chatId = 101L,
+                        title = "Alice DM",
+                        kind = TelegramChatKind.PRIVATE,
+                        peerUserId = 5001L,
+                        lastMessageText = "Hey",
+                        lastMessageEpochMs = 1_735_000_400_000L,
+                    ),
+                    TelegramChatSummary(
+                        chatId = -201L,
+                        title = "Team Group",
+                        kind = TelegramChatKind.BASIC_GROUP,
+                        peerUserId = null,
+                        lastMessageText = "Standup",
+                        lastMessageEpochMs = 1_735_000_300_000L,
+                    ),
+                ),
+            )
+            setUserOnline(5001L, true)
+        }
+        val viewModel = TelegramInboxViewModel(telegramClient = fakeClient)
+
+        composeRule.setContent {
+            TgSpamShieldTheme {
+                TelegramInboxRoute(
+                    viewModel = viewModel,
+                    onOpenChat = {},
+                )
+            }
+        }
+
+        assertEquals(
+            1,
+            composeRule.onAllNodesWithTag("online_indicator", useUnmergedTree = true)
+                .fetchSemanticsNodes().size,
+        )
+
+        fakeClient.setUserOnline(5001L, false)
+        composeRule.waitUntil(timeoutMillis = 5_000) {
+            5001L !in viewModel.uiState.value.onlineUserIds
+        }
+        assertEquals(
+            0,
+            composeRule.onAllNodesWithTag("online_indicator", useUnmergedTree = true)
+                .fetchSemanticsNodes().size,
+        )
+    }
 }
