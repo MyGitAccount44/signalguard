@@ -44,6 +44,7 @@
 | M25: Phase 7 — Gradient Bubble Themes, Read Receipts & Chat TopAppBar Avatars (`v0.9.0`, `versionCode = 11`) | `milestone-25-p7-gradients-receipts` | PR Open | Pending Lead (`359/359` tests, `0` lint errors) | Pending |
 | M26: Hotfix `v0.9.1` — Vibrant Gradients on Incoming & Outgoing Bubbles + Carousel Order (`versionCode = 12`) | `milestone-26-gradient-all-bubbles` | PR Open | Pending Lead (`363/363` tests, `0` lint errors) | Pending |
 | M27: Inline Stickers (WebP/WebM/TGS) & Reaction Reactor Inspector (`v0.9.2`, `versionCode = 13`) | `milestone-27-stickers-reactors` | PR Open | Pending Lead (`374/374` tests, `0` lint errors) | Pending |
+| M28: Phase 8A — Animated Emoji, Older-Message Pagination & Real-Time Reactions/Online Status | `milestone-28-p8-engine-pagination` | PR Open | Pending Lead (`389/389` tests, `0` lint errors) | Pending |
 
 ## Ticket Board
 | ID | GH Issue / PR | Milestone | Tier | Role | Summary | Status |
@@ -129,6 +130,10 @@
 | `T-2702` | `#279` / `PR #282` | M27 | `flash` | `dev_worker` | Long-Press Reaction Pill Reactor Inspector & `v0.9.2` (`versionCode = 13`) Bump | DONE (Merged `PR #282`) |
 | `BUG-2701` | `#283` / `PR #284` | M27 | `flash` | `dev_worker` | Use unmerged semantics tree for non-clickable sticker fallback assertions in `TelegramChatScreenTest` | DONE (Merged `PR #284`) |
 | `T-2703` | `#280` / `Pending` | M27 | `flash` | `qa_worker` | Mandatory QA, Lint, Build & Invariant Audit (`374/374` tests, `0` lint errors, `assembleDebug`/`lintDebug` PASS, all invariants PASS) | DONE |
+| `T-2801` | `#289` / `PR #293` | M28 | `flash` | `dev_worker` | Map & Render `TdApi.MessageAnimatedEmoji` | DONE (Merged `PR #293`) |
+| `T-2802` | `#290` / `PR #294` | M28 | `flash` | `dev_worker` | Infinite Scroll Older-Message Pagination (`fromMessageId` + `loadOlderMessages`) | DONE (Merged `PR #294`) |
+| `T-2803` | `#291` / `PR #295` | M28 | `flash` | `dev_worker` | Real-Time Reaction Sync (`UpdateMessageInteractionInfo`) + Recent Reactor Avatars + Online Green Dot (`UpdateUserStatus`) | DONE (Merged `PR #295`) |
+| `T-2804` | `#292` / `Pending` | M28 | `flash` | `qa_worker` | Mandatory QA, Audit & `docs/TICKETS.md` update (`389/389` tests, `0` lint errors, `assembleDebug`/`lintDebug` PASS, all invariants PASS) | DONE |
 
 ## Bug Tracker (`BUG-*` synced with GitHub Issues)
 | Bug ID | GH Issue | Milestone | Found By | Summary | Status |

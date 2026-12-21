@@ -478,4 +478,55 @@ class UnifiedInboxScreenTest {
         assertTrue(fakeClient.createdBasicGroupChats.contains(listOf(5002L) to "Unified Squad"))
         assertTrue(openedTelegram.any { it.second == "Unified Squad" && it.third == TelegramChatKind.BASIC_GROUP })
     }
+
+    @Test
+    fun onlineIndicatorShowsForOnlineTelegramPrivateChatAndUpdatesReactively() {
+        val fakeClient = FakeTelegramClient().apply {
+            chats.add(
+                TelegramChatSummary(
+                    chatId = 701L,
+                    title = "Alice TG",
+                    kind = TelegramChatKind.PRIVATE,
+                    peerUserId = 9001L,
+                    lastMessageText = "Ping",
+                    lastMessageEpochMs = 1_735_000_200_000L,
+                ),
+            )
+            setUserOnline(9001L, true)
+        }
+        val fakeSmsStore = FakeSmsStore(
+            initialThreads = listOf(
+                SmsThreadSummary(
+                    threadId = 55L,
+                    address = "+15550100",
+                    displayName = "SMS Peer",
+                    snippet = "Hi",
+                    dateEpochMs = 1_735_000_100_000L,
+                    unreadCount = 0,
+                ),
+            ),
+        )
+        val viewModel = UnifiedInboxViewModel(
+            telegramClient = fakeClient,
+            smsStore = fakeSmsStore,
+        )
+
+        composeRule.setContent {
+            TgSpamShieldTheme {
+                UnifiedInboxRoute(
+                    viewModel = viewModel,
+                    onOpenTelegramChat = { _, _, _, _ -> },
+                    onOpenSmsThread = { _, _ -> },
+                )
+            }
+        }
+
+        composeRule.onAllNodesWithTag("online_indicator", useUnmergedTree = true).assertCountEquals(1)
+
+        fakeClient.setUserOnline(9001L, false)
+        composeRule.waitUntil(timeoutMillis = 5_000) {
+            9001L !in viewModel.uiState.value.onlineUserIds
+        }
+        composeRule.onAllNodesWithTag("online_indicator", useUnmergedTree = true).assertCountEquals(0)
+    }
 }

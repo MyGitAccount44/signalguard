@@ -11,6 +11,7 @@ import com.tgspamshield.domain.messaging.TelegramMediaInfo
 import com.tgspamshield.domain.messaging.TelegramMediaKind
 import com.tgspamshield.domain.messaging.TelegramMessageReactor
 import com.tgspamshield.domain.messaging.TelegramReactionCount
+import com.tgspamshield.domain.messaging.TelegramReactionUpdate
 import com.tgspamshield.domain.messaging.TelegramReplyPreview
 import com.tgspamshield.domain.model.IncomingEvent
 import com.tgspamshield.domain.model.TelegramInlineResult
@@ -45,6 +46,8 @@ class FakeTelegramClient(
     val incomingEventsFlow = MutableSharedFlow<IncomingEvent>(extraBufferCapacity = 64)
     val chatUpdatesFlow = MutableSharedFlow<Long>(extraBufferCapacity = 64)
     val chatReadOutboxUpdatesFlow = MutableSharedFlow<Pair<Long, Long>>(extraBufferCapacity = 64)
+    val reactionUpdatesFlow = MutableSharedFlow<TelegramReactionUpdate>(extraBufferCapacity = 64)
+    val onlineUserIdsFlow = MutableStateFlow<Set<Long>>(emptySet())
     val cachedChatsFlow = MutableStateFlow<List<TelegramChatSummary>>(emptyList())
 
     override val authState: StateFlow<AuthState> get() = authStateFlow
@@ -52,6 +55,8 @@ class FakeTelegramClient(
     override val incomingEvents: Flow<IncomingEvent> get() = incomingEventsFlow
     override val chatUpdates: Flow<Long> get() = chatUpdatesFlow
     override val chatReadOutboxUpdates: Flow<Pair<Long, Long>> get() = chatReadOutboxUpdatesFlow
+    override val reactionUpdates: Flow<TelegramReactionUpdate> get() = reactionUpdatesFlow
+    override val onlineUserIds: StateFlow<Set<Long>> get() = onlineUserIdsFlow
     override val cachedChats: StateFlow<List<TelegramChatSummary>> get() = cachedChatsFlow
 
     val callRecords: MutableList<CallRecord> = mutableListOf()
@@ -156,6 +161,7 @@ class FakeTelegramClient(
 
     var onMutation: (suspend (String) -> Unit)? = null
     var getChatsGate: CompletableDeferred<Unit>? = null
+    var getOlderMessagesGate: CompletableDeferred<Unit>? = null
 
     private fun record(method: String, targetId: Long? = null) {
         callRecords.add(CallRecord(method = method, targetId = targetId))
@@ -269,6 +275,46 @@ class FakeTelegramClient(
         chatReadOutboxUpdatesFlow.tryEmit(chatId to lastReadOutboxMessageId)
     }
 
+    fun emitReactionUpdate(
+        chatId: Long,
+        messageId: Long,
+        reactions: List<TelegramReactionCount>,
+    ) {
+        val chatMessages = messagesByChat[chatId]
+        if (chatMessages != null) {
+            val msgIndex = chatMessages.indexOfFirst { it.id == messageId }
+            if (msgIndex >= 0) {
+                chatMessages[msgIndex] = chatMessages[msgIndex].copy(reactions = reactions)
+            }
+        }
+        reactionUpdatesFlow.tryEmit(
+            TelegramReactionUpdate(
+                chatId = chatId,
+                messageId = messageId,
+                reactions = reactions,
+            ),
+        )
+    }
+
+    fun setUserOnline(userId: Long, online: Boolean) {
+        onlineUserIdsFlow.value = if (online) {
+            onlineUserIdsFlow.value + userId
+        } else {
+            onlineUserIdsFlow.value - userId
+        }
+        var changed = false
+        for (i in chats.indices) {
+            val chat = chats[i]
+            if (chat.kind == TelegramChatKind.PRIVATE && chat.peerUserId == userId && chat.isOnline != online) {
+                chats[i] = chat.copy(isOnline = online)
+                changed = true
+            }
+        }
+        if (changed) {
+            syncCachedChats()
+        }
+    }
+
     override suspend fun getChatSummary(chatId: Long): TelegramChatSummary? {
         record("getChatSummary", chatId)
         return chats.firstOrNull { it.chatId == chatId }
@@ -282,15 +328,32 @@ class FakeTelegramClient(
             ?: 0L
     }
 
-    override suspend fun getChatMessages(chatId: Long, limit: Int): List<TelegramChatMessage> {
+    override suspend fun getChatMessages(
+        chatId: Long,
+        limit: Int,
+        fromMessageId: Long,
+    ): List<TelegramChatMessage> {
+        if (fromMessageId > 0L) {
+            getOlderMessagesGate?.await()
+        }
         record("getChatMessages", chatId)
-        return messagesByChat[chatId]
+        val sorted = messagesByChat[chatId]
             .orEmpty()
             .sortedWith(
                 compareBy<TelegramChatMessage> { it.timestampEpochMs }
                     .thenBy { it.id },
             )
-            .takeLast(limit)
+        val older = if (fromMessageId > 0L) {
+            val anchorIndex = sorted.indexOfFirst { it.id == fromMessageId }
+            if (anchorIndex >= 0) {
+                sorted.take(anchorIndex)
+            } else {
+                sorted.filter { it.id < fromMessageId }
+            }
+        } else {
+            sorted
+        }
+        return older.takeLast(limit)
     }
 
     override suspend fun sendTextMessage(
@@ -492,6 +555,13 @@ class FakeTelegramClient(
                     }
                 }
                 chatMessages[msgIndex] = msg.copy(reactions = updatedReactions)
+                reactionUpdatesFlow.tryEmit(
+                    TelegramReactionUpdate(
+                        chatId = chatId,
+                        messageId = messageId,
+                        reactions = updatedReactions,
+                    ),
+                )
             }
         }
         chatUpdatesFlow.tryEmit(chatId)

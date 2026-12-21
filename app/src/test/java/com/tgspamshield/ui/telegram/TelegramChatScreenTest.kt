@@ -4,6 +4,9 @@ import android.graphics.Bitmap
 import androidx.activity.OnBackPressedDispatcher
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.LocalOnBackPressedDispatcherOwner
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsEnabled
@@ -18,6 +21,7 @@ import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollToIndex
 import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.performTextReplacement
 import androidx.compose.ui.test.performTouchInput
@@ -32,6 +36,7 @@ import com.tgspamshield.domain.messaging.TelegramMediaInfo
 import com.tgspamshield.domain.messaging.TelegramMediaKind
 import com.tgspamshield.domain.messaging.TelegramMessageReactor
 import com.tgspamshield.domain.messaging.TelegramReactionCount
+import com.tgspamshield.domain.messaging.TelegramReactionUpdate
 import com.tgspamshield.domain.messaging.TelegramStickerFormat
 import com.tgspamshield.domain.model.AppColorTheme
 import com.tgspamshield.domain.model.ShieldSettings
@@ -42,8 +47,10 @@ import com.tgspamshield.domain.notifier.AllowedMessageNotifier
 import com.tgspamshield.fakes.FakeTelegramClient
 import com.tgspamshield.ui.common.TelegramLinkPreviewCard
 import com.tgspamshield.ui.theme.TgSpamShieldTheme
+import kotlinx.coroutines.CompletableDeferred
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
@@ -2917,5 +2924,481 @@ class TelegramChatScreenTest {
         composeRule.onNodeWithText("🎭").assertIsDisplayed()
         composeRule.onNodeWithTag("media_sticker_loading_2", useUnmergedTree = true).assertIsDisplayed()
         assertEquals(0, composeRule.onAllNodesWithTag("media_card_2").fetchSemanticsNodes().size)
+    }
+
+    @Test
+    fun loadOlderMessagesPrependsOlderPagesAndSetsHasMoreFalseWhenExhausted() {
+        val chatId = 701L
+        val fakeClient = FakeTelegramClient().apply {
+            downloadableFiles[501] = "/cache/old_avatar.jpg"
+            messagesByChat[chatId] = (1L..60L).map { id ->
+                TelegramChatMessage(
+                    id = id,
+                    chatId = chatId,
+                    senderName = "Alice TG",
+                    senderUserId = 9001L,
+                    senderAvatarFileId = if (id == 5L) 501 else null,
+                    text = "Msg $id",
+                    timestampEpochMs = 1_735_000_000_000L + id * 1_000L,
+                    isOutgoing = id % 2L == 0L,
+                )
+            }.toMutableList()
+        }
+
+        val viewModel = TelegramChatViewModel(
+            telegramClient = fakeClient,
+            chatId = chatId,
+            title = "Alice TG",
+            kind = TelegramChatKind.PRIVATE,
+            peerUserId = 9001L,
+        )
+        ShadowLooper.idleMainLooper()
+
+        assertEquals((11L..60L).toList(), viewModel.uiState.value.messages.map { it.id })
+        assertTrue(viewModel.uiState.value.hasMoreOlderMessages)
+        assertFalse(viewModel.uiState.value.isLoadingOlder)
+
+        val gate = CompletableDeferred<Unit>()
+        fakeClient.getOlderMessagesGate = gate
+        viewModel.loadOlderMessages()
+
+        assertTrue(viewModel.uiState.value.isLoadingOlder)
+        // Guard against duplicate loadOlderMessages() while loading.
+        viewModel.loadOlderMessages()
+
+        fakeClient.getOlderMessagesGate = null
+        gate.complete(Unit)
+        ShadowLooper.idleMainLooper()
+
+        assertFalse(viewModel.uiState.value.isLoadingOlder)
+        assertEquals((1L..60L).toList(), viewModel.uiState.value.messages.map { it.id })
+        assertTrue(viewModel.uiState.value.hasMoreOlderMessages)
+        assertTrue(501 in fakeClient.downloadedFileIds)
+
+        // Next page returns empty -> hasMoreOlderMessages becomes false.
+        viewModel.loadOlderMessages()
+        ShadowLooper.idleMainLooper()
+
+        assertFalse(viewModel.uiState.value.isLoadingOlder)
+        assertFalse(viewModel.uiState.value.hasMoreOlderMessages)
+        assertEquals(60, viewModel.uiState.value.messages.size)
+
+        val countAfterExhausted = fakeClient.callRecords.count { it.method == "getChatMessages" }
+        viewModel.loadOlderMessages()
+        ShadowLooper.idleMainLooper()
+        assertEquals(countAfterExhausted, fakeClient.callRecords.count { it.method == "getChatMessages" })
+    }
+
+    @Test
+    fun scrollingToTopPrependsOlderMessagesAndPreservesScrollPosition() {
+        val chatId = 701L
+        val fakeClient = FakeTelegramClient().apply {
+            messagesByChat[chatId] = (1L..60L).map { id ->
+                TelegramChatMessage(
+                    id = id,
+                    chatId = chatId,
+                    senderName = "Alice TG",
+                    senderUserId = 9001L,
+                    text = "History message $id",
+                    timestampEpochMs = 1_735_000_000_000L + id * 1_000L,
+                    isOutgoing = false,
+                )
+            }.toMutableList()
+        }
+        val viewModel = TelegramChatViewModel(
+            telegramClient = fakeClient,
+            chatId = chatId,
+            title = "Alice TG",
+            kind = TelegramChatKind.PRIVATE,
+            peerUserId = 9001L,
+        )
+
+        composeRule.setContent {
+            TgSpamShieldTheme {
+                TelegramChatRoute(
+                    viewModel = viewModel,
+                    onBack = {},
+                )
+            }
+        }
+
+        composeRule.waitUntil(timeoutMillis = 5_000) {
+            viewModel.uiState.value.messages.size == 50
+        }
+        composeRule.onNodeWithText("History message 60").assertIsDisplayed()
+        assertEquals(11L, viewModel.uiState.value.messages.first().id)
+
+        composeRule.onNodeWithTag("tg_chat_message_list").performScrollToIndex(0)
+
+        composeRule.waitUntil(timeoutMillis = 5_000) {
+            viewModel.uiState.value.messages.size == 60
+        }
+        composeRule.waitForIdle()
+
+        assertEquals((1L..60L).toList(), viewModel.uiState.value.messages.map { it.id })
+        composeRule.onNodeWithText("History message 11").assertIsDisplayed()
+        assertEquals(0, composeRule.onAllNodesWithText("History message 1").fetchSemanticsNodes().size)
+    }
+
+    @Test
+    fun animatedEmojiWithStickerAssetDownloadsAndRendersFramelessWithoutMediaPlaceholder() {
+        val thumbFile = createTempPngFile()
+        try {
+            val chatId = 701L
+            val thumbFileId = 950
+            val messageId = 1L
+            val fakeClient = FakeTelegramClient().apply {
+                downloadableFiles[thumbFileId] = thumbFile.absolutePath
+                messagesByChat[chatId] = mutableListOf(
+                    TelegramChatMessage(
+                        id = messageId,
+                        chatId = chatId,
+                        senderName = "Alice TG",
+                        senderUserId = 9001L,
+                        text = "👍",
+                        timestampEpochMs = 1_735_000_100_000L,
+                        isOutgoing = false,
+                        isMediaPlaceholder = false,
+                        isAnimatedEmoji = true,
+                        isLargeEmoji = false,
+                        media = TelegramMediaInfo(
+                            kind = TelegramMediaKind.STICKER,
+                            fileId = thumbFileId,
+                            localPath = null,
+                            width = 512,
+                            height = 512,
+                            thumbnailFileId = thumbFileId,
+                            thumbnailLocalPath = null,
+                            stickerFormat = TelegramStickerFormat.TGS,
+                            stickerEmoji = "👍",
+                        ),
+                    ),
+                )
+            }
+            val viewModel = TelegramChatViewModel(
+                telegramClient = fakeClient,
+                chatId = chatId,
+                title = "Alice TG",
+                kind = TelegramChatKind.PRIVATE,
+                peerUserId = 9001L,
+            )
+
+            composeRule.setContent {
+                TgSpamShieldTheme {
+                    TelegramChatRoute(
+                        viewModel = viewModel,
+                        onBack = {},
+                    )
+                }
+            }
+
+            composeRule.waitUntil(timeoutMillis = 5_000) {
+                composeRule.onAllNodesWithTag("media_sticker_image_$messageId", useUnmergedTree = true)
+                    .fetchSemanticsNodes().isNotEmpty()
+            }
+
+            composeRule.onNodeWithTag("frameless_bubble_$messageId").assertIsDisplayed()
+            composeRule.onNodeWithTag("media_sticker_$messageId").assertIsDisplayed()
+            composeRule.onNodeWithTag("media_sticker_image_$messageId", useUnmergedTree = true).assertIsDisplayed()
+            assertEquals(0, composeRule.onAllNodesWithTag("media_card_$messageId").fetchSemanticsNodes().size)
+            assertEquals(0, composeRule.onAllNodesWithText("[Media]").fetchSemanticsNodes().size)
+            assertEquals(0, composeRule.onAllNodesWithText("👍").fetchSemanticsNodes().size)
+        } finally {
+            thumbFile.delete()
+        }
+    }
+
+    @Test
+    fun animatedEmojiFallbackAndLargeEmojiRenderAtLargeSizeFramelessWithoutMediaPlaceholder() {
+        val chatId = 701L
+        val fakeClient = FakeTelegramClient().apply {
+            messagesByChat[chatId] = mutableListOf(
+                TelegramChatMessage(
+                    id = 1L,
+                    chatId = chatId,
+                    senderName = "Alice TG",
+                    senderUserId = 9001L,
+                    text = "👍",
+                    timestampEpochMs = 1_735_000_100_000L,
+                    isOutgoing = false,
+                    isMediaPlaceholder = false,
+                    isAnimatedEmoji = true,
+                    isLargeEmoji = true,
+                    media = null,
+                ),
+                TelegramChatMessage(
+                    id = 2L,
+                    chatId = chatId,
+                    senderName = "Me",
+                    senderUserId = 1001L,
+                    text = "🎉",
+                    timestampEpochMs = 1_735_000_200_000L,
+                    isOutgoing = true,
+                    isMediaPlaceholder = false,
+                    isAnimatedEmoji = true,
+                    isLargeEmoji = false,
+                    media = TelegramMediaInfo(
+                        kind = TelegramMediaKind.STICKER,
+                        fileId = 951,
+                        localPath = null,
+                        stickerFormat = TelegramStickerFormat.TGS,
+                        stickerEmoji = "🎉",
+                    ),
+                ),
+            )
+        }
+        val viewModel = TelegramChatViewModel(
+            telegramClient = fakeClient,
+            chatId = chatId,
+            title = "Alice TG",
+            kind = TelegramChatKind.PRIVATE,
+            peerUserId = 9001L,
+        )
+
+        composeRule.setContent {
+            TgSpamShieldTheme {
+                TelegramChatRoute(
+                    viewModel = viewModel,
+                    onBack = {},
+                )
+            }
+        }
+
+        composeRule.onNodeWithTag("frameless_bubble_1", useUnmergedTree = true).assertIsDisplayed()
+        composeRule.onNodeWithTag("animated_emoji_fallback_1", useUnmergedTree = true).assertIsDisplayed()
+        composeRule.onNodeWithText("👍").assertIsDisplayed()
+        assertEquals(0, composeRule.onAllNodesWithTag("media_card_1").fetchSemanticsNodes().size)
+
+        composeRule.onNodeWithTag("frameless_bubble_2", useUnmergedTree = true).assertIsDisplayed()
+        composeRule.onNodeWithTag("animated_emoji_fallback_2", useUnmergedTree = true).assertIsDisplayed()
+        composeRule.onNodeWithText("🎉").assertIsDisplayed()
+        assertEquals(0, composeRule.onAllNodesWithTag("media_sticker_loading_2", useUnmergedTree = true).fetchSemanticsNodes().size)
+        assertEquals(0, composeRule.onAllNodesWithTag("media_card_2").fetchSemanticsNodes().size)
+        assertEquals(0, composeRule.onAllNodesWithText("[Media]").fetchSemanticsNodes().size)
+    }
+
+    @Test
+    fun loadingOlderIndicatorShowsWhileLoadingOlderAndHidesWhenFinished() {
+        var state by mutableStateOf(
+            TelegramChatUiState(
+                chatId = 701L,
+                title = "Alice TG",
+                kind = TelegramChatKind.PRIVATE,
+                messages = listOf(
+                    TelegramChatMessage(
+                        id = 1L,
+                        chatId = 701L,
+                        senderName = "Alice TG",
+                        senderUserId = 9001L,
+                        text = "First",
+                        timestampEpochMs = 1_735_000_100_000L,
+                        isOutgoing = false,
+                    ),
+                    TelegramChatMessage(
+                        id = 2L,
+                        chatId = 701L,
+                        senderName = "Alice TG",
+                        senderUserId = 9001L,
+                        text = "Second",
+                        timestampEpochMs = 1_735_000_200_000L,
+                        isOutgoing = false,
+                    ),
+                ),
+                isLoadingOlder = true,
+                hasMoreOlderMessages = true,
+            ),
+        )
+
+        composeRule.setContent {
+            TgSpamShieldTheme {
+                TelegramChatContent(
+                    uiState = state,
+                    onBack = {},
+                    onOpenInTelegram = {},
+                    onDraftChange = {},
+                    onSend = {},
+                    onDismissError = {},
+                )
+            }
+        }
+
+        composeRule.onNodeWithTag("loading_older_indicator").assertIsDisplayed()
+
+        state = state.copy(isLoadingOlder = false, hasMoreOlderMessages = false)
+        composeRule.waitForIdle()
+
+        composeRule.onAllNodesWithTag("loading_older_indicator").assertCountEquals(0)
+    }
+
+    @Test
+    fun realTimeReactionUpdatesSyncIncomingAndOutgoingMessages() {
+        val chatId = 701L
+        val fakeClient = FakeTelegramClient().apply {
+            messagesByChat[chatId] = mutableListOf(
+                TelegramChatMessage(
+                    id = 10L,
+                    chatId = chatId,
+                    senderName = "Alice TG",
+                    senderUserId = 9001L,
+                    text = "Incoming message",
+                    timestampEpochMs = 1_735_000_100_000L,
+                    isOutgoing = false,
+                ),
+                TelegramChatMessage(
+                    id = 20L,
+                    chatId = chatId,
+                    senderName = "Test User",
+                    senderUserId = 1001L,
+                    text = "Outgoing message",
+                    timestampEpochMs = 1_735_000_200_000L,
+                    isOutgoing = true,
+                ),
+            )
+        }
+        val viewModel = TelegramChatViewModel(
+            telegramClient = fakeClient,
+            chatId = chatId,
+            title = "Alice TG",
+            kind = TelegramChatKind.PRIVATE,
+            peerUserId = 9001L,
+        )
+
+        composeRule.setContent {
+            TgSpamShieldTheme {
+                TelegramChatRoute(
+                    viewModel = viewModel,
+                    onBack = {},
+                )
+            }
+        }
+
+        composeRule.onAllNodesWithTag("reaction_pill_10_🔥").assertCountEquals(0)
+        composeRule.onAllNodesWithTag("reaction_pill_20_👍").assertCountEquals(0)
+
+        // Emit reaction update for another chat -> ignored
+        fakeClient.reactionUpdatesFlow.tryEmit(
+            TelegramReactionUpdate(
+                chatId = 999L,
+                messageId = 10L,
+                reactions = listOf(TelegramReactionCount(emoji = "😱", count = 1)),
+            ),
+        )
+        composeRule.waitForIdle()
+        composeRule.onAllNodesWithTag("reaction_pill_10_😱").assertCountEquals(0)
+
+        // Emit real-time reaction updates for incoming and outgoing messages
+        fakeClient.reactionUpdatesFlow.tryEmit(
+            TelegramReactionUpdate(
+                chatId = chatId,
+                messageId = 10L,
+                reactions = listOf(
+                    TelegramReactionCount(
+                        emoji = "🔥",
+                        count = 2,
+                        isChosen = false,
+                        recentReactorUserIds = listOf(9001L),
+                    ),
+                ),
+            ),
+        )
+        fakeClient.reactionUpdatesFlow.tryEmit(
+            TelegramReactionUpdate(
+                chatId = chatId,
+                messageId = 20L,
+                reactions = listOf(
+                    TelegramReactionCount(
+                        emoji = "👍",
+                        count = 1,
+                        isChosen = true,
+                        recentReactorUserIds = listOf(1001L),
+                    ),
+                ),
+            ),
+        )
+
+        composeRule.waitUntil(timeoutMillis = 5_000) {
+            composeRule.onAllNodesWithTag("reaction_pill_10_🔥").fetchSemanticsNodes().isNotEmpty() &&
+                composeRule.onAllNodesWithTag("reaction_pill_20_👍").fetchSemanticsNodes().isNotEmpty()
+        }
+        composeRule.onNodeWithTag("reaction_pill_10_🔥").assertIsDisplayed()
+        composeRule.onNodeWithTag("reaction_pill_20_👍").assertIsDisplayed()
+
+        // Removing reaction in real time clears the pill
+        fakeClient.reactionUpdatesFlow.tryEmit(
+            TelegramReactionUpdate(
+                chatId = chatId,
+                messageId = 20L,
+                reactions = emptyList(),
+            ),
+        )
+        composeRule.waitUntil(timeoutMillis = 5_000) {
+            composeRule.onAllNodesWithTag("reaction_pill_20_👍").fetchSemanticsNodes().isEmpty()
+        }
+    }
+
+    @Test
+    fun onlineIndicatorAndOnlineSubtitleRenderInDmTopAppBarAndRevertWhenOffline() {
+        val chatId = 701L
+        val peerUserId = 9001L
+        val fakeClient = FakeTelegramClient().apply {
+            chats.add(
+                TelegramChatSummary(
+                    chatId = chatId,
+                    title = "Alice TG",
+                    kind = TelegramChatKind.PRIVATE,
+                    peerUserId = peerUserId,
+                ),
+            )
+            messagesByChat[chatId] = mutableListOf(
+                TelegramChatMessage(
+                    id = 1L,
+                    chatId = chatId,
+                    senderName = "Alice TG",
+                    senderUserId = peerUserId,
+                    text = "Hey!",
+                    timestampEpochMs = 1_735_000_100_000L,
+                    isOutgoing = false,
+                ),
+            )
+        }
+        val viewModel = TelegramChatViewModel(
+            telegramClient = fakeClient,
+            chatId = chatId,
+            title = "Alice TG",
+            kind = TelegramChatKind.PRIVATE,
+            peerUserId = peerUserId,
+        )
+
+        composeRule.setContent {
+            TgSpamShieldTheme {
+                TelegramChatRoute(
+                    viewModel = viewModel,
+                    onBack = {},
+                )
+            }
+        }
+
+        // Initially offline: "Direct Message" subtitle and no online_indicator
+        composeRule.onNodeWithText("Direct Message").assertIsDisplayed()
+        composeRule.onAllNodesWithText("Online").assertCountEquals(0)
+        composeRule.onAllNodesWithTag("online_indicator", useUnmergedTree = true).assertCountEquals(0)
+
+        // Peer comes online -> green dot and "Online" subtitle
+        fakeClient.setUserOnline(peerUserId, true)
+        composeRule.waitUntil(timeoutMillis = 5_000) {
+            viewModel.uiState.value.isPeerOnline
+        }
+        composeRule.onNodeWithTag("online_indicator", useUnmergedTree = true).assertIsDisplayed()
+        composeRule.onNodeWithText("Online").assertIsDisplayed()
+        composeRule.onAllNodesWithText("Direct Message").assertCountEquals(0)
+
+        // Peer goes offline -> reverts to "Direct Message" and hides dot
+        fakeClient.setUserOnline(peerUserId, false)
+        composeRule.waitUntil(timeoutMillis = 5_000) {
+            !viewModel.uiState.value.isPeerOnline
+        }
+        composeRule.onAllNodesWithTag("online_indicator", useUnmergedTree = true).assertCountEquals(0)
+        composeRule.onNodeWithText("Direct Message").assertIsDisplayed()
+        composeRule.onAllNodesWithText("Online").assertCountEquals(0)
     }
 }

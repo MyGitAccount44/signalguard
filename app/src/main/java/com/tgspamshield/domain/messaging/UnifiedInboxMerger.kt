@@ -10,6 +10,7 @@ object UnifiedInboxMerger {
         filter: InboxSourceFilter = InboxSourceFilter.ALL,
         includeArchivedTelegram: Boolean = false,
         mutedSmsThreadIds: Set<Long> = emptySet(),
+        onlineUserIds: Set<Long> = emptySet(),
     ): List<UnifiedConversation> {
         val includeTelegram = filter == InboxSourceFilter.ALL || filter == InboxSourceFilter.TELEGRAM
         val includeSms = filter == InboxSourceFilter.ALL || filter == InboxSourceFilter.SMS
@@ -18,6 +19,8 @@ object UnifiedInboxMerger {
             if (includeTelegram) {
                 for (chat in telegramChats) {
                     if (chat.isArchived && !includeArchivedTelegram) continue
+                    val isOnline = chat.kind == TelegramChatKind.PRIVATE &&
+                        (chat.isOnline || (chat.peerUserId != null && chat.peerUserId in onlineUserIds))
                     add(
                         UnifiedConversation(
                             key = "tg:${chat.chatId}",
@@ -34,6 +37,7 @@ object UnifiedInboxMerger {
                             isMuted = chat.isMuted,
                             avatarFileId = chat.avatarFileId,
                             avatarLocalPath = chat.avatarLocalPath,
+                            isOnline = isOnline,
                         )
                     )
                 }

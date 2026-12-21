@@ -50,6 +50,9 @@ fun TdApi.ConnectionState.toDomainConnectionState(): ConnectionState? = when (th
 
 fun TdApi.MessageContent?.extractMessageSnippet(): String = when (this) {
     is TdApi.MessageText -> text?.text.orEmpty()
+    is TdApi.MessageAnimatedEmoji -> emoji?.takeIf { it.isNotBlank() }
+        ?: animatedEmoji?.sticker?.emoji?.takeIf { it.isNotBlank() }
+        .orEmpty()
     is TdApi.MessagePhoto -> caption?.text?.takeIf { it.isNotBlank() } ?: "[Media]"
     is TdApi.MessageVideo -> caption?.text?.takeIf { it.isNotBlank() } ?: "[Media]"
     is TdApi.MessageDocument -> caption?.text?.takeIf { it.isNotBlank() } ?: "[Media]"
@@ -66,7 +69,9 @@ fun TdApi.UserPrivacySettingRules.isContactsOnlyInvitePrivacy(): Boolean {
     return hasAllowContacts && !hasAllowAll
 }
 
-fun TdApi.Chat.toTelegramChatSummary(): TelegramChatSummary {
+fun TdApi.Chat.toTelegramChatSummary(
+    onlineUserIds: Set<Long> = emptySet(),
+): TelegramChatSummary {
     val (kind, peerUserId) = when (val chatType = type) {
         is TdApi.ChatTypePrivate -> TelegramChatKind.PRIVATE to chatType.userId
         is TdApi.ChatTypeBasicGroup -> TelegramChatKind.BASIC_GROUP to null
@@ -80,6 +85,9 @@ fun TdApi.Chat.toTelegramChatSummary(): TelegramChatSummary {
         }
         else -> TelegramChatKind.PRIVATE to null
     }
+    val isOnline = kind == TelegramChatKind.PRIVATE &&
+        peerUserId != null &&
+        peerUserId in onlineUserIds
 
     return TelegramChatSummary(
         chatId = id,
@@ -94,6 +102,7 @@ fun TdApi.Chat.toTelegramChatSummary(): TelegramChatSummary {
         avatarFileId = photo?.small?.id?.takeIf { it > 0 },
         avatarLocalPath = photo?.small?.toLocalPathOrNull(),
         lastReadOutboxMessageId = lastReadOutboxMessageId,
+        isOnline = isOnline,
     )
 }
 
@@ -250,73 +259,118 @@ fun TdApi.MessageContent?.extractMediaInfo(): TelegramMediaInfo? = when (this) {
             )
         }
     }
-    is TdApi.MessageSticker -> {
-        val stickerData = sticker ?: return null
-        val format = when (stickerData.format) {
-            is TdApi.StickerFormatWebp -> TelegramStickerFormat.WEBP
-            is TdApi.StickerFormatWebm -> TelegramStickerFormat.WEBM
-            is TdApi.StickerFormatTgs -> TelegramStickerFormat.TGS
-            else -> TelegramStickerFormat.WEBP
-        }
-        val stickerEmoji = stickerData.emoji?.takeIf { it.isNotBlank() }
-        val thumbFile = stickerData.thumbnail?.file?.takeIf { it.id > 0 }
-        val stickerFile = stickerData.sticker?.takeIf { it.id > 0 }
-        if (format == TelegramStickerFormat.TGS) {
-            if (thumbFile == null && stickerFile == null) {
-                null
-            } else {
-                val thumbPath = thumbFile?.toLocalPathOrNull()
-                TelegramMediaInfo(
-                    kind = TelegramMediaKind.STICKER,
-                    fileId = thumbFile?.id ?: 0,
-                    localPath = thumbPath,
-                    isDownloading = thumbFile?.isDownloadingNow() ?: false,
-                    width = stickerData.width.takeIf { it > 0 },
-                    height = stickerData.height.takeIf { it > 0 },
-                    thumbnailFileId = thumbFile?.id,
-                    thumbnailLocalPath = thumbPath,
-                    stickerFormat = format,
-                    stickerEmoji = stickerEmoji,
-                )
-            }
-        } else {
-            if (stickerFile == null && thumbFile == null) {
-                null
-            } else {
-                TelegramMediaInfo(
-                    kind = TelegramMediaKind.STICKER,
-                    fileId = stickerFile?.id ?: 0,
-                    localPath = stickerFile?.toLocalPathOrNull(),
-                    isDownloading = stickerFile?.isDownloadingNow() ?: false,
-                    width = stickerData.width.takeIf { it > 0 },
-                    height = stickerData.height.takeIf { it > 0 },
-                    thumbnailFileId = thumbFile?.id,
-                    thumbnailLocalPath = thumbFile?.toLocalPathOrNull(),
-                    stickerFormat = format,
-                    stickerEmoji = stickerEmoji,
-                )
-            }
-        }
+    is TdApi.MessageSticker -> sticker?.toTelegramStickerMediaInfo()
+    is TdApi.MessageAnimatedEmoji -> {
+        val animated = animatedEmoji
+        animated?.sticker?.toTelegramStickerMediaInfo(
+            overrideEmoji = emoji,
+            fallbackWidth = animated.stickerWidth,
+            fallbackHeight = animated.stickerHeight,
+        )
     }
     else -> null
+}
+
+private fun TdApi.Sticker.toTelegramStickerMediaInfo(
+    overrideEmoji: String? = null,
+    fallbackWidth: Int = 0,
+    fallbackHeight: Int = 0,
+): TelegramMediaInfo? {
+    val mappedFormat = when (format) {
+        is TdApi.StickerFormatWebp -> TelegramStickerFormat.WEBP
+        is TdApi.StickerFormatWebm -> TelegramStickerFormat.WEBM
+        is TdApi.StickerFormatTgs -> TelegramStickerFormat.TGS
+        else -> TelegramStickerFormat.WEBP
+    }
+    val resolvedEmoji = overrideEmoji?.takeIf { it.isNotBlank() }
+        ?: emoji?.takeIf { it.isNotBlank() }
+    val resolvedWidth = width.takeIf { it > 0 } ?: fallbackWidth.takeIf { it > 0 }
+    val resolvedHeight = height.takeIf { it > 0 } ?: fallbackHeight.takeIf { it > 0 }
+    val thumbFile = thumbnail?.file?.takeIf { it.id > 0 }
+    val stickerFile = sticker?.takeIf { it.id > 0 }
+    return if (mappedFormat == TelegramStickerFormat.TGS) {
+        if (thumbFile == null && stickerFile == null) {
+            null
+        } else {
+            val thumbPath = thumbFile?.toLocalPathOrNull()
+            TelegramMediaInfo(
+                kind = TelegramMediaKind.STICKER,
+                fileId = thumbFile?.id ?: 0,
+                localPath = thumbPath,
+                isDownloading = thumbFile?.isDownloadingNow() ?: false,
+                width = resolvedWidth,
+                height = resolvedHeight,
+                thumbnailFileId = thumbFile?.id,
+                thumbnailLocalPath = thumbPath,
+                stickerFormat = mappedFormat,
+                stickerEmoji = resolvedEmoji,
+            )
+        }
+    } else {
+        if (stickerFile == null && thumbFile == null) {
+            null
+        } else {
+            TelegramMediaInfo(
+                kind = TelegramMediaKind.STICKER,
+                fileId = stickerFile?.id ?: 0,
+                localPath = stickerFile?.toLocalPathOrNull(),
+                isDownloading = stickerFile?.isDownloadingNow() ?: false,
+                width = resolvedWidth,
+                height = resolvedHeight,
+                thumbnailFileId = thumbFile?.id,
+                thumbnailLocalPath = thumbFile?.toLocalPathOrNull(),
+                stickerFormat = mappedFormat,
+                stickerEmoji = resolvedEmoji,
+            )
+        }
+    }
 }
 
 fun TdApi.Message.isSendingPending(): Boolean =
     sendingState is TdApi.MessageSendingStatePending
 
-fun TdApi.Message.extractReactions(): List<TelegramReactionCount> {
-    val rawReactions = interactionInfo?.reactions?.reactions ?: return emptyList()
+internal fun TdApi.MessageReaction.toReactionEmojiOrNull(): String? {
+    if (totalCount <= 0) return null
+    return when (val reactionType = type) {
+        is TdApi.ReactionTypeEmoji -> reactionType.emoji?.takeIf { it.isNotBlank() }
+        is TdApi.ReactionTypeCustomEmoji -> "✨"
+        is TdApi.ReactionTypePaid -> "⭐"
+        null -> null
+        else -> "✨"
+    }
+}
+
+internal fun TdApi.MessageReaction.extractRecentReactorUserIds(): List<Long> =
+    recentSenderIds
+        ?.filterNotNull()
+        ?.mapNotNull { (it as? TdApi.MessageSenderUser)?.userId?.takeIf { uid -> uid > 0L } }
+        ?.distinct()
+        ?.take(3)
+        .orEmpty()
+
+fun TdApi.MessageInteractionInfo?.extractReactions(
+    resolveAvatarPath: (Long) -> String? = { null },
+): List<TelegramReactionCount> {
+    val rawReactions = this?.reactions?.reactions ?: return emptyList()
     return rawReactions.filterNotNull().mapNotNull { reaction ->
-        if (reaction.totalCount <= 0) return@mapNotNull null
-        val emojiType = reaction.type as? TdApi.ReactionTypeEmoji ?: return@mapNotNull null
-        val emoji = emojiType.emoji?.takeIf { it.isNotBlank() } ?: return@mapNotNull null
+        val emoji = reaction.toReactionEmojiOrNull() ?: return@mapNotNull null
+        val recentUserIds = reaction.extractRecentReactorUserIds()
+        val avatarPaths = recentUserIds
+            .mapNotNull { uid -> resolveAvatarPath(uid)?.takeIf { it.isNotBlank() } }
+            .take(3)
         TelegramReactionCount(
             emoji = emoji,
             count = reaction.totalCount,
             isChosen = reaction.isChosen,
+            recentReactorAvatarPaths = avatarPaths,
+            recentReactorUserIds = recentUserIds,
         )
     }
 }
+
+fun TdApi.Message.extractReactions(
+    resolveAvatarPath: (Long) -> String? = { null },
+): List<TelegramReactionCount> = interactionInfo.extractReactions(resolveAvatarPath)
 
 private fun TdApi.Photo?.selectInlineThumbnailFile(): TdApi.File? {
     val validSizes = this?.sizes

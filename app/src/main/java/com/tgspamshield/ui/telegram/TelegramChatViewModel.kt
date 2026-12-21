@@ -36,6 +36,8 @@ data class TelegramChatUiState(
     val messages: List<TelegramChatMessage> = emptyList(),
     val draft: String = "",
     val isLoading: Boolean = false,
+    val isLoadingOlder: Boolean = false,
+    val hasMoreOlderMessages: Boolean = true,
     val isSending: Boolean = false,
     val errorMessage: String? = null,
     val downloadedPaths: Map<Int, String> = emptyMap(),
@@ -63,6 +65,7 @@ data class TelegramChatUiState(
     val lastReadOutboxMessageId: Long = 0L,
     val chatAvatarLocalPath: String? = null,
     val chatSubtitle: String? = null,
+    val isPeerOnline: Boolean = false,
     val inspectingReactionMessageId: Long? = null,
     val inspectingReactionFilterEmoji: String? = null,
     val reactors: List<TelegramMessageReactor> = emptyList(),
@@ -82,21 +85,31 @@ class TelegramChatViewModel(
     private val initialCachedSummary: TelegramChatSummary? =
         telegramClient.cachedChats.value.firstOrNull { it.chatId == chatId }
 
+    private val initialResolvedKind: TelegramChatKind = initialCachedSummary?.kind ?: kind
+    private val initialResolvedPeerUserId: Long? = peerUserId ?: initialCachedSummary?.peerUserId
+
     private val _uiState = MutableStateFlow(
         TelegramChatUiState(
             chatId = chatId,
             title = title.ifBlank { initialCachedSummary?.title.orEmpty() },
-            kind = initialCachedSummary?.kind ?: kind,
-            peerUserId = peerUserId ?: initialCachedSummary?.peerUserId,
+            kind = initialResolvedKind,
+            peerUserId = initialResolvedPeerUserId,
             defaultReactionEmoji = settingsRepository?.settings?.value?.defaultReactionEmoji
                 ?.ifBlank { "❤️" } ?: "❤️",
             chatAvatarLocalPath = initialCachedSummary?.avatarLocalPath?.takeIf { it.isNotBlank() },
-            chatSubtitle = defaultSubtitleForKind(initialCachedSummary?.kind ?: kind),
+            chatSubtitle = defaultSubtitleForKind(initialResolvedKind),
+            isPeerOnline = initialResolvedKind == TelegramChatKind.PRIVATE &&
+                initialResolvedPeerUserId != null &&
+                (
+                    initialResolvedPeerUserId in telegramClient.onlineUserIds.value ||
+                        initialCachedSummary?.isOnline == true
+                    ),
         ),
     )
     val uiState: StateFlow<TelegramChatUiState> = _uiState.asStateFlow()
 
     private var refreshJob: Job? = null
+    private var loadOlderJob: Job? = null
     private var reactionsLoadJob: Job? = null
     private var reactionInspectorJob: Job? = null
     private var mentionSearchJob: Job? = null
@@ -135,6 +148,52 @@ class TelegramChatViewModel(
                     }
                 }
         }
+        viewModelScope.launch {
+            telegramClient.reactionUpdates
+                .filter { update -> update.chatId == chatId }
+                .collect { update ->
+                    _uiState.update { state ->
+                        var changed = false
+                        val updatedMessages = state.messages.map { msg ->
+                            if (msg.id == update.messageId) {
+                                changed = true
+                                msg.copy(reactions = update.reactions)
+                            } else {
+                                msg
+                            }
+                        }
+                        val updatedActionMenu = state.actionMenuMessage?.let { actionMsg ->
+                            if (actionMsg.id == update.messageId) {
+                                actionMsg.copy(reactions = update.reactions)
+                            } else {
+                                actionMsg
+                            }
+                        }
+                        if (changed || updatedActionMenu != state.actionMenuMessage) {
+                            state.copy(
+                                messages = if (changed) updatedMessages else state.messages,
+                                actionMenuMessage = updatedActionMenu,
+                            )
+                        } else {
+                            state
+                        }
+                    }
+                }
+        }
+        viewModelScope.launch {
+            telegramClient.onlineUserIds.collect { onlineIds ->
+                _uiState.update { state ->
+                    val isOnline = state.kind == TelegramChatKind.PRIVATE &&
+                        state.peerUserId != null &&
+                        state.peerUserId in onlineIds
+                    if (state.isPeerOnline != isOnline) {
+                        state.copy(isPeerOnline = isOnline)
+                    } else {
+                        state
+                    }
+                }
+            }
+        }
         if (settingsRepository != null) {
             viewModelScope.launch {
                 settingsRepository.settings.collect { settings ->
@@ -147,6 +206,7 @@ class TelegramChatViewModel(
 
     fun refresh() {
         refreshJob?.cancel()
+        loadOlderJob?.cancel()
         if (chatId != 0L) {
             allowedMessageNotifier?.cancelChatNotification(chatId)
         }
@@ -182,27 +242,7 @@ class TelegramChatViewModel(
                         errorMessage = null,
                     )
                 }
-                loaded.forEach { message ->
-                    val avatarFileId = message.senderAvatarFileId
-                    if (message.senderAvatarLocalPath.isNullOrBlank() && avatarFileId != null && avatarFileId > 0) {
-                        requestMediaDownload(avatarFileId)
-                    }
-                    val preview = message.linkPreview
-                    val thumbnailFileId = preview?.thumbnailFileId
-                    if (preview != null && preview.thumbnailLocalPath.isNullOrBlank() && thumbnailFileId != null && thumbnailFileId > 0) {
-                        requestMediaDownload(thumbnailFileId)
-                    }
-                    val media = message.media
-                    if (media != null && (media.kind == TelegramMediaKind.ANIMATION || media.kind == TelegramMediaKind.STICKER)) {
-                        val mediaThumbFileId = media.thumbnailFileId
-                        if (media.thumbnailLocalPath.isNullOrBlank() && mediaThumbFileId != null && mediaThumbFileId > 0) {
-                            requestMediaDownload(mediaThumbFileId)
-                        }
-                        if (media.localPath.isNullOrBlank() && media.fileId > 0) {
-                            requestMediaDownload(media.fileId)
-                        }
-                    }
-                }
+                requestMediaDownloadsForMessages(loaded)
                 val unreadIncomingIds = loaded
                     .filter { !it.isOutgoing && it.id !in markedReadMessageIds }
                     .map { it.id }
@@ -225,6 +265,75 @@ class TelegramChatViewModel(
                         isLoading = false,
                         errorMessage = e.message ?: "Failed to load Telegram messages.",
                     )
+                }
+            }
+        }
+    }
+
+    fun loadOlderMessages() {
+        val current = _uiState.value
+        if (current.isLoadingOlder || !current.hasMoreOlderMessages) return
+        val oldestId = current.messages.firstOrNull()?.id ?: return
+        _uiState.update { it.copy(isLoadingOlder = true) }
+        loadOlderJob?.cancel()
+        loadOlderJob = viewModelScope.launch {
+            try {
+                val older = telegramClient.getChatMessages(
+                    chatId = chatId,
+                    limit = 40,
+                    fromMessageId = oldestId,
+                )
+                var newlyAddedMessages: List<TelegramChatMessage> = emptyList()
+                _uiState.update { state ->
+                    val downloaded = state.downloadedPaths
+                    val existingIds = state.messages.map { it.id }.toSet()
+                    val dedupedOlder = older
+                        .filter { it.id !in existingIds }
+                        .distinctBy { it.id }
+                        .map { it.withDownloadedPaths(downloaded) }
+                    newlyAddedMessages = dedupedOlder
+                    val merged = (state.messages + dedupedOlder)
+                        .distinctBy { it.id }
+                        .sortedWith(compareBy<TelegramChatMessage> { it.timestampEpochMs }.thenBy { it.id })
+                    val newlyAddedCount = merged.size - existingIds.size
+                    state.copy(
+                        messages = merged,
+                        isLoadingOlder = false,
+                        hasMoreOlderMessages = newlyAddedCount > 0,
+                    )
+                }
+                requestMediaDownloadsForMessages(newlyAddedMessages)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                // Keep existing messages; finally resets isLoadingOlder.
+            } finally {
+                _uiState.update { state ->
+                    if (state.isLoadingOlder) state.copy(isLoadingOlder = false) else state
+                }
+            }
+        }
+    }
+
+    private fun requestMediaDownloadsForMessages(messages: List<TelegramChatMessage>) {
+        messages.forEach { message ->
+            val avatarFileId = message.senderAvatarFileId
+            if (message.senderAvatarLocalPath.isNullOrBlank() && avatarFileId != null && avatarFileId > 0) {
+                requestMediaDownload(avatarFileId)
+            }
+            val preview = message.linkPreview
+            val thumbnailFileId = preview?.thumbnailFileId
+            if (preview != null && preview.thumbnailLocalPath.isNullOrBlank() && thumbnailFileId != null && thumbnailFileId > 0) {
+                requestMediaDownload(thumbnailFileId)
+            }
+            val media = message.media
+            if (media != null && (media.kind == TelegramMediaKind.ANIMATION || media.kind == TelegramMediaKind.STICKER)) {
+                val mediaThumbFileId = media.thumbnailFileId
+                if (media.thumbnailLocalPath.isNullOrBlank() && mediaThumbFileId != null && mediaThumbFileId > 0) {
+                    requestMediaDownload(mediaThumbFileId)
+                }
+                if (media.localPath.isNullOrBlank() && media.fileId > 0) {
+                    requestMediaDownload(media.fileId)
                 }
             }
         }
@@ -455,12 +564,17 @@ class TelegramChatViewModel(
             val resolvedAvatar = summary.avatarLocalPath?.takeIf { it.isNotBlank() }
                 ?: fileId?.let { state.downloadedPaths[it] }?.takeIf { it.isNotBlank() }
                 ?: state.chatAvatarLocalPath
+            val resolvedPeerUserId = state.peerUserId ?: summary.peerUserId
+            val isPeerOnline = summary.kind == TelegramChatKind.PRIVATE &&
+                resolvedPeerUserId != null &&
+                (resolvedPeerUserId in telegramClient.onlineUserIds.value || summary.isOnline)
             state.copy(
                 title = state.title.ifBlank { summary.title },
                 kind = summary.kind,
-                peerUserId = state.peerUserId ?: summary.peerUserId,
+                peerUserId = resolvedPeerUserId,
                 chatAvatarLocalPath = resolvedAvatar,
                 chatSubtitle = defaultSubtitleForKind(summary.kind),
+                isPeerOnline = isPeerOnline,
             )
         }
         val currentState = _uiState.value

@@ -57,6 +57,7 @@ data class TelegramChatSummary(
     val avatarFileId: Int? = null,
     val avatarLocalPath: String? = null,
     val lastReadOutboxMessageId: Long = 0L,
+    val isOnline: Boolean = false,
 )
 
 data class TelegramChatMessage(
@@ -78,6 +79,8 @@ data class TelegramChatMessage(
     val canBeEdited: Boolean = false,
     val canBeDeletedForAll: Boolean = false,
     val isPending: Boolean = false,
+    val isAnimatedEmoji: Boolean = false,
+    val isLargeEmoji: Boolean = false,
 )
 
 enum class TelegramMediaKind {
@@ -123,6 +126,14 @@ data class TelegramReactionCount(
     val emoji: String,
     val count: Int,
     val isChosen: Boolean = false,
+    val recentReactorAvatarPaths: List<String> = emptyList(),
+    val recentReactorUserIds: List<Long> = emptyList(),
+)
+
+data class TelegramReactionUpdate(
+    val chatId: Long,
+    val messageId: Long,
+    val reactions: List<TelegramReactionCount>,
 )
 
 data class TelegramMessageReactor(
@@ -149,5 +160,6 @@ data class UnifiedConversation(
     val isMuted: Boolean = false,
     val avatarFileId: Int? = null,
     val avatarLocalPath: String? = null,
+    val isOnline: Boolean = false,
 )
 
