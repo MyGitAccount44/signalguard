@@ -18,6 +18,7 @@ import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollToIndex
 import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.performTouchInput
 import androidx.lifecycle.ViewModelProvider
@@ -1022,5 +1023,171 @@ class SmsScreensTest {
         composeRule.onNodeWithText("Incoming gradient SMS").assertIsDisplayed()
         composeRule.onNodeWithTag("sms_message_2").assertIsDisplayed()
         composeRule.onNodeWithText("Outgoing gradient SMS").assertIsDisplayed()
+    }
+
+    @Test
+    @Config(qualifiers = "w411dp-h891dp")
+    fun smsThreadSendingMessageIncrementsScrollToBottomNonceAndScrollsToBottomFromTop() {
+        val app = ApplicationProvider.getApplicationContext<ShieldApplication>()
+        Shadows.shadowOf(app).grantPermissions(Manifest.permission.SEND_SMS)
+
+        val initialList = (1L..40L).map { id ->
+            SmsMessageRecord(
+                id = id,
+                threadId = 42L,
+                address = "+15550100",
+                body = "SMS history $id",
+                dateEpochMs = 1_735_000_000_000L + id * 1_000L,
+                isIncoming = id % 2L == 1L,
+                isRead = true,
+            )
+        }
+        val fakeStore = FakeSmsStore(
+            initialThreads = listOf(
+                SmsThreadSummary(
+                    threadId = 42L,
+                    address = "+15550100",
+                    displayName = "Alex Neighbor",
+                    snippet = "SMS history 40",
+                    dateEpochMs = 1_735_000_040_000L,
+                    unreadCount = 0,
+                ),
+            ),
+            initialMessages = mapOf(42L to initialList),
+            initialDisplayNames = mapOf("+15550100" to "Alex Neighbor"),
+        )
+        val viewModel = SmsThreadViewModel(
+            smsStore = fakeStore,
+            initialThreadId = 42L,
+            initialAddress = "+15550100",
+            nowEpochMs = { 1_735_000_050_000L },
+        )
+
+        composeRule.setContent {
+            TgSpamShieldTheme {
+                SmsThreadRoute(
+                    viewModel = viewModel,
+                    onBack = {},
+                )
+            }
+        }
+
+        composeRule.waitUntil(timeoutMillis = 5_000) {
+            viewModel.uiState.value.messages.size == 40
+        }
+        assertEquals(0, viewModel.uiState.value.scrollToBottomNonce)
+        composeRule.onNodeWithText("SMS history 40").assertIsDisplayed()
+
+        // Scroll to top -> old message visible, bottom off-screen
+        composeRule.onNodeWithTag("sms_thread_message_list").performScrollToIndex(0)
+        composeRule.onNodeWithText("SMS history 1").assertIsDisplayed()
+        assertEquals(0, composeRule.onAllNodesWithText("SMS history 40").fetchSemanticsNodes().size)
+
+        // Send message -> scrollToBottomNonce increments & scrolls smoothly to bottom
+        composeRule.onNodeWithTag("input_sms_composer").performTextInput("Reply from top")
+        composeRule.onNodeWithTag("btn_send_sms").assertIsEnabled().performClick()
+
+        composeRule.waitUntil(timeoutMillis = 5_000) {
+            viewModel.uiState.value.scrollToBottomNonce == 1 &&
+                composeRule.onAllNodesWithText("Reply from top").fetchSemanticsNodes().isNotEmpty()
+        }
+        composeRule.onNodeWithText("Reply from top").assertIsDisplayed()
+        assertEquals(0, composeRule.onAllNodesWithText("SMS history 1").fetchSemanticsNodes().size)
+    }
+
+    @Test
+    @Config(qualifiers = "w411dp-h891dp")
+    fun smsThreadNewMessageAutoScrollsOnlyWhenNearBottomAndNotWhenScrolledUp() {
+        val initialList = (1L..40L).map { id ->
+            SmsMessageRecord(
+                id = id,
+                threadId = 42L,
+                address = "+15550100",
+                body = "SMS thread $id",
+                dateEpochMs = 1_735_000_000_000L + id * 1_000L,
+                isIncoming = true,
+                isRead = true,
+            )
+        }
+        val fakeStore = FakeSmsStore(
+            initialThreads = listOf(
+                SmsThreadSummary(
+                    threadId = 42L,
+                    address = "+15550100",
+                    displayName = "Alex Neighbor",
+                    snippet = "SMS thread 40",
+                    dateEpochMs = 1_735_000_040_000L,
+                    unreadCount = 0,
+                ),
+            ),
+            initialMessages = mapOf(42L to initialList),
+            initialDisplayNames = mapOf("+15550100" to "Alex Neighbor"),
+        )
+        val viewModel = SmsThreadViewModel(
+            smsStore = fakeStore,
+            initialThreadId = 42L,
+            initialAddress = "+15550100",
+        )
+
+        composeRule.setContent {
+            TgSpamShieldTheme {
+                SmsThreadRoute(
+                    viewModel = viewModel,
+                    onBack = {},
+                )
+            }
+        }
+
+        composeRule.waitUntil(timeoutMillis = 5_000) {
+            viewModel.uiState.value.messages.size == 40
+        }
+
+        // Scroll to top -> incoming message should NOT yank user away from top
+        composeRule.onNodeWithTag("sms_thread_message_list").performScrollToIndex(0)
+        composeRule.onNodeWithText("SMS thread 1").assertIsDisplayed()
+
+        fakeStore.messagesByThread[42L]?.add(
+            SmsMessageRecord(
+                id = 41L,
+                threadId = 42L,
+                address = "+15550100",
+                body = "Incoming SMS while at top",
+                dateEpochMs = 1_735_000_041_000L,
+                isIncoming = true,
+                isRead = false,
+            ),
+        )
+        composeRule.runOnUiThread {
+            viewModel.refresh()
+        }
+        composeRule.waitUntil(timeoutMillis = 5_000) {
+            viewModel.uiState.value.messages.size == 41
+        }
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText("SMS thread 1").assertIsDisplayed()
+        assertEquals(0, composeRule.onAllNodesWithText("Incoming SMS while at top").fetchSemanticsNodes().size)
+
+        // Scroll to bottom -> next incoming message SHOULD auto-scroll into view
+        composeRule.onNodeWithTag("sms_thread_message_list").performScrollToIndex(40)
+        composeRule.onNodeWithText("Incoming SMS while at top").assertIsDisplayed()
+
+        fakeStore.messagesByThread[42L]?.add(
+            SmsMessageRecord(
+                id = 42L,
+                threadId = 42L,
+                address = "+15550100",
+                body = "Incoming SMS near bottom",
+                dateEpochMs = 1_735_000_042_000L,
+                isIncoming = true,
+                isRead = false,
+            ),
+        )
+        composeRule.runOnUiThread {
+            viewModel.refresh()
+        }
+        composeRule.waitUntil(timeoutMillis = 5_000) {
+            composeRule.onAllNodesWithText("Incoming SMS near bottom").fetchSemanticsNodes().isNotEmpty()
+        }
+        composeRule.onNodeWithText("Incoming SMS near bottom").assertIsDisplayed()
     }
 }

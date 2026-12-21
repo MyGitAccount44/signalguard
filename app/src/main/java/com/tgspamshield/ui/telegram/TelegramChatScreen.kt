@@ -6,6 +6,7 @@ import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.animateColorAsState
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.Image
@@ -126,6 +127,7 @@ import com.tgspamshield.ui.common.modernBubbleShape
 import com.tgspamshield.ui.theme.LocalChatAppearance
 import com.tgspamshield.ui.theme.effectiveIncomingGradient
 import com.tgspamshield.ui.theme.effectiveOutgoingGradient
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import java.io.File
 import java.time.Instant
@@ -293,10 +295,15 @@ fun TelegramChatContent(
         }
     }
 
+    val coroutineScope = rememberCoroutineScope()
     var hasInitialScrolled by remember { mutableStateOf(false) }
     var previousFirstMessageId by remember { mutableStateOf<Long?>(null) }
     var previousLastMessageId by remember { mutableStateOf<Long?>(null) }
+    var previousLastTimestampMs by remember { mutableStateOf<Long?>(null) }
     var previousMessageCount by remember { mutableStateOf(0) }
+    var highlightedMessageId by remember { mutableStateOf<Long?>(null) }
+    var pendingJumpMessageId by remember { mutableStateOf<Long?>(null) }
+    var lastLoadedOldestIdForJump by remember { mutableStateOf<Long?>(null) }
     val currentUiState by rememberUpdatedState(uiState)
     val currentOnLoadOlderMessages by rememberUpdatedState(onLoadOlderMessages)
 
@@ -305,32 +312,127 @@ fun TelegramChatContent(
         if (messages.isEmpty()) {
             previousFirstMessageId = null
             previousLastMessageId = null
+            previousLastTimestampMs = null
             previousMessageCount = 0
             return@LaunchedEffect
         }
         val firstId = messages.first().id
-        val lastId = messages.last().id
+        val lastMessage = messages.last()
+        val lastId = lastMessage.id
         val count = messages.size
+        val headerOffset = if (currentUiState.isLoadingOlder) 1 else 0
+        val lastItemIndex = (headerOffset + messages.lastIndex).coerceAtLeast(0)
         if (!hasInitialScrolled) {
-            listState.scrollToItem(messages.lastIndex)
+            listState.scrollToItem(lastItemIndex)
             hasInitialScrolled = true
         } else {
             val prevFirstId = previousFirstMessageId
             val prevLastId = previousLastMessageId
+            val isNewMessageAppended = prevLastId != null &&
+                lastId != prevLastId &&
+                count >= previousMessageCount &&
+                (previousLastTimestampMs == null || lastMessage.timestampEpochMs >= previousLastTimestampMs)
             if (prevFirstId != null && firstId != prevFirstId && count > previousMessageCount) {
                 val anchorIndex = messages.indexOfFirst { it.id == prevFirstId }
                 if (anchorIndex > 0) {
                     val targetIndex = (listState.firstVisibleItemIndex + anchorIndex)
-                        .coerceIn(0, messages.lastIndex)
+                        .coerceIn(0, lastItemIndex)
                     listState.scrollToItem(targetIndex, listState.firstVisibleItemScrollOffset)
                 }
-            } else if (prevLastId != null && lastId != prevLastId && count > previousMessageCount) {
-                listState.animateScrollToItem(messages.lastIndex)
+            } else if (isNewMessageAppended) {
+                val layoutInfo = listState.layoutInfo
+                val totalItems = layoutInfo.totalItemsCount
+                val lastVisibleItemIndex = layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: -1
+                val isNearBottom = totalItems == 0 || lastVisibleItemIndex >= totalItems - 3
+                if (isNearBottom) {
+                    listState.animateScrollToItem(lastItemIndex)
+                }
             }
         }
         previousFirstMessageId = firstId
         previousLastMessageId = lastId
+        previousLastTimestampMs = lastMessage.timestampEpochMs
         previousMessageCount = count
+    }
+
+    LaunchedEffect(uiState.scrollToBottomNonce) {
+        if (uiState.scrollToBottomNonce > 0) {
+            val messages = currentUiState.messages
+            if (messages.isNotEmpty()) {
+                val headerOffset = if (currentUiState.isLoadingOlder) 1 else 0
+                val targetIndex = (headerOffset + messages.lastIndex).coerceAtLeast(0)
+                listState.animateScrollToItem(targetIndex)
+                val updatedMessages = currentUiState.messages
+                if (updatedMessages.isNotEmpty()) {
+                    val updatedHeaderOffset = if (currentUiState.isLoadingOlder) 1 else 0
+                    val updatedTargetIndex = (updatedHeaderOffset + updatedMessages.lastIndex).coerceAtLeast(0)
+                    if (updatedTargetIndex > targetIndex) {
+                        listState.animateScrollToItem(updatedTargetIndex)
+                    }
+                }
+            }
+        }
+    }
+
+    LaunchedEffect(highlightedMessageId) {
+        if (highlightedMessageId != null) {
+            delay(1500L)
+            highlightedMessageId = null
+        }
+    }
+
+    val onJumpToMessage: (Long) -> Unit = { targetId ->
+        val state = currentUiState
+        val targetIndex = computeTelegramMessageLazyIndex(
+            messages = state.messages,
+            targetMessageId = targetId,
+            isLoadingOlder = state.isLoadingOlder,
+        )
+        if (targetIndex != null) {
+            pendingJumpMessageId = null
+            lastLoadedOldestIdForJump = null
+            coroutineScope.launch {
+                listState.animateScrollToItem(targetIndex)
+                highlightedMessageId = targetId
+            }
+        } else if (state.hasMoreOlderMessages) {
+            pendingJumpMessageId = targetId
+            lastLoadedOldestIdForJump = state.messages.firstOrNull()?.id
+            if (!state.isLoadingOlder) {
+                currentOnLoadOlderMessages()
+            }
+        }
+    }
+
+    LaunchedEffect(
+        uiState.messages,
+        uiState.isLoadingOlder,
+        uiState.hasMoreOlderMessages,
+        pendingJumpMessageId,
+    ) {
+        val targetId = pendingJumpMessageId ?: return@LaunchedEffect
+        val targetIndex = computeTelegramMessageLazyIndex(
+            messages = uiState.messages,
+            targetMessageId = targetId,
+            isLoadingOlder = uiState.isLoadingOlder,
+        )
+        if (targetIndex != null) {
+            pendingJumpMessageId = null
+            lastLoadedOldestIdForJump = null
+            listState.animateScrollToItem(targetIndex)
+            highlightedMessageId = targetId
+        } else if (!uiState.isLoadingOlder) {
+            if (!uiState.hasMoreOlderMessages) {
+                pendingJumpMessageId = null
+                lastLoadedOldestIdForJump = null
+            } else {
+                val currentOldestId = uiState.messages.firstOrNull()?.id
+                if (currentOldestId != null && currentOldestId != lastLoadedOldestIdForJump) {
+                    lastLoadedOldestIdForJump = currentOldestId
+                    currentOnLoadOlderMessages()
+                }
+            }
+        }
     }
 
     LaunchedEffect(listState, hasInitialScrolled) {
@@ -671,6 +773,7 @@ fun TelegramChatContent(
                                         downloadedPaths = uiState.downloadedPaths,
                                         isMultiSelectMode = isMultiSelectMode,
                                         isSelected = message.id in uiState.selectedMessageIds,
+                                        isHighlighted = highlightedMessageId == message.id,
                                         onRequestMediaDownload = onRequestMediaDownload,
                                         onOpenLightbox = onOpenLightbox,
                                         onOpenAnimationLightbox = onOpenAnimationLightbox,
@@ -682,6 +785,7 @@ fun TelegramChatContent(
                                         onInspectReaction = { msg, emoji ->
                                             onInspectMessageReactions(msg.id, emoji)
                                         },
+                                        onJumpToMessage = onJumpToMessage,
                                         modifier = Modifier.padding(
                                             top = if (isGroupedWithPrevious) 2.dp else 8.dp,
                                         ),
@@ -980,6 +1084,7 @@ private fun TelegramMessageBubble(
     downloadedPaths: Map<Int, String>,
     isMultiSelectMode: Boolean,
     isSelected: Boolean,
+    isHighlighted: Boolean = false,
     onRequestMediaDownload: (Int) -> Unit,
     onOpenLightbox: (String) -> Unit,
     onOpenAnimationLightbox: (String) -> Unit,
@@ -989,10 +1094,19 @@ private fun TelegramMessageBubble(
     onToggleSelection: (Long) -> Unit,
     onToggleReaction: (TelegramChatMessage, String) -> Unit,
     onInspectReaction: (TelegramChatMessage, String) -> Unit = { _, _ -> },
+    onJumpToMessage: (Long) -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     val uriHandler = LocalUriHandler.current
     val appearance = LocalChatAppearance.current
+    val highlightColor by animateColorAsState(
+        targetValue = if (isHighlighted) {
+            MaterialTheme.colorScheme.primary.copy(alpha = 0.25f)
+        } else {
+            Color.Transparent
+        },
+        label = "jumpHighlightColor",
+    )
     val isIncoming = !message.isOutgoing
     val alignment = if (isIncoming) Alignment.Start else Alignment.End
     val bubbleShape = modernBubbleShape(
@@ -1089,12 +1203,26 @@ private fun TelegramMessageBubble(
                 ) {
                 val replyPreview = message.replyPreview
                 if (replyPreview != null) {
+                    val replyTargetId = message.replyToMessageId?.takeIf { it > 0L }
+                        ?: replyPreview.messageId
                     Surface(
                         color = contentColor.copy(alpha = 0.08f),
                         shape = RoundedCornerShape(8.dp),
                         modifier = Modifier.testTag("reply_preview_${message.id}"),
                     ) {
-                        Row(modifier = Modifier.height(IntrinsicSize.Min)) {
+                        Row(
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(8.dp))
+                                .height(IntrinsicSize.Min)
+                                .then(
+                                    if (!isMultiSelectMode && replyTargetId > 0L) {
+                                        Modifier.clickable { onJumpToMessage(replyTargetId) }
+                                    } else {
+                                        Modifier
+                                    },
+                                )
+                                .testTag("reply_quote_${message.id}"),
+                        ) {
                             Box(
                                 modifier = Modifier
                                     .width(3.dp)
@@ -1645,6 +1773,20 @@ private fun TelegramMessageBubble(
                     }
                 }
             }
+            if (highlightColor != Color.Transparent) {
+                Box(
+                    modifier = Modifier
+                        .matchParentSize()
+                        .background(highlightColor, shape = bubbleShape)
+                        .then(
+                            if (isHighlighted) {
+                                Modifier.testTag("highlighted_message_${message.id}")
+                            } else {
+                                Modifier
+                            },
+                        ),
+                )
+            }
         }
 
         if (message.reactions.isNotEmpty()) {
@@ -1668,10 +1810,10 @@ private fun TelegramMessageBubble(
         }
     }
 
-    val rowBackground = if (isMultiSelectMode && isSelected) {
-        MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.22f)
-    } else {
-        Color.Transparent
+    val rowBackground = when {
+        isMultiSelectMode && isSelected -> MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.22f)
+        highlightColor != Color.Transparent -> highlightColor.copy(alpha = highlightColor.alpha * 0.45f)
+        else -> Color.Transparent
     }
     Row(
         modifier = modifier
@@ -2529,6 +2671,17 @@ private fun formatTgMessageTimestamp(epochMs: Long): String {
     return TG_MESSAGE_TIMESTAMP_FORMATTER
         .withZone(ZoneId.systemDefault())
         .format(Instant.ofEpochMilli(epochMs))
+}
+
+internal fun computeTelegramMessageLazyIndex(
+    messages: List<TelegramChatMessage>,
+    targetMessageId: Long,
+    isLoadingOlder: Boolean,
+): Int? {
+    val msgIndex = messages.indexOfFirst { it.id == targetMessageId }
+    if (msgIndex < 0) return null
+    val headerCount = if (isLoadingOlder) 1 else 0
+    return headerCount + msgIndex
 }
 
 @Composable
