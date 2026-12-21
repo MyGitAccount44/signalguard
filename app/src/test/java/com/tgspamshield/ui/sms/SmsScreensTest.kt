@@ -1190,4 +1190,81 @@ class SmsScreensTest {
         }
         composeRule.onNodeWithText("Incoming SMS near bottom").assertIsDisplayed()
     }
+
+    @Test
+    @Config(qualifiers = "w411dp-h891dp")
+    fun smsThreadRendersInlineTimestampForShortBubbleAndStackedForMultilineBubble() {
+        val fakeStore = FakeSmsStore(
+            initialThreads = listOf(
+                SmsThreadSummary(
+                    threadId = 42L,
+                    address = "+15550100",
+                    displayName = "Alex Neighbor",
+                    snippet = "Got em",
+                    dateEpochMs = 1_735_000_200_000L,
+                    unreadCount = 0,
+                ),
+            ),
+            initialMessages = mapOf(
+                42L to listOf(
+                    SmsMessageRecord(
+                        id = 1L,
+                        threadId = 42L,
+                        address = "+15550100",
+                        body = "Got em",
+                        dateEpochMs = 1_735_000_100_000L,
+                        isIncoming = false,
+                        isRead = true,
+                        deliveryStatus = MessageDeliveryStatus.READ,
+                    ),
+                    SmsMessageRecord(
+                        id = 2L,
+                        threadId = 42L,
+                        address = "+15550100",
+                        body = "First line\nSecond line",
+                        dateEpochMs = 1_735_000_200_000L,
+                        isIncoming = false,
+                        isRead = true,
+                        deliveryStatus = MessageDeliveryStatus.SENT,
+                    ),
+                ),
+            ),
+            initialDisplayNames = mapOf("+15550100" to "Alex Neighbor"),
+        )
+        val viewModel = SmsThreadViewModel(
+            smsStore = fakeStore,
+            initialThreadId = 42L,
+            initialAddress = "+15550100",
+        )
+
+        composeRule.setContent {
+            TgSpamShieldTheme {
+                SmsThreadRoute(
+                    viewModel = viewModel,
+                    onBack = {},
+                )
+            }
+        }
+
+        val shortTextBounds = composeRule
+            .onNodeWithText("Got em", useUnmergedTree = true)
+            .fetchSemanticsNode()
+            .boundsInRoot
+        val shortReceiptBounds = composeRule
+            .onNodeWithTag("receipt_read_1", useUnmergedTree = true)
+            .fetchSemanticsNode()
+            .boundsInRoot
+        assertTrue(shortReceiptBounds.left >= shortTextBounds.right)
+        assertTrue(shortReceiptBounds.top < shortTextBounds.bottom)
+
+        val multiTextBounds = composeRule
+            .onNodeWithText("First line\nSecond line", useUnmergedTree = true)
+            .fetchSemanticsNode()
+            .boundsInRoot
+        val multiReceiptBounds = composeRule
+            .onNodeWithTag("receipt_sent_2", useUnmergedTree = true)
+            .fetchSemanticsNode()
+            .boundsInRoot
+        assertTrue(multiReceiptBounds.top >= multiTextBounds.bottom)
+    }
 }

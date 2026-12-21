@@ -3905,4 +3905,200 @@ class TelegramChatScreenTest {
             avatar1.delete()
         }
     }
+
+    @Test
+    fun tuckedReactionsRenderInsideBubbleBottomAndRemainClickableAndLongClickable() {
+        val avatar1 = createTempPngFile()
+        try {
+            val chatId = -100700L
+            val singleReactionMsgId = 10L
+            val multiReactionMsgId = 11L
+            val fakeClient = FakeTelegramClient().apply {
+                messagesByChat[chatId] = mutableListOf(
+                    TelegramChatMessage(
+                        id = singleReactionMsgId,
+                        chatId = chatId,
+                        senderName = "Alice TG",
+                        senderUserId = 201L,
+                        text = "Got em",
+                        timestampEpochMs = 1_735_000_100_000L,
+                        isOutgoing = false,
+                        reactions = listOf(
+                            TelegramReactionCount(
+                                emoji = "👍",
+                                count = 1,
+                                isChosen = false,
+                                recentReactorAvatarPaths = listOf(avatar1.absolutePath),
+                            ),
+                        ),
+                    ),
+                    TelegramChatMessage(
+                        id = multiReactionMsgId,
+                        chatId = chatId,
+                        senderName = "Me",
+                        senderUserId = 1001L,
+                        text = "Multi reaction message",
+                        timestampEpochMs = 1_735_000_200_000L,
+                        isOutgoing = true,
+                        reactions = listOf(
+                            TelegramReactionCount(
+                                emoji = "🔥",
+                                count = 2,
+                                isChosen = false,
+                            ),
+                            TelegramReactionCount(
+                                emoji = "❤",
+                                count = 3,
+                                isChosen = true,
+                            ),
+                        ),
+                    ),
+                )
+                reactorsByMessage[chatId to singleReactionMsgId] = listOf(
+                    TelegramMessageReactor(
+                        userId = 201L,
+                        displayName = "Alice TG",
+                        username = "alice_tg",
+                        emoji = "👍",
+                        reactedAtEpochSec = 300L,
+                    ),
+                )
+            }
+            val viewModel = TelegramChatViewModel(
+                telegramClient = fakeClient,
+                chatId = chatId,
+                title = "Release Group",
+                kind = TelegramChatKind.SUPERGROUP,
+                peerUserId = null,
+            )
+
+            composeRule.setContent {
+                TgSpamShieldTheme {
+                    TelegramChatRoute(
+                        viewModel = viewModel,
+                        onBack = {},
+                    )
+                }
+            }
+
+            val singleBubbleBounds = composeRule
+                .onNodeWithTag("tg_bubble_$singleReactionMsgId", useUnmergedTree = true)
+                .fetchSemanticsNode()
+                .boundsInRoot
+            val singlePillBounds = composeRule
+                .onNodeWithTag("reaction_pill_${singleReactionMsgId}_👍", useUnmergedTree = true)
+                .fetchSemanticsNode()
+                .boundsInRoot
+            assertTrue(singlePillBounds.left >= singleBubbleBounds.left)
+            assertTrue(singlePillBounds.right <= singleBubbleBounds.right)
+            assertTrue(singlePillBounds.top >= singleBubbleBounds.top)
+            assertTrue(singlePillBounds.bottom <= singleBubbleBounds.bottom)
+            composeRule.onNodeWithTag("reaction_avatar_${singleReactionMsgId}_👍_0", useUnmergedTree = true)
+                .assertIsDisplayed()
+
+            val multiBubbleBounds = composeRule
+                .onNodeWithTag("tg_bubble_$multiReactionMsgId", useUnmergedTree = true)
+                .fetchSemanticsNode()
+                .boundsInRoot
+            val firePillBounds = composeRule
+                .onNodeWithTag("reaction_pill_${multiReactionMsgId}_🔥", useUnmergedTree = true)
+                .fetchSemanticsNode()
+                .boundsInRoot
+            val heartPillBounds = composeRule
+                .onNodeWithTag("reaction_pill_${multiReactionMsgId}_❤", useUnmergedTree = true)
+                .fetchSemanticsNode()
+                .boundsInRoot
+            assertTrue(firePillBounds.top >= multiBubbleBounds.top)
+            assertTrue(firePillBounds.bottom <= multiBubbleBounds.bottom)
+            assertTrue(heartPillBounds.top >= multiBubbleBounds.top)
+            assertTrue(heartPillBounds.bottom <= multiBubbleBounds.bottom)
+
+            composeRule.onNodeWithTag("reaction_pill_${singleReactionMsgId}_👍")
+                .performTouchInput { longClick() }
+            composeRule.waitUntil(timeoutMillis = 5_000) {
+                composeRule.onAllNodesWithTag("reactor_row_201_👍")
+                    .fetchSemanticsNodes().isNotEmpty()
+            }
+            composeRule.onNodeWithTag("btn_close_reaction_inspector").performClick()
+
+            composeRule.onNodeWithTag("reaction_pill_${singleReactionMsgId}_👍").performClick()
+            assertTrue(
+                fakeClient.toggledReactions.contains(
+                    FakeTelegramClient.ToggledReactionRecord(
+                        chatId = chatId,
+                        messageId = singleReactionMsgId,
+                        emoji = "👍",
+                        currentlyChosen = false,
+                    ),
+                ),
+            )
+        } finally {
+            avatar1.delete()
+        }
+    }
+
+    @Test
+    fun plainTextBubbleUsesInlineTimestampForShortTextAndStackedForMultiline() {
+        val chatId = 701L
+        val fakeClient = FakeTelegramClient().apply {
+            lastReadOutboxByChat[chatId] = 2L
+            messagesByChat[chatId] = mutableListOf(
+                TelegramChatMessage(
+                    id = 1L,
+                    chatId = chatId,
+                    senderName = "Me",
+                    senderUserId = 1001L,
+                    text = "Got em",
+                    timestampEpochMs = 1_735_000_100_000L,
+                    isOutgoing = true,
+                ),
+                TelegramChatMessage(
+                    id = 2L,
+                    chatId = chatId,
+                    senderName = "Me",
+                    senderUserId = 1001L,
+                    text = "Line one\nLine two",
+                    timestampEpochMs = 1_735_000_200_000L,
+                    isOutgoing = true,
+                ),
+            )
+        }
+        val viewModel = TelegramChatViewModel(
+            telegramClient = fakeClient,
+            chatId = chatId,
+            title = "Alice TG",
+            kind = TelegramChatKind.PRIVATE,
+            peerUserId = 9001L,
+        )
+
+        composeRule.setContent {
+            TgSpamShieldTheme {
+                TelegramChatRoute(
+                    viewModel = viewModel,
+                    onBack = {},
+                )
+            }
+        }
+
+        val shortTextBounds = composeRule
+            .onNodeWithText("Got em", useUnmergedTree = true)
+            .fetchSemanticsNode()
+            .boundsInRoot
+        val shortReceiptBounds = composeRule
+            .onNodeWithTag("receipt_read_1", useUnmergedTree = true)
+            .fetchSemanticsNode()
+            .boundsInRoot
+        assertTrue(shortReceiptBounds.left >= shortTextBounds.right)
+        assertTrue(shortReceiptBounds.top < shortTextBounds.bottom)
+
+        val multiTextBounds = composeRule
+            .onNodeWithText("Line one\nLine two", useUnmergedTree = true)
+            .fetchSemanticsNode()
+            .boundsInRoot
+        val multiReceiptBounds = composeRule
+            .onNodeWithTag("receipt_read_2", useUnmergedTree = true)
+            .fetchSemanticsNode()
+            .boundsInRoot
+        assertTrue(multiReceiptBounds.top >= multiTextBounds.bottom)
+    }
 }

@@ -847,6 +847,57 @@ fun LinkifiedMessageText(
     )
 }
 
+internal const val INLINE_MESSAGE_META_MAX_LENGTH = 28
+
+fun shouldUseInlineMessageMeta(text: String): Boolean {
+    return text.isNotBlank() &&
+        text.length <= INLINE_MESSAGE_META_MAX_LENGTH &&
+        '\n' !in text &&
+        '\r' !in text
+}
+
+@Composable
+fun CompactMessageTextWithMeta(
+    text: String,
+    textColor: Color,
+    textStyle: TextStyle,
+    showMeta: Boolean,
+    modifier: Modifier = Modifier,
+    metaContent: @Composable () -> Unit,
+) {
+    if (showMeta && shouldUseInlineMessageMeta(text)) {
+        Row(
+            modifier = modifier,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalAlignment = Alignment.Bottom,
+        ) {
+            LinkifiedMessageText(
+                text = text,
+                color = textColor,
+                style = textStyle,
+                modifier = Modifier.weight(1f, fill = false),
+            )
+            metaContent()
+        }
+    } else {
+        Column(
+            modifier = modifier,
+            verticalArrangement = Arrangement.spacedBy(2.dp),
+        ) {
+            LinkifiedMessageText(
+                text = text,
+                color = textColor,
+                style = textStyle,
+            )
+            if (showMeta) {
+                Box(modifier = Modifier.align(Alignment.End)) {
+                    metaContent()
+                }
+            }
+        }
+    }
+}
+
 @Composable
 fun TelegramLinkPreviewCard(
     preview: TelegramLinkPreview,
