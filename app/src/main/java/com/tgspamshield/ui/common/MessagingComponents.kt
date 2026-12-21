@@ -158,6 +158,7 @@ fun ConversationAvatar(
     modifier: Modifier = Modifier,
     avatarLocalPath: String? = null,
     size: Dp = 46.dp,
+    showOnlineIndicator: Boolean = false,
 ) {
     val normalized = title.trim().lowercase(Locale.ROOT)
     val paletteIndex = ((normalized.hashCode().toLong() and 0x7FFFFFFFL) % AvatarPalette.size).toInt()
@@ -223,6 +224,18 @@ fun ConversationAvatar(
                 modifier = Modifier
                     .align(Alignment.BottomEnd)
                     .border(1.5.dp, MaterialTheme.colorScheme.surface, CircleShape),
+            )
+        }
+
+        if (showOnlineIndicator) {
+            Box(
+                modifier = Modifier
+                    .align(Alignment.BottomEnd)
+                    .size(11.dp)
+                    .clip(CircleShape)
+                    .background(Color(0xFF22C55E))
+                    .border(2.dp, MaterialTheme.colorScheme.surface, CircleShape)
+                    .testTag("online_indicator"),
             )
         }
     }

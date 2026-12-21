@@ -317,9 +317,12 @@ fun TelegramInboxContent(
                             val avatarLocalPath = chat.avatarLocalPath?.takeIf { it.isNotBlank() }
                                 ?: chat.avatarFileId?.let { uiState.downloadedAvatarPaths[it] }
                             val isSelected = chat.chatId in uiState.selectedChatIds
+                            val isOnline = chat.kind == TelegramChatKind.PRIVATE &&
+                                (chat.isOnline || (chat.peerUserId != null && chat.peerUserId in uiState.onlineUserIds))
                             TelegramChatRow(
                                 chat = chat,
                                 avatarLocalPath = avatarLocalPath,
+                                isOnline = isOnline,
                                 isSelected = isSelected,
                                 onClick = {
                                     if (selectionActive) {
@@ -390,6 +393,7 @@ fun TelegramInboxContent(
 private fun TelegramChatRow(
     chat: TelegramChatSummary,
     avatarLocalPath: String?,
+    isOnline: Boolean,
     isSelected: Boolean,
     onClick: () -> Unit,
     onLongClick: () -> Unit,
@@ -426,6 +430,7 @@ private fun TelegramChatRow(
             title = title,
             source = MessageSource.TELEGRAM,
             avatarLocalPath = avatarLocalPath,
+            showOnlineIndicator = isOnline,
         )
         Spacer(modifier = Modifier.width(12.dp))
 

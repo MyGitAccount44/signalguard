@@ -492,6 +492,7 @@ fun TelegramChatContent(
                                 title = headerTitle,
                                 avatarLocalPath = uiState.chatAvatarLocalPath,
                                 size = 38.dp,
+                                showOnlineIndicator = uiState.isPeerOnline,
                                 modifier = Modifier.testTag("chat_topbar_avatar"),
                             )
                             Spacer(modifier = Modifier.width(10.dp))
@@ -501,12 +502,22 @@ fun TelegramChatContent(
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis,
                                 )
-                                val subtitle = uiState.chatSubtitle
+                                val showOnlineSubtitle =
+                                    uiState.kind == TelegramChatKind.PRIVATE && uiState.isPeerOnline
+                                val subtitle = if (showOnlineSubtitle) {
+                                    "Online"
+                                } else {
+                                    uiState.chatSubtitle
+                                }
                                 if (!subtitle.isNullOrBlank()) {
                                     Text(
                                         text = subtitle,
                                         style = MaterialTheme.typography.bodySmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        color = if (showOnlineSubtitle) {
+                                            Color(0xFF22C55E)
+                                        } else {
+                                            MaterialTheme.colorScheme.onSurfaceVariant
+                                        },
                                         maxLines = 1,
                                         overflow = TextOverflow.Ellipsis,
                                     )

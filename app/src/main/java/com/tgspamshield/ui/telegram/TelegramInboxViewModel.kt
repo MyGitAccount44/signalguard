@@ -31,6 +31,7 @@ data class TelegramInboxUiState(
     val errorMessage: String? = null,
     val downloadedAvatarPaths: Map<Int, String> = emptyMap(),
     val selectedChatIds: Set<Long> = emptySet(),
+    val onlineUserIds: Set<Long> = emptySet(),
 )
 
 class TelegramInboxViewModel(
@@ -54,13 +55,42 @@ class TelegramInboxViewModel(
                     refresh()
                 }
         }
+        viewModelScope.launch {
+            telegramClient.onlineUserIds.collect { onlineIds ->
+                _uiState.update { state ->
+                    val updatedChats = state.chats.map { chat ->
+                        if (chat.kind == TelegramChatKind.PRIVATE && chat.peerUserId != null) {
+                            val online = chat.peerUserId in onlineIds
+                            if (chat.isOnline != online) chat.copy(isOnline = online) else chat
+                        } else {
+                            chat
+                        }
+                    }
+                    state.copy(
+                        chats = updatedChats,
+                        filteredChats = applyFilter(updatedChats, state.selectedFilter),
+                        onlineUserIds = onlineIds,
+                    )
+                }
+            }
+        }
     }
 
     private fun createInitialUiState(): TelegramInboxUiState {
-        val cached = telegramClient.cachedChats.value.filterNot { it.isArchived }
+        val onlineIds = telegramClient.onlineUserIds.value
+        val cached = telegramClient.cachedChats.value
+            .filterNot { it.isArchived }
+            .map { chat ->
+                if (chat.kind == TelegramChatKind.PRIVATE && chat.peerUserId != null) {
+                    chat.copy(isOnline = chat.isOnline || chat.peerUserId in onlineIds)
+                } else {
+                    chat
+                }
+            }
         return TelegramInboxUiState(
             chats = cached,
             filteredChats = applyFilter(cached, TelegramChatFilter.ALL),
+            onlineUserIds = onlineIds,
         )
     }
 

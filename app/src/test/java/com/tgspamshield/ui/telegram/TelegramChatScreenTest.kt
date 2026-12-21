@@ -36,6 +36,7 @@ import com.tgspamshield.domain.messaging.TelegramMediaInfo
 import com.tgspamshield.domain.messaging.TelegramMediaKind
 import com.tgspamshield.domain.messaging.TelegramMessageReactor
 import com.tgspamshield.domain.messaging.TelegramReactionCount
+import com.tgspamshield.domain.messaging.TelegramReactionUpdate
 import com.tgspamshield.domain.messaging.TelegramStickerFormat
 import com.tgspamshield.domain.model.AppColorTheme
 import com.tgspamshield.domain.model.ShieldSettings
@@ -3227,5 +3228,177 @@ class TelegramChatScreenTest {
         composeRule.waitForIdle()
 
         composeRule.onAllNodesWithTag("loading_older_indicator").assertCountEquals(0)
+    }
+
+    @Test
+    fun realTimeReactionUpdatesSyncIncomingAndOutgoingMessages() {
+        val chatId = 701L
+        val fakeClient = FakeTelegramClient().apply {
+            messagesByChat[chatId] = mutableListOf(
+                TelegramChatMessage(
+                    id = 10L,
+                    chatId = chatId,
+                    senderName = "Alice TG",
+                    senderUserId = 9001L,
+                    text = "Incoming message",
+                    timestampEpochMs = 1_735_000_100_000L,
+                    isOutgoing = false,
+                ),
+                TelegramChatMessage(
+                    id = 20L,
+                    chatId = chatId,
+                    senderName = "Test User",
+                    senderUserId = 1001L,
+                    text = "Outgoing message",
+                    timestampEpochMs = 1_735_000_200_000L,
+                    isOutgoing = true,
+                ),
+            )
+        }
+        val viewModel = TelegramChatViewModel(
+            telegramClient = fakeClient,
+            chatId = chatId,
+            title = "Alice TG",
+            kind = TelegramChatKind.PRIVATE,
+            peerUserId = 9001L,
+        )
+
+        composeRule.setContent {
+            TgSpamShieldTheme {
+                TelegramChatRoute(
+                    viewModel = viewModel,
+                    onBack = {},
+                )
+            }
+        }
+
+        composeRule.onAllNodesWithTag("reaction_pill_10_🔥").assertCountEquals(0)
+        composeRule.onAllNodesWithTag("reaction_pill_20_👍").assertCountEquals(0)
+
+        // Emit reaction update for another chat -> ignored
+        fakeClient.reactionUpdatesFlow.tryEmit(
+            TelegramReactionUpdate(
+                chatId = 999L,
+                messageId = 10L,
+                reactions = listOf(TelegramReactionCount(emoji = "😱", count = 1)),
+            ),
+        )
+        composeRule.waitForIdle()
+        composeRule.onAllNodesWithTag("reaction_pill_10_😱").assertCountEquals(0)
+
+        // Emit real-time reaction updates for incoming and outgoing messages
+        fakeClient.reactionUpdatesFlow.tryEmit(
+            TelegramReactionUpdate(
+                chatId = chatId,
+                messageId = 10L,
+                reactions = listOf(
+                    TelegramReactionCount(
+                        emoji = "🔥",
+                        count = 2,
+                        isChosen = false,
+                        recentReactorUserIds = listOf(9001L),
+                    ),
+                ),
+            ),
+        )
+        fakeClient.reactionUpdatesFlow.tryEmit(
+            TelegramReactionUpdate(
+                chatId = chatId,
+                messageId = 20L,
+                reactions = listOf(
+                    TelegramReactionCount(
+                        emoji = "👍",
+                        count = 1,
+                        isChosen = true,
+                        recentReactorUserIds = listOf(1001L),
+                    ),
+                ),
+            ),
+        )
+
+        composeRule.waitUntil(timeoutMillis = 5_000) {
+            composeRule.onAllNodesWithTag("reaction_pill_10_🔥").fetchSemanticsNodes().isNotEmpty() &&
+                composeRule.onAllNodesWithTag("reaction_pill_20_👍").fetchSemanticsNodes().isNotEmpty()
+        }
+        composeRule.onNodeWithTag("reaction_pill_10_🔥").assertIsDisplayed()
+        composeRule.onNodeWithTag("reaction_pill_20_👍").assertIsDisplayed()
+
+        // Removing reaction in real time clears the pill
+        fakeClient.reactionUpdatesFlow.tryEmit(
+            TelegramReactionUpdate(
+                chatId = chatId,
+                messageId = 20L,
+                reactions = emptyList(),
+            ),
+        )
+        composeRule.waitUntil(timeoutMillis = 5_000) {
+            composeRule.onAllNodesWithTag("reaction_pill_20_👍").fetchSemanticsNodes().isEmpty()
+        }
+    }
+
+    @Test
+    fun onlineIndicatorAndOnlineSubtitleRenderInDmTopAppBarAndRevertWhenOffline() {
+        val chatId = 701L
+        val peerUserId = 9001L
+        val fakeClient = FakeTelegramClient().apply {
+            chats.add(
+                TelegramChatSummary(
+                    chatId = chatId,
+                    title = "Alice TG",
+                    kind = TelegramChatKind.PRIVATE,
+                    peerUserId = peerUserId,
+                ),
+            )
+            messagesByChat[chatId] = mutableListOf(
+                TelegramChatMessage(
+                    id = 1L,
+                    chatId = chatId,
+                    senderName = "Alice TG",
+                    senderUserId = peerUserId,
+                    text = "Hey!",
+                    timestampEpochMs = 1_735_000_100_000L,
+                    isOutgoing = false,
+                ),
+            )
+        }
+        val viewModel = TelegramChatViewModel(
+            telegramClient = fakeClient,
+            chatId = chatId,
+            title = "Alice TG",
+            kind = TelegramChatKind.PRIVATE,
+            peerUserId = peerUserId,
+        )
+
+        composeRule.setContent {
+            TgSpamShieldTheme {
+                TelegramChatRoute(
+                    viewModel = viewModel,
+                    onBack = {},
+                )
+            }
+        }
+
+        // Initially offline: "Direct Message" subtitle and no online_indicator
+        composeRule.onNodeWithText("Direct Message").assertIsDisplayed()
+        composeRule.onAllNodesWithText("Online").assertCountEquals(0)
+        composeRule.onAllNodesWithTag("online_indicator", useUnmergedTree = true).assertCountEquals(0)
+
+        // Peer comes online -> green dot and "Online" subtitle
+        fakeClient.setUserOnline(peerUserId, true)
+        composeRule.waitUntil(timeoutMillis = 5_000) {
+            viewModel.uiState.value.isPeerOnline
+        }
+        composeRule.onNodeWithTag("online_indicator", useUnmergedTree = true).assertIsDisplayed()
+        composeRule.onNodeWithText("Online").assertIsDisplayed()
+        composeRule.onAllNodesWithText("Direct Message").assertCountEquals(0)
+
+        // Peer goes offline -> reverts to "Direct Message" and hides dot
+        fakeClient.setUserOnline(peerUserId, false)
+        composeRule.waitUntil(timeoutMillis = 5_000) {
+            !viewModel.uiState.value.isPeerOnline
+        }
+        composeRule.onAllNodesWithTag("online_indicator", useUnmergedTree = true).assertCountEquals(0)
+        composeRule.onNodeWithText("Direct Message").assertIsDisplayed()
+        composeRule.onAllNodesWithText("Online").assertCountEquals(0)
     }
 }

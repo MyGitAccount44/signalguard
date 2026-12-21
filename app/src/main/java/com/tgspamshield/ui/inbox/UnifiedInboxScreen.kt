@@ -443,9 +443,13 @@ fun UnifiedInboxContent(
                             val isSelected = item.key in uiState.selectedKeys
                             val resolvedAvatarPath = item.avatarLocalPath?.takeIf { it.isNotBlank() }
                                 ?: item.avatarFileId?.let { uiState.downloadedAvatarPaths[it] }
+                            val isOnline = item.source == MessageSource.TELEGRAM &&
+                                item.telegramChatKind == TelegramChatKind.PRIVATE &&
+                                (item.isOnline || (item.peerUserId != null && item.peerUserId in uiState.onlineUserIds))
                             UnifiedConversationRow(
                                 item = item,
                                 avatarLocalPath = resolvedAvatarPath,
+                                isOnline = isOnline,
                                 isSelected = isSelected,
                                 onClick = {
                                     if (isSelectionMode) {
@@ -669,6 +673,7 @@ private fun ComposePickerOptionRow(
 private fun UnifiedConversationRow(
     item: UnifiedConversation,
     avatarLocalPath: String?,
+    isOnline: Boolean,
     isSelected: Boolean,
     onClick: () -> Unit,
     onLongClick: () -> Unit,
@@ -699,6 +704,7 @@ private fun UnifiedConversationRow(
             title = item.title,
             source = item.source,
             avatarLocalPath = avatarLocalPath,
+            showOnlineIndicator = isOnline,
         )
         Spacer(modifier = Modifier.width(12.dp))
 
