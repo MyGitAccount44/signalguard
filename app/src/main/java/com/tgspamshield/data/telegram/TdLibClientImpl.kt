@@ -1424,24 +1424,31 @@ class TdLibClientImpl(
             }
         }
 
+        val content = message.content
+        val media = content.extractMediaInfo()
+        val isAnimatedEmoji = content is TdApi.MessageAnimatedEmoji
+        val isLargeEmoji = isAnimatedEmoji && (media == null || media.kind == TelegramMediaKind.NONE)
+
         return TelegramChatMessage(
             id = message.id,
             chatId = message.chatId,
             senderName = senderName,
             senderUserId = senderUserId,
-            text = message.content.extractMessageSnippet(),
+            text = content.extractMessageSnippet(),
             timestampEpochMs = message.date.toLong() * 1000L,
             isOutgoing = message.isOutgoing,
-            isMediaPlaceholder = message.content !is TdApi.MessageText,
-            media = message.content.extractMediaInfo(),
+            isMediaPlaceholder = content !is TdApi.MessageText && !isAnimatedEmoji,
+            media = media,
             replyToMessageId = (message.replyTo as? TdApi.MessageReplyToMessage)?.messageId?.takeIf { it > 0L },
             reactions = message.extractReactions(),
             senderAvatarFileId = senderAvatarFileId,
             senderAvatarLocalPath = senderAvatarLocalPath,
-            linkPreview = message.content.extractLinkPreview(),
-            canBeEdited = message.isOutgoing && message.content is TdApi.MessageText,
+            linkPreview = content.extractLinkPreview(),
+            canBeEdited = message.isOutgoing && content is TdApi.MessageText,
             canBeDeletedForAll = message.isOutgoing,
             isPending = message.isSendingPending(),
+            isAnimatedEmoji = isAnimatedEmoji,
+            isLargeEmoji = isLargeEmoji,
         )
     }
 

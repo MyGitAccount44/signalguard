@@ -3040,6 +3040,143 @@ class TelegramChatScreenTest {
     }
 
     @Test
+    fun animatedEmojiWithStickerAssetDownloadsAndRendersFramelessWithoutMediaPlaceholder() {
+        val thumbFile = createTempPngFile()
+        try {
+            val chatId = 701L
+            val thumbFileId = 950
+            val messageId = 1L
+            val fakeClient = FakeTelegramClient().apply {
+                downloadableFiles[thumbFileId] = thumbFile.absolutePath
+                messagesByChat[chatId] = mutableListOf(
+                    TelegramChatMessage(
+                        id = messageId,
+                        chatId = chatId,
+                        senderName = "Alice TG",
+                        senderUserId = 9001L,
+                        text = "👍",
+                        timestampEpochMs = 1_735_000_100_000L,
+                        isOutgoing = false,
+                        isMediaPlaceholder = false,
+                        isAnimatedEmoji = true,
+                        isLargeEmoji = false,
+                        media = TelegramMediaInfo(
+                            kind = TelegramMediaKind.STICKER,
+                            fileId = thumbFileId,
+                            localPath = null,
+                            width = 512,
+                            height = 512,
+                            thumbnailFileId = thumbFileId,
+                            thumbnailLocalPath = null,
+                            stickerFormat = TelegramStickerFormat.TGS,
+                            stickerEmoji = "👍",
+                        ),
+                    ),
+                )
+            }
+            val viewModel = TelegramChatViewModel(
+                telegramClient = fakeClient,
+                chatId = chatId,
+                title = "Alice TG",
+                kind = TelegramChatKind.PRIVATE,
+                peerUserId = 9001L,
+            )
+
+            composeRule.setContent {
+                TgSpamShieldTheme {
+                    TelegramChatRoute(
+                        viewModel = viewModel,
+                        onBack = {},
+                    )
+                }
+            }
+
+            composeRule.waitUntil(timeoutMillis = 5_000) {
+                composeRule.onAllNodesWithTag("media_sticker_image_$messageId", useUnmergedTree = true)
+                    .fetchSemanticsNodes().isNotEmpty()
+            }
+
+            composeRule.onNodeWithTag("frameless_bubble_$messageId").assertIsDisplayed()
+            composeRule.onNodeWithTag("media_sticker_$messageId").assertIsDisplayed()
+            composeRule.onNodeWithTag("media_sticker_image_$messageId", useUnmergedTree = true).assertIsDisplayed()
+            assertEquals(0, composeRule.onAllNodesWithTag("media_card_$messageId").fetchSemanticsNodes().size)
+            assertEquals(0, composeRule.onAllNodesWithText("[Media]").fetchSemanticsNodes().size)
+            assertEquals(0, composeRule.onAllNodesWithText("👍").fetchSemanticsNodes().size)
+        } finally {
+            thumbFile.delete()
+        }
+    }
+
+    @Test
+    fun animatedEmojiFallbackAndLargeEmojiRenderAtLargeSizeFramelessWithoutMediaPlaceholder() {
+        val chatId = 701L
+        val fakeClient = FakeTelegramClient().apply {
+            messagesByChat[chatId] = mutableListOf(
+                TelegramChatMessage(
+                    id = 1L,
+                    chatId = chatId,
+                    senderName = "Alice TG",
+                    senderUserId = 9001L,
+                    text = "👍",
+                    timestampEpochMs = 1_735_000_100_000L,
+                    isOutgoing = false,
+                    isMediaPlaceholder = false,
+                    isAnimatedEmoji = true,
+                    isLargeEmoji = true,
+                    media = null,
+                ),
+                TelegramChatMessage(
+                    id = 2L,
+                    chatId = chatId,
+                    senderName = "Me",
+                    senderUserId = 1001L,
+                    text = "🎉",
+                    timestampEpochMs = 1_735_000_200_000L,
+                    isOutgoing = true,
+                    isMediaPlaceholder = false,
+                    isAnimatedEmoji = true,
+                    isLargeEmoji = false,
+                    media = TelegramMediaInfo(
+                        kind = TelegramMediaKind.STICKER,
+                        fileId = 951,
+                        localPath = null,
+                        stickerFormat = TelegramStickerFormat.TGS,
+                        stickerEmoji = "🎉",
+                    ),
+                ),
+            )
+        }
+        val viewModel = TelegramChatViewModel(
+            telegramClient = fakeClient,
+            chatId = chatId,
+            title = "Alice TG",
+            kind = TelegramChatKind.PRIVATE,
+            peerUserId = 9001L,
+        )
+
+        composeRule.setContent {
+            TgSpamShieldTheme {
+                TelegramChatRoute(
+                    viewModel = viewModel,
+                    onBack = {},
+                )
+            }
+        }
+
+        composeRule.onNodeWithTag("frameless_bubble_1", useUnmergedTree = true).assertIsDisplayed()
+        composeRule.onNodeWithTag("animated_emoji_fallback_1", useUnmergedTree = true).assertIsDisplayed()
+        composeRule.onNodeWithText("👍").assertIsDisplayed()
+        assertEquals(0, composeRule.onAllNodesWithTag("media_card_1").fetchSemanticsNodes().size)
+
+        composeRule.onNodeWithTag("frameless_bubble_2", useUnmergedTree = true).assertIsDisplayed()
+        composeRule.onNodeWithTag("animated_emoji_fallback_2", useUnmergedTree = true).assertIsDisplayed()
+        composeRule.onNodeWithText("🎉").assertIsDisplayed()
+        assertEquals(0, composeRule.onAllNodesWithTag("media_sticker_loading_2", useUnmergedTree = true).fetchSemanticsNodes().size)
+        assertEquals(0, composeRule.onAllNodesWithTag("media_card_2").fetchSemanticsNodes().size)
+        assertEquals(0, composeRule.onAllNodesWithText("[Media]").fetchSemanticsNodes().size)
+    }
+
+    @Test
     fun loadingOlderIndicatorShowsWhileLoadingOlderAndHidesWhenFinished() {
         var state by mutableStateOf(
             TelegramChatUiState(
