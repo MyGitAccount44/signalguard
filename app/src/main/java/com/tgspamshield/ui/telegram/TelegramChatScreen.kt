@@ -1246,10 +1246,12 @@ private fun TelegramMessageBubble(
                         val isWebmReady = media.stickerFormat == TelegramStickerFormat.WEBM &&
                             effectiveLocalPath != null &&
                             File(effectiveLocalPath).let { it.exists() && it.isFile }
-                        val imagePath = if (!isWebmReady) {
-                            effectiveLocalPath ?: effectiveThumbPath
-                        } else {
-                            null
+                        val imagePath = when {
+                            isWebmReady -> null
+                            media.stickerFormat == TelegramStickerFormat.TGS -> {
+                                effectiveThumbPath ?: effectiveLocalPath
+                            }
+                            else -> effectiveLocalPath ?: effectiveThumbPath
                         }
 
                         var stickerBitmap by remember(imagePath) {
@@ -1279,7 +1281,7 @@ private fun TelegramMessageBubble(
                                         Modifier.clickable {
                                             if (isMultiSelectMode) {
                                                 onToggleSelection(message.id)
-                                            } else if (isWebmReady && effectiveLocalPath != null) {
+                                            } else if (isWebmReady) {
                                                 onOpenAnimationLightbox(effectiveLocalPath)
                                             } else {
                                                 onOpenLightbox(lightboxTargetPath)
@@ -1293,7 +1295,7 @@ private fun TelegramMessageBubble(
                             contentAlignment = Alignment.Center,
                         ) {
                             when {
-                                isWebmReady && effectiveLocalPath != null -> {
+                                isWebmReady -> {
                                     LoopingGifVideoView(
                                         filePath = effectiveLocalPath,
                                         thumbnailPath = effectiveThumbPath,
@@ -1610,14 +1612,24 @@ private fun PhotoLightboxDialog(
     onDismiss: () -> Unit,
 ) {
     var bitmap by remember(photoPath, isAnimation) {
-        mutableStateOf(if (!isAnimation) LocalBitmapCache.getCached(photoPath, 2048) else null)
+        mutableStateOf(
+            if (!isAnimation) {
+                LocalBitmapCache.getCached(photoPath, 2048)
+                    ?: LocalBitmapCache.getCached(photoPath, 1080)
+                    ?: LocalBitmapCache.getCached(photoPath, 512)
+            } else {
+                null
+            },
+        )
     }
     LaunchedEffect(photoPath, isAnimation) {
-        if (!isAnimation && bitmap == null) {
-            bitmap = LocalBitmapCache.loadDownsampledBitmap(
+        if (!isAnimation && LocalBitmapCache.getCached(photoPath, 2048) == null) {
+            LocalBitmapCache.loadDownsampledBitmap(
                 path = photoPath,
                 maxDimensionPx = 2048,
-            )
+            )?.let { loaded ->
+                bitmap = loaded
+            }
         }
     }
 
