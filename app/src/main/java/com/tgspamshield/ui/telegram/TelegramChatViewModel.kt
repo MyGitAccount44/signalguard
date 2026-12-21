@@ -36,6 +36,8 @@ data class TelegramChatUiState(
     val messages: List<TelegramChatMessage> = emptyList(),
     val draft: String = "",
     val isLoading: Boolean = false,
+    val isLoadingOlder: Boolean = false,
+    val hasMoreOlderMessages: Boolean = true,
     val isSending: Boolean = false,
     val errorMessage: String? = null,
     val downloadedPaths: Map<Int, String> = emptyMap(),
@@ -97,6 +99,7 @@ class TelegramChatViewModel(
     val uiState: StateFlow<TelegramChatUiState> = _uiState.asStateFlow()
 
     private var refreshJob: Job? = null
+    private var loadOlderJob: Job? = null
     private var reactionsLoadJob: Job? = null
     private var reactionInspectorJob: Job? = null
     private var mentionSearchJob: Job? = null
@@ -147,6 +150,7 @@ class TelegramChatViewModel(
 
     fun refresh() {
         refreshJob?.cancel()
+        loadOlderJob?.cancel()
         if (chatId != 0L) {
             allowedMessageNotifier?.cancelChatNotification(chatId)
         }
@@ -182,27 +186,7 @@ class TelegramChatViewModel(
                         errorMessage = null,
                     )
                 }
-                loaded.forEach { message ->
-                    val avatarFileId = message.senderAvatarFileId
-                    if (message.senderAvatarLocalPath.isNullOrBlank() && avatarFileId != null && avatarFileId > 0) {
-                        requestMediaDownload(avatarFileId)
-                    }
-                    val preview = message.linkPreview
-                    val thumbnailFileId = preview?.thumbnailFileId
-                    if (preview != null && preview.thumbnailLocalPath.isNullOrBlank() && thumbnailFileId != null && thumbnailFileId > 0) {
-                        requestMediaDownload(thumbnailFileId)
-                    }
-                    val media = message.media
-                    if (media != null && (media.kind == TelegramMediaKind.ANIMATION || media.kind == TelegramMediaKind.STICKER)) {
-                        val mediaThumbFileId = media.thumbnailFileId
-                        if (media.thumbnailLocalPath.isNullOrBlank() && mediaThumbFileId != null && mediaThumbFileId > 0) {
-                            requestMediaDownload(mediaThumbFileId)
-                        }
-                        if (media.localPath.isNullOrBlank() && media.fileId > 0) {
-                            requestMediaDownload(media.fileId)
-                        }
-                    }
-                }
+                requestMediaDownloadsForMessages(loaded)
                 val unreadIncomingIds = loaded
                     .filter { !it.isOutgoing && it.id !in markedReadMessageIds }
                     .map { it.id }
@@ -225,6 +209,75 @@ class TelegramChatViewModel(
                         isLoading = false,
                         errorMessage = e.message ?: "Failed to load Telegram messages.",
                     )
+                }
+            }
+        }
+    }
+
+    fun loadOlderMessages() {
+        val current = _uiState.value
+        if (current.isLoadingOlder || !current.hasMoreOlderMessages) return
+        val oldestId = current.messages.firstOrNull()?.id ?: return
+        _uiState.update { it.copy(isLoadingOlder = true) }
+        loadOlderJob?.cancel()
+        loadOlderJob = viewModelScope.launch {
+            try {
+                val older = telegramClient.getChatMessages(
+                    chatId = chatId,
+                    limit = 40,
+                    fromMessageId = oldestId,
+                )
+                var newlyAddedMessages: List<TelegramChatMessage> = emptyList()
+                _uiState.update { state ->
+                    val downloaded = state.downloadedPaths
+                    val existingIds = state.messages.map { it.id }.toSet()
+                    val dedupedOlder = older
+                        .filter { it.id !in existingIds }
+                        .distinctBy { it.id }
+                        .map { it.withDownloadedPaths(downloaded) }
+                    newlyAddedMessages = dedupedOlder
+                    val merged = (state.messages + dedupedOlder)
+                        .distinctBy { it.id }
+                        .sortedWith(compareBy<TelegramChatMessage> { it.timestampEpochMs }.thenBy { it.id })
+                    val newlyAddedCount = merged.size - existingIds.size
+                    state.copy(
+                        messages = merged,
+                        isLoadingOlder = false,
+                        hasMoreOlderMessages = newlyAddedCount > 0,
+                    )
+                }
+                requestMediaDownloadsForMessages(newlyAddedMessages)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                // Keep existing messages; finally resets isLoadingOlder.
+            } finally {
+                _uiState.update { state ->
+                    if (state.isLoadingOlder) state.copy(isLoadingOlder = false) else state
+                }
+            }
+        }
+    }
+
+    private fun requestMediaDownloadsForMessages(messages: List<TelegramChatMessage>) {
+        messages.forEach { message ->
+            val avatarFileId = message.senderAvatarFileId
+            if (message.senderAvatarLocalPath.isNullOrBlank() && avatarFileId != null && avatarFileId > 0) {
+                requestMediaDownload(avatarFileId)
+            }
+            val preview = message.linkPreview
+            val thumbnailFileId = preview?.thumbnailFileId
+            if (preview != null && preview.thumbnailLocalPath.isNullOrBlank() && thumbnailFileId != null && thumbnailFileId > 0) {
+                requestMediaDownload(thumbnailFileId)
+            }
+            val media = message.media
+            if (media != null && (media.kind == TelegramMediaKind.ANIMATION || media.kind == TelegramMediaKind.STICKER)) {
+                val mediaThumbFileId = media.thumbnailFileId
+                if (media.thumbnailLocalPath.isNullOrBlank() && mediaThumbFileId != null && mediaThumbFileId > 0) {
+                    requestMediaDownload(mediaThumbFileId)
+                }
+                if (media.localPath.isNullOrBlank() && media.fileId > 0) {
+                    requestMediaDownload(media.fileId)
                 }
             }
         }

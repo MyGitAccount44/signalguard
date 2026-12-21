@@ -289,18 +289,26 @@ class TdLibClientImpl(
     override suspend fun getChatLastReadOutboxMessageId(chatId: Long): Long =
         getOrFetchChat(chatId)?.lastReadOutboxMessageId ?: 0L
 
-    override suspend fun getChatMessages(chatId: Long, limit: Int): List<TelegramChatMessage> {
+    override suspend fun getChatMessages(
+        chatId: Long,
+        limit: Int,
+        fromMessageId: Long,
+    ): List<TelegramChatMessage> {
         val collectedById = LinkedHashMap<Long, TdApi.Message>()
-        var fromMessageId = 0L
+        var cursor = fromMessageId
+        val visitedCursors = mutableSetOf<Long>()
+        if (cursor > 0L) {
+            visitedCursors.add(cursor)
+        }
         var iterations = 0
         while (iterations < 5 && collectedById.size < limit) {
-            val remaining = (limit - collectedById.size).coerceAtLeast(1)
+            val pageLimit = (limit - collectedById.size).coerceAtLeast(1)
             val history = sendQuery<TdApi.Messages>(
                 TdApi.GetChatHistory(
                     /* chatId = */ chatId,
-                    /* fromMessageId = */ fromMessageId,
+                    /* fromMessageId = */ cursor,
                     /* offset = */ 0,
-                    /* limit = */ remaining,
+                    /* limit = */ pageLimit,
                     /* onlyLocal = */ false,
                 ),
             )
@@ -310,8 +318,8 @@ class TdLibClientImpl(
                 collectedById[msg.id] = msg
             }
             val oldestId = batch.minOf { it.id }
-            if (oldestId <= 0L || oldestId == fromMessageId) break
-            fromMessageId = oldestId
+            if (oldestId <= 0L || oldestId == cursor || !visitedCursors.add(oldestId)) break
+            cursor = oldestId
             iterations++
         }
 
