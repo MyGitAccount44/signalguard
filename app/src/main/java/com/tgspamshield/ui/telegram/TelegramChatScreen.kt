@@ -107,6 +107,7 @@ import com.tgspamshield.domain.messaging.TelegramChatMessage
 import com.tgspamshield.domain.messaging.TelegramMediaInfo
 import com.tgspamshield.domain.messaging.TelegramMediaKind
 import com.tgspamshield.domain.messaging.TelegramMessageReactor
+import com.tgspamshield.domain.messaging.TelegramReactionCount
 import com.tgspamshield.domain.messaging.TelegramStickerFormat
 import com.tgspamshield.domain.messaging.resolveTelegramDeliveryStatus
 import com.tgspamshield.domain.model.TelegramInlineResult
@@ -1655,41 +1656,12 @@ private fun TelegramMessageBubble(
                 verticalArrangement = Arrangement.spacedBy(4.dp),
             ) {
                 message.reactions.forEach { reaction ->
-                    val chipContainer = if (reaction.isChosen) {
-                        MaterialTheme.colorScheme.primaryContainer
-                    } else {
-                        MaterialTheme.colorScheme.surfaceVariant
-                    }
-                    val chipContent = if (reaction.isChosen) {
-                        MaterialTheme.colorScheme.onPrimaryContainer
-                    } else {
-                        MaterialTheme.colorScheme.onSurfaceVariant
-                    }
-                    val chipBorder = if (reaction.isChosen) {
-                        BorderStroke(1.dp, MaterialTheme.colorScheme.primary)
-                    } else {
-                        BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
-                    }
-                    Surface(
-                        color = chipContainer,
-                        contentColor = chipContent,
-                        shape = RoundedCornerShape(12.dp),
-                        border = chipBorder,
-                        modifier = Modifier
-                            .clip(RoundedCornerShape(12.dp))
-                            .combinedClickable(
-                                onClick = { onToggleReaction(message, reaction.emoji) },
-                                onLongClick = { onInspectReaction(message, reaction.emoji) },
-                            )
-                            .testTag("reaction_pill_${message.id}_${reaction.emoji}"),
-                    ) {
-                        Text(
-                            text = "${reaction.emoji} ${reaction.count}",
-                            style = MaterialTheme.typography.labelSmall,
-                            fontWeight = if (reaction.isChosen) FontWeight.SemiBold else FontWeight.Normal,
-                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
-                        )
-                    }
+                    ReactionPill(
+                        message = message,
+                        reaction = reaction,
+                        onToggleReaction = onToggleReaction,
+                        onInspectReaction = onInspectReaction,
+                    )
                 }
             }
         }
@@ -2235,6 +2207,118 @@ private fun ReactionInspectorDialog(
             }
         },
     )
+}
+
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+private fun ReactionPill(
+    message: TelegramChatMessage,
+    reaction: TelegramReactionCount,
+    onToggleReaction: (TelegramChatMessage, String) -> Unit,
+    onInspectReaction: (TelegramChatMessage, String) -> Unit,
+) {
+    val chipContainer = if (reaction.isChosen) {
+        MaterialTheme.colorScheme.primaryContainer
+    } else {
+        MaterialTheme.colorScheme.surfaceVariant
+    }
+    val chipContent = if (reaction.isChosen) {
+        MaterialTheme.colorScheme.onPrimaryContainer
+    } else {
+        MaterialTheme.colorScheme.onSurfaceVariant
+    }
+    val chipBorder = if (reaction.isChosen) {
+        BorderStroke(1.dp, MaterialTheme.colorScheme.primary)
+    } else {
+        BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
+    }
+    val showAvatarStack = reaction.recentReactorAvatarPaths.isNotEmpty() && reaction.count <= 3
+    Surface(
+        color = chipContainer,
+        contentColor = chipContent,
+        shape = RoundedCornerShape(12.dp),
+        border = chipBorder,
+        modifier = Modifier
+            .clip(RoundedCornerShape(12.dp))
+            .combinedClickable(
+                onClick = { onToggleReaction(message, reaction.emoji) },
+                onLongClick = { onInspectReaction(message, reaction.emoji) },
+            )
+            .testTag("reaction_pill_${message.id}_${reaction.emoji}"),
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(4.dp),
+        ) {
+            if (showAvatarStack) {
+                Text(
+                    text = reaction.emoji,
+                    style = MaterialTheme.typography.labelSmall,
+                    fontWeight = if (reaction.isChosen) FontWeight.SemiBold else FontWeight.Normal,
+                )
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy((-6).dp),
+                ) {
+                    reaction.recentReactorAvatarPaths.take(3).forEachIndexed { index, path ->
+                        ReactionMiniAvatar(
+                            path = path,
+                            pillBackgroundColor = chipContainer,
+                            fallbackColor = chipContent.copy(alpha = 0.22f),
+                            modifier = Modifier.testTag("reaction_avatar_${message.id}_${reaction.emoji}_$index"),
+                        )
+                    }
+                }
+            } else {
+                Text(
+                    text = "${reaction.emoji} ${reaction.count}",
+                    style = MaterialTheme.typography.labelSmall,
+                    fontWeight = if (reaction.isChosen) FontWeight.SemiBold else FontWeight.Normal,
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun ReactionMiniAvatar(
+    path: String,
+    pillBackgroundColor: Color,
+    fallbackColor: Color,
+    modifier: Modifier = Modifier,
+) {
+    var avatarBitmap by remember(path) {
+        mutableStateOf<ImageBitmap?>(
+            if (path.isNotBlank()) LocalBitmapCache.getCached(path, 256) else null,
+        )
+    }
+    LaunchedEffect(path) {
+        if (path.isNotBlank() && avatarBitmap == null) {
+            avatarBitmap = LocalBitmapCache.loadDownsampledBitmap(
+                path = path,
+                maxDimensionPx = 256,
+            )
+        }
+    }
+
+    Box(
+        modifier = modifier
+            .size(18.dp)
+            .border(1.dp, pillBackgroundColor, CircleShape)
+            .clip(CircleShape)
+            .background(fallbackColor),
+    ) {
+        val loadedBitmap = avatarBitmap
+        if (loadedBitmap != null) {
+            Image(
+                bitmap = loadedBitmap,
+                contentDescription = null,
+                contentScale = ContentScale.Crop,
+                modifier = Modifier.fillMaxSize(),
+            )
+        }
+    }
 }
 
 @Composable
