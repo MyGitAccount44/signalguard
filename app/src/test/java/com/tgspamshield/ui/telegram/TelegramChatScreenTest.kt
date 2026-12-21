@@ -3954,7 +3954,7 @@ class TelegramChatScreenTest {
                         ),
                     ),
                 )
-                reactorsByMessage[chatId to singleReactionMsgId] = listOf(
+                addedReactionsByMessage[chatId to singleReactionMsgId] = listOf(
                     TelegramMessageReactor(
                         userId = 201L,
                         displayName = "Alice TG",
@@ -4041,7 +4041,7 @@ class TelegramChatScreenTest {
     fun plainTextBubbleUsesInlineTimestampForShortTextAndStackedForMultiline() {
         val chatId = 701L
         val fakeClient = FakeTelegramClient().apply {
-            lastReadOutboxByChat[chatId] = 2L
+            lastReadOutboxMessageIds[chatId] = 2L
             messagesByChat[chatId] = mutableListOf(
                 TelegramChatMessage(
                     id = 1L,
