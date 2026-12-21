@@ -36,7 +36,11 @@ interface TelegramClient {
     suspend fun getChatSummary(chatId: Long): TelegramChatSummary? =
         cachedChats.value.firstOrNull { it.chatId == chatId }
     suspend fun getChatLastReadOutboxMessageId(chatId: Long): Long
-    suspend fun getChatMessages(chatId: Long, limit: Int = 50): List<TelegramChatMessage>
+    suspend fun getChatMessages(
+        chatId: Long,
+        limit: Int = 50,
+        fromMessageId: Long = 0L,
+    ): List<TelegramChatMessage>
     suspend fun sendTextMessage(chatId: Long, text: String, replyToMessageId: Long? = null): TelegramChatMessage
     suspend fun sendPhotoMessage(
         chatId: Long,

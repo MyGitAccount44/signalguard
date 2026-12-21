@@ -79,7 +79,9 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -209,6 +211,7 @@ fun TelegramChatRoute(
         onInspectMessageReactions = viewModel::inspectMessageReactions,
         onFilterInspectedReactions = viewModel::filterInspectedReactions,
         onDismissReactionInspector = viewModel::dismissReactionInspector,
+        onLoadOlderMessages = viewModel::loadOlderMessages,
         modifier = modifier,
     )
 }
@@ -252,6 +255,7 @@ fun TelegramChatContent(
     onInspectMessageReactions: (Long, String?) -> Unit = { _, _ -> },
     onFilterInspectedReactions: (String?) -> Unit = {},
     onDismissReactionInspector: () -> Unit = {},
+    onLoadOlderMessages: () -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     val listState = rememberLazyListState()
@@ -288,10 +292,59 @@ fun TelegramChatContent(
         }
     }
 
-    LaunchedEffect(uiState.messages.size) {
-        if (uiState.messages.isNotEmpty()) {
-            listState.animateScrollToItem(uiState.messages.lastIndex)
+    var hasInitialScrolled by remember { mutableStateOf(false) }
+    var previousFirstMessageId by remember { mutableStateOf<Long?>(null) }
+    var previousLastMessageId by remember { mutableStateOf<Long?>(null) }
+    var previousMessageCount by remember { mutableStateOf(0) }
+    val currentUiState by rememberUpdatedState(uiState)
+    val currentOnLoadOlderMessages by rememberUpdatedState(onLoadOlderMessages)
+
+    LaunchedEffect(uiState.messages) {
+        val messages = uiState.messages
+        if (messages.isEmpty()) {
+            previousFirstMessageId = null
+            previousLastMessageId = null
+            previousMessageCount = 0
+            return@LaunchedEffect
         }
+        val firstId = messages.first().id
+        val lastId = messages.last().id
+        val count = messages.size
+        if (!hasInitialScrolled) {
+            listState.scrollToItem(messages.lastIndex)
+            hasInitialScrolled = true
+        } else {
+            val prevFirstId = previousFirstMessageId
+            val prevLastId = previousLastMessageId
+            if (prevFirstId != null && firstId != prevFirstId && count > previousMessageCount) {
+                val anchorIndex = messages.indexOfFirst { it.id == prevFirstId }
+                if (anchorIndex > 0) {
+                    val targetIndex = (listState.firstVisibleItemIndex + anchorIndex)
+                        .coerceIn(0, messages.lastIndex)
+                    listState.scrollToItem(targetIndex, listState.firstVisibleItemScrollOffset)
+                }
+            } else if (prevLastId != null && lastId != prevLastId && count > previousMessageCount) {
+                listState.animateScrollToItem(messages.lastIndex)
+            }
+        }
+        previousFirstMessageId = firstId
+        previousLastMessageId = lastId
+        previousMessageCount = count
+    }
+
+    LaunchedEffect(listState, hasInitialScrolled) {
+        if (!hasInitialScrolled) return@LaunchedEffect
+        snapshotFlow { listState.firstVisibleItemIndex }
+            .collect { firstVisibleIndex ->
+                val state = currentUiState
+                if (firstVisibleIndex <= 3 &&
+                    state.messages.isNotEmpty() &&
+                    state.hasMoreOlderMessages &&
+                    !state.isLoadingOlder
+                ) {
+                    currentOnLoadOlderMessages()
+                }
+            }
     }
 
     LaunchedEffect(uiState.statusMessage) {
@@ -547,10 +600,29 @@ fun TelegramChatContent(
                         val zoneId = ZoneId.systemDefault()
                         LazyColumn(
                             state = listState,
-                            modifier = Modifier.fillMaxSize(),
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .testTag("tg_chat_message_list"),
                             contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
                             verticalArrangement = Arrangement.spacedBy(0.dp),
                         ) {
+                            if (uiState.isLoadingOlder) {
+                                item(key = "loading_older_indicator") {
+                                    Box(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .padding(vertical = 8.dp),
+                                        contentAlignment = Alignment.Center,
+                                    ) {
+                                        CircularProgressIndicator(
+                                            modifier = Modifier
+                                                .size(20.dp)
+                                                .testTag("loading_older_indicator"),
+                                            strokeWidth = 2.dp,
+                                        )
+                                    }
+                                }
+                            }
                             itemsIndexed(
                                 items = uiState.messages,
                                 key = { index, message -> "${message.id}_$index" },

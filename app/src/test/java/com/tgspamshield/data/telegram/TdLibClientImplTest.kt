@@ -3595,6 +3595,108 @@ class TdLibClientImplTest {
     }
 
     @Test
+    fun getChatMessagesWithFromMessageIdPaginatesOlderMessagesFromCursor() = runTest {
+        val fakeRaw = FakeTdRawClient()
+        val alice = tdUser(id = 301L, firstName = "Alice")
+        val client = createClient(fakeRaw = fakeRaw)
+        bringClientToReady(client = client, fakeRaw = fakeRaw, contacts = listOf(alice))
+
+        val chatId = 607L
+        fakeRaw.pushUpdate(TdApi.UpdateNewChat(tdChat(id = chatId, type = TdApi.ChatTypePrivate(chatId), title = "Alice")))
+
+        val msg30 = tdMessage(
+            id = 30L,
+            chatId = chatId,
+            senderUserId = 301L,
+            date = 1_700_000_300,
+            content = TdApi.MessageText(TdApi.FormattedText("Msg 30", emptyArray()), null, null),
+        )
+        val msg20 = tdMessage(
+            id = 20L,
+            chatId = chatId,
+            senderUserId = 301L,
+            date = 1_700_000_200,
+            content = TdApi.MessageText(TdApi.FormattedText("Msg 20", emptyArray()), null, null),
+        )
+        val msg10 = tdMessage(
+            id = 10L,
+            chatId = chatId,
+            senderUserId = 301L,
+            date = 1_700_000_100,
+            content = TdApi.MessageText(TdApi.FormattedText("Msg 10", emptyArray()), null, null),
+        )
+
+        fakeRaw.registerHandler<TdApi.GetChatHistory> { query ->
+            when (query.fromMessageId) {
+                50L -> TdApi.Messages(1, arrayOf(msg30))
+                30L -> TdApi.Messages(2, arrayOf(msg20, msg10))
+                else -> TdApi.Messages(0, emptyArray())
+            }
+        }
+
+        val messages = client.getChatMessages(chatId = chatId, limit = 10, fromMessageId = 50L)
+
+        assertEquals(listOf(10L, 20L, 30L), messages.map { it.id })
+        val queries = fakeRaw.queriesOfType<TdApi.GetChatHistory>()
+        assertEquals(listOf(50L, 30L, 10L), queries.map { it.fromMessageId })
+        assertEquals(listOf(10, 9, 7), queries.map { it.limit })
+    }
+
+    @Test
+    fun getChatMessagesStopsCleanlyOnEmptyOrDuplicateCursor() = runTest {
+        val fakeRaw = FakeTdRawClient()
+        val alice = tdUser(id = 301L, firstName = "Alice")
+        val client = createClient(fakeRaw = fakeRaw)
+        bringClientToReady(client = client, fakeRaw = fakeRaw, contacts = listOf(alice))
+
+        val chatId = 608L
+        fakeRaw.pushUpdate(TdApi.UpdateNewChat(tdChat(id = chatId, type = TdApi.ChatTypePrivate(chatId), title = "Alice")))
+
+        fakeRaw.registerHandler<TdApi.GetChatHistory> {
+            TdApi.Messages(0, emptyArray())
+        }
+        val emptyResult = client.getChatMessages(chatId = chatId, limit = 20, fromMessageId = 50L)
+        assertTrue(emptyResult.isEmpty())
+        assertEquals(listOf(50L), fakeRaw.queriesOfType<TdApi.GetChatHistory>().map { it.fromMessageId })
+
+        val msg50 = tdMessage(
+            id = 50L,
+            chatId = chatId,
+            senderUserId = 301L,
+            date = 1_700_000_500,
+            content = TdApi.MessageText(TdApi.FormattedText("Same cursor", emptyArray()), null, null),
+        )
+        val msg40 = tdMessage(
+            id = 40L,
+            chatId = chatId,
+            senderUserId = 301L,
+            date = 1_700_000_400,
+            content = TdApi.MessageText(TdApi.FormattedText("Repeated older", emptyArray()), null, null),
+        )
+        fakeRaw.registerHandler<TdApi.GetChatHistory> { query ->
+            when (query.fromMessageId) {
+                50L -> TdApi.Messages(1, arrayOf(msg50))
+                else -> TdApi.Messages(1, arrayOf(msg40))
+            }
+        }
+
+        val sameCursorResult = client.getChatMessages(chatId = chatId, limit = 20, fromMessageId = 50L)
+        assertEquals(listOf(50L), sameCursorResult.map { it.id })
+        assertEquals(2, fakeRaw.queriesOfType<TdApi.GetChatHistory>().size)
+
+        fakeRaw.registerHandler<TdApi.GetChatHistory> { query ->
+            when (query.fromMessageId) {
+                60L -> TdApi.Messages(1, arrayOf(msg40))
+                40L -> TdApi.Messages(1, arrayOf(msg40))
+                else -> TdApi.Messages(0, emptyArray())
+            }
+        }
+        val repeatedCursorResult = client.getChatMessages(chatId = chatId, limit = 20, fromMessageId = 60L)
+        assertEquals(listOf(40L), repeatedCursorResult.map { it.id })
+        assertEquals(listOf(50L, 50L, 60L, 40L), fakeRaw.queriesOfType<TdApi.GetChatHistory>().map { it.fromMessageId })
+    }
+
+    @Test
     fun getChatMessagesMapsMessageAnimatedEmojiWithAndWithoutStickerAsset() = runTest {
         val fakeRaw = FakeTdRawClient()
         val alice = tdUser(id = 301L, firstName = "Alice")

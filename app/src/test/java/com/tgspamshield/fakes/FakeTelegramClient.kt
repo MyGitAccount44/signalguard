@@ -156,6 +156,7 @@ class FakeTelegramClient(
 
     var onMutation: (suspend (String) -> Unit)? = null
     var getChatsGate: CompletableDeferred<Unit>? = null
+    var getOlderMessagesGate: CompletableDeferred<Unit>? = null
 
     private fun record(method: String, targetId: Long? = null) {
         callRecords.add(CallRecord(method = method, targetId = targetId))
@@ -282,15 +283,32 @@ class FakeTelegramClient(
             ?: 0L
     }
 
-    override suspend fun getChatMessages(chatId: Long, limit: Int): List<TelegramChatMessage> {
+    override suspend fun getChatMessages(
+        chatId: Long,
+        limit: Int,
+        fromMessageId: Long,
+    ): List<TelegramChatMessage> {
+        if (fromMessageId > 0L) {
+            getOlderMessagesGate?.await()
+        }
         record("getChatMessages", chatId)
-        return messagesByChat[chatId]
+        val sorted = messagesByChat[chatId]
             .orEmpty()
             .sortedWith(
                 compareBy<TelegramChatMessage> { it.timestampEpochMs }
                     .thenBy { it.id },
             )
-            .takeLast(limit)
+        val older = if (fromMessageId > 0L) {
+            val anchorIndex = sorted.indexOfFirst { it.id == fromMessageId }
+            if (anchorIndex >= 0) {
+                sorted.take(anchorIndex)
+            } else {
+                sorted.filter { it.id < fromMessageId }
+            }
+        } else {
+            sorted
+        }
+        return older.takeLast(limit)
     }
 
     override suspend fun sendTextMessage(
