@@ -45,6 +45,7 @@
 | M26: Hotfix `v0.9.1` — Vibrant Gradients on Incoming & Outgoing Bubbles + Carousel Order (`versionCode = 12`) | `milestone-26-gradient-all-bubbles` | PR Open | Pending Lead (`363/363` tests, `0` lint errors) | Pending |
 | M27: Inline Stickers (WebP/WebM/TGS) & Reaction Reactor Inspector (`v0.9.2`, `versionCode = 13`) | `milestone-27-stickers-reactors` | PR Open | Pending Lead (`374/374` tests, `0` lint errors) | Pending |
 | M28: Phase 8A — Animated Emoji, Older-Message Pagination & Real-Time Reactions/Online Status | `milestone-28-p8-engine-pagination` | PR Open | Pending Lead (`389/389` tests, `0` lint errors) | Pending |
+| M29: Phase 8B — Telegram Polish, Compact Bubbles, Auto-Scroll/Jump & Reactor Avatars (`v1.0.0`, `versionCode = 14`) | `milestone-29-p8-telegram-polish` | PR Open | Pending Lead (`403/403` tests, `0` lint errors) | Pending |
 
 ## Ticket Board
 | ID | GH Issue / PR | Milestone | Tier | Role | Summary | Status |
@@ -134,6 +135,13 @@
 | `T-2802` | `#290` / `PR #294` | M28 | `flash` | `dev_worker` | Infinite Scroll Older-Message Pagination (`fromMessageId` + `loadOlderMessages`) | DONE (Merged `PR #294`) |
 | `T-2803` | `#291` / `PR #295` | M28 | `flash` | `dev_worker` | Real-Time Reaction Sync (`UpdateMessageInteractionInfo`) + Recent Reactor Avatars + Online Green Dot (`UpdateUserStatus`) | DONE (Merged `PR #295`) |
 | `T-2804` | `#292` / `Pending` | M28 | `flash` | `qa_worker` | Mandatory QA, Audit & `docs/TICKETS.md` update (`389/389` tests, `0` lint errors, `assembleDebug`/`lintDebug` PASS, all invariants PASS) | DONE |
+| `T-2901` | `#297` / `PR #302` | M29 | `flash` | `dev_worker` | Auto-Scroll on Send + Tap Quoted Reply to Jump & Highlight | DONE (Merged `PR #302`) |
+| `T-2902` | `#298` / `PR #301` | M29 | `flash` | `dev_worker` | Mini Overlapping Reactor Avatars Inside Reaction Pills | DONE (Merged `PR #301`) |
+| `T-2903` | `#299` / `PR #303` | M29 | `flash` | `dev_worker` | Compact Telegram-Style Message Bubbles + `v1.0.0` Bump | DONE (Merged `PR #303`) |
+| `BUG-2901` | `#304` / `PR #305` | M29 | `flash_lite` | `dev_worker` | Fix smart cast on delegated `previousLastTimestampMs` | DONE (Merged `PR #305`) |
+| `BUG-2902` | `#306` / `PR #307` | M29 | `flash` | `dev_worker` | Fix `FakeTelegramClient` property names in `TelegramChatScreenTest` | DONE (Merged `PR #307`) |
+| `BUG-2903` | `#308` / `PR #309` | M29 | `flash` | `dev_worker` | Fix `pendingJumpMessageId` cancellation, bubble semantics, and scroll tests | DONE (Merged `PR #309`) |
+| `T-2904` | `#300` / `Pending` | M29 | `flash` | `qa_worker` | Mandatory QA & Audit (`403/403` tests, `0` lint errors, `assembleDebug`/`lintDebug` PASS, all invariants PASS) | DONE |
 
 ## Bug Tracker (`BUG-*` synced with GitHub Issues)
 | Bug ID | GH Issue | Milestone | Found By | Summary | Status |
@@ -159,3 +167,6 @@
 | `BUG-2401` | `#259` | M24 | `dev_worker` | `FakeIncomingSmsNotifier` in `SmsProcessorTest.kt` missing `override val activeThreadId` after `IncomingSmsNotifier` interface update | Closed (`PR #260`) |
 | `BUG-2501` | `—` | M25 | `qa_worker` (`T-2504`) | `@Composable fun Modifier.chatBubbleBackground` in `MessagingComponents.kt` triggered `ModifierDeclarationDetector` `NoClassDefFoundError: androidx/compose/lint/Names$Ui$Layout` crash in `:app:lintAnalyzeDebug`; refactored to `ChatBubbleBox` composable | Fixed in `T-2504` |
 | `BUG-2701` | `#283` | M27 | `qa_worker` (`T-2703`) | `TelegramChatScreenTest.downloadingOrUnavailableStickerShowsEmojiFallbackAndProgressIndicator` failed because non-clickable `media_sticker_*` merged into `ChatBubbleBox` semantics; fixed with `useUnmergedTree = true` | Closed (`PR #284`) |
+| `BUG-2901` | `#304` | M29 | `qa_worker` (`T-2904`) | Smart cast impossible on delegated `previousLastTimestampMs` in `SmsThreadScreen.kt:224` and `TelegramChatScreen.kt:335`; captured local `val` | Closed (`PR #305`) |
+| `BUG-2902` | `#306` | M29 | `qa_worker` (`T-2904`) | Unresolved `reactorsByMessage` and `lastReadOutboxByChat` in `TelegramChatScreenTest.kt`; updated to `addedReactionsByMessage` and `lastReadOutboxMessageIds` | Closed (`PR #307`) |
+| `BUG-2903` | `#308` | M29 | `qa_worker` (`T-2904`) | `pendingJumpMessageId` `LaunchedEffect` self-cancellation on jump, bubble semantics, and `50`-message `refresh()` cap in scroll tests | Closed (`PR #309`) |
