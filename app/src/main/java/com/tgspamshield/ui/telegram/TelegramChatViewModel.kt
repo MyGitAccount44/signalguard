@@ -70,6 +70,7 @@ data class TelegramChatUiState(
     val inspectingReactionFilterEmoji: String? = null,
     val reactors: List<TelegramMessageReactor> = emptyList(),
     val isLoadingReactors: Boolean = false,
+    val scrollToBottomNonce: Int = 0,
 )
 
 class TelegramChatViewModel(
@@ -533,6 +534,7 @@ class TelegramChatViewModel(
                             isLoadingInlineResults = false,
                             isSending = false,
                             errorMessage = null,
+                            scrollToBottomNonce = it.scrollToBottomNonce + 1,
                         )
                     }
                     refresh()
@@ -1142,6 +1144,7 @@ class TelegramChatViewModel(
                         isLoadingInlineResults = false,
                         isSending = false,
                         errorMessage = null,
+                        scrollToBottomNonce = state.scrollToBottomNonce + 1,
                     )
                 }
                 refresh()

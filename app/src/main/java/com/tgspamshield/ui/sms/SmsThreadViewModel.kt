@@ -27,6 +27,7 @@ data class SmsThreadUiState(
     val selectedMessageIds: Set<Long> = emptySet(),
     val actionMenuMessage: SmsMessageRecord? = null,
     val showForwardDialogForText: String? = null,
+    val scrollToBottomNonce: Int = 0,
 )
 
 class SmsThreadViewModel(
@@ -177,6 +178,11 @@ class SmsThreadViewModel(
                         draft = "",
                         isSending = false,
                         errorMessage = saveWarning,
+                        scrollToBottomNonce = if (updatedThreadId <= 0L) {
+                            it.scrollToBottomNonce + 1
+                        } else {
+                            it.scrollToBottomNonce
+                        },
                     )
                 }
 
@@ -185,7 +191,12 @@ class SmsThreadViewModel(
                     incomingSmsNotifier?.cancelThreadNotification(updatedThreadId)
                     val refreshed = smsStore.getMessagesForThread(updatedThreadId)
                         .sortedWith(compareBy<SmsMessageRecord> { it.dateEpochMs }.thenBy { it.id })
-                    _uiState.update { it.copy(messages = refreshed) }
+                    _uiState.update {
+                        it.copy(
+                            messages = refreshed,
+                            scrollToBottomNonce = it.scrollToBottomNonce + 1,
+                        )
+                    }
                 }
             } catch (e: CancellationException) {
                 throw e

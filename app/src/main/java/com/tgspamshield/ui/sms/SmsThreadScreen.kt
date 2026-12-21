@@ -61,6 +61,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -196,9 +197,53 @@ fun SmsThreadContent(
     val clipboardManager = LocalClipboardManager.current
     val appearance = LocalChatAppearance.current
 
-    LaunchedEffect(uiState.messages.size) {
-        if (uiState.messages.isNotEmpty()) {
-            listState.animateScrollToItem(uiState.messages.lastIndex)
+    var hasInitialScrolled by remember { mutableStateOf(false) }
+    var previousLastMessageId by remember { mutableStateOf<Long?>(null) }
+    var previousLastTimestampMs by remember { mutableStateOf<Long?>(null) }
+    var previousMessageCount by remember { mutableStateOf(0) }
+    val currentUiState by rememberUpdatedState(uiState)
+
+    LaunchedEffect(uiState.messages) {
+        val messages = uiState.messages
+        if (messages.isEmpty()) {
+            previousLastMessageId = null
+            previousLastTimestampMs = null
+            previousMessageCount = 0
+            return@LaunchedEffect
+        }
+        val lastMessage = messages.last()
+        val lastId = lastMessage.id
+        val count = messages.size
+        if (!hasInitialScrolled) {
+            listState.scrollToItem(messages.lastIndex)
+            hasInitialScrolled = true
+        } else {
+            val prevLastId = previousLastMessageId
+            val isNewMessageAppended = prevLastId != null &&
+                lastId != prevLastId &&
+                count >= previousMessageCount &&
+                (previousLastTimestampMs == null || lastMessage.dateEpochMs >= previousLastTimestampMs)
+            if (isNewMessageAppended) {
+                val layoutInfo = listState.layoutInfo
+                val totalItems = layoutInfo.totalItemsCount
+                val lastVisibleItemIndex = layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: -1
+                val isNearBottom = totalItems == 0 || lastVisibleItemIndex >= totalItems - 3
+                if (isNearBottom) {
+                    listState.animateScrollToItem(messages.lastIndex)
+                }
+            }
+        }
+        previousLastMessageId = lastId
+        previousLastTimestampMs = lastMessage.dateEpochMs
+        previousMessageCount = count
+    }
+
+    LaunchedEffect(uiState.scrollToBottomNonce) {
+        if (uiState.scrollToBottomNonce > 0) {
+            val messages = currentUiState.messages
+            if (messages.isNotEmpty()) {
+                listState.animateScrollToItem(messages.lastIndex)
+            }
         }
     }
 
@@ -427,7 +472,9 @@ fun SmsThreadContent(
                         val zoneId = ZoneId.systemDefault()
                         LazyColumn(
                             state = listState,
-                            modifier = Modifier.fillMaxSize(),
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .testTag("sms_thread_message_list"),
                             contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
                             verticalArrangement = Arrangement.spacedBy(0.dp),
                         ) {
