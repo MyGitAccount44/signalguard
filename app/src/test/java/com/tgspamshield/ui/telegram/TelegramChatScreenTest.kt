@@ -2908,12 +2908,12 @@ class TelegramChatScreenTest {
             }
         }
 
-        composeRule.onNodeWithTag("media_sticker_1").assertIsDisplayed()
+        composeRule.onNodeWithTag("media_sticker_1", useUnmergedTree = true).assertIsDisplayed()
         composeRule.onNodeWithText("🦊").assertIsDisplayed()
         composeRule.onNodeWithTag("media_sticker_loading_1", useUnmergedTree = true).assertIsDisplayed()
         assertEquals(0, composeRule.onAllNodesWithTag("media_card_1").fetchSemanticsNodes().size)
 
-        composeRule.onNodeWithTag("media_sticker_2").assertIsDisplayed()
+        composeRule.onNodeWithTag("media_sticker_2", useUnmergedTree = true).assertIsDisplayed()
         composeRule.onNodeWithText("🎭").assertIsDisplayed()
         composeRule.onNodeWithTag("media_sticker_loading_2", useUnmergedTree = true).assertIsDisplayed()
         assertEquals(0, composeRule.onAllNodesWithTag("media_card_2").fetchSemanticsNodes().size)
