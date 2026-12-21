@@ -37,6 +37,7 @@ import com.tgspamshield.domain.messaging.TelegramMediaKind
 import com.tgspamshield.domain.messaging.TelegramMessageReactor
 import com.tgspamshield.domain.messaging.TelegramReactionCount
 import com.tgspamshield.domain.messaging.TelegramReactionUpdate
+import com.tgspamshield.domain.messaging.TelegramReplyPreview
 import com.tgspamshield.domain.messaging.TelegramStickerFormat
 import com.tgspamshield.domain.model.AppColorTheme
 import com.tgspamshield.domain.model.ShieldSettings
@@ -3400,5 +3401,704 @@ class TelegramChatScreenTest {
         composeRule.onAllNodesWithTag("online_indicator", useUnmergedTree = true).assertCountEquals(0)
         composeRule.onNodeWithText("Direct Message").assertIsDisplayed()
         composeRule.onAllNodesWithText("Online").assertCountEquals(0)
+    }
+
+    @Test
+    fun sendingTextPhotoAndInlineResultIncrementsScrollToBottomNonceAndScrollsToBottomFromTop() {
+        val tempFile = createTempPngFile()
+        try {
+            val chatId = 701L
+            val fakeClient = FakeTelegramClient().apply {
+                inlineResultsByBot["gif"] = listOf(
+                    TelegramInlineResult(
+                        queryId = 4201L,
+                        id = "cat_gif_1",
+                        type = "article",
+                        title = "Happy Cat",
+                        description = "Cat gif result",
+                    ),
+                )
+                messagesByChat[chatId] = (1L..35L).map { id ->
+                    TelegramChatMessage(
+                        id = id,
+                        chatId = chatId,
+                        senderName = "Alice TG",
+                        senderUserId = 9001L,
+                        text = "Scroll history $id",
+                        timestampEpochMs = 1_735_000_000_000L + id * 1_000L,
+                        isOutgoing = id % 2L == 0L,
+                    )
+                }.toMutableList()
+            }
+            val viewModel = TelegramChatViewModel(
+                telegramClient = fakeClient,
+                chatId = chatId,
+                title = "Alice TG",
+                kind = TelegramChatKind.PRIVATE,
+                peerUserId = 9001L,
+            )
+
+            composeRule.setContent {
+                TgSpamShieldTheme {
+                    TelegramChatRoute(
+                        viewModel = viewModel,
+                        onBack = {},
+                    )
+                }
+            }
+
+            composeRule.waitUntil(timeoutMillis = 5_000) {
+                viewModel.uiState.value.messages.size == 35
+            }
+            assertEquals(0, viewModel.uiState.value.scrollToBottomNonce)
+            composeRule.onNodeWithText("Scroll history 35").assertIsDisplayed()
+
+            // 1. Scroll to top, send text -> scrollToBottomNonce increments & scrolls to bottom
+            composeRule.onNodeWithTag("tg_chat_message_list").performScrollToIndex(0)
+            composeRule.onNodeWithText("Scroll history 1").assertIsDisplayed()
+            assertEquals(0, composeRule.onAllNodesWithText("Scroll history 35").fetchSemanticsNodes().size)
+
+            composeRule.onNodeWithTag("input_tg_message").performTextInput("Hello from top")
+            composeRule.onNodeWithTag("btn_tg_send").assertIsEnabled().performClick()
+
+            composeRule.waitUntil(timeoutMillis = 5_000) {
+                viewModel.uiState.value.scrollToBottomNonce == 1 &&
+                    composeRule.onAllNodesWithText("Hello from top").fetchSemanticsNodes().isNotEmpty()
+            }
+            composeRule.onNodeWithText("Hello from top").assertIsDisplayed()
+            assertEquals(0, composeRule.onAllNodesWithText("Scroll history 1").fetchSemanticsNodes().size)
+
+            // 2. Scroll to top, send photo -> scrollToBottomNonce increments & scrolls to bottom
+            composeRule.onNodeWithTag("tg_chat_message_list").performScrollToIndex(0)
+            composeRule.onNodeWithText("Scroll history 1").assertIsDisplayed()
+
+            composeRule.runOnUiThread {
+                viewModel.attachPhoto(tempFile.absolutePath)
+            }
+            composeRule.onNodeWithTag("input_tg_message").performTextInput("Photo from top")
+            composeRule.onNodeWithTag("btn_tg_send").performClick()
+
+            composeRule.waitUntil(timeoutMillis = 5_000) {
+                viewModel.uiState.value.scrollToBottomNonce == 2 &&
+                    composeRule.onAllNodesWithText("Photo from top").fetchSemanticsNodes().isNotEmpty()
+            }
+            composeRule.onNodeWithText("Photo from top").assertIsDisplayed()
+            assertEquals(0, composeRule.onAllNodesWithText("Scroll history 1").fetchSemanticsNodes().size)
+
+            // 3. Scroll to top, send inline result -> scrollToBottomNonce increments & scrolls to bottom
+            composeRule.onNodeWithTag("tg_chat_message_list").performScrollToIndex(0)
+            composeRule.onNodeWithText("Scroll history 1").assertIsDisplayed()
+
+            composeRule.onNodeWithTag("input_tg_message").performTextInput("@gif cat")
+            composeRule.runOnIdle {
+                ShadowLooper.idleMainLooper(400, TimeUnit.MILLISECONDS)
+            }
+            composeRule.waitUntil(timeoutMillis = 5_000) {
+                composeRule.onAllNodesWithTag("inline_result_cat_gif_1").fetchSemanticsNodes().isNotEmpty()
+            }
+            composeRule.onNodeWithTag("inline_result_cat_gif_1").performClick()
+
+            composeRule.waitUntil(timeoutMillis = 5_000) {
+                viewModel.uiState.value.scrollToBottomNonce == 3 &&
+                    composeRule.onAllNodesWithText("[Inline result cat_gif_1]").fetchSemanticsNodes().isNotEmpty()
+            }
+            composeRule.onNodeWithText("[Inline result cat_gif_1]").assertIsDisplayed()
+            assertEquals(0, composeRule.onAllNodesWithText("Scroll history 1").fetchSemanticsNodes().size)
+        } finally {
+            tempFile.delete()
+        }
+    }
+
+    @Test
+    fun newIncomingMessageAutoScrollsOnlyWhenNearBottomAndNotWhenScrolledUp() {
+        val chatId = 701L
+        val fakeClient = FakeTelegramClient().apply {
+            messagesByChat[chatId] = (1L..35L).map { id ->
+                TelegramChatMessage(
+                    id = id,
+                    chatId = chatId,
+                    senderName = "Alice TG",
+                    senderUserId = 9001L,
+                    text = "Thread message $id",
+                    timestampEpochMs = 1_735_000_000_000L + id * 1_000L,
+                    isOutgoing = false,
+                )
+            }.toMutableList()
+        }
+        val viewModel = TelegramChatViewModel(
+            telegramClient = fakeClient,
+            chatId = chatId,
+            title = "Alice TG",
+            kind = TelegramChatKind.PRIVATE,
+            peerUserId = 9001L,
+        )
+
+        composeRule.setContent {
+            TgSpamShieldTheme {
+                TelegramChatRoute(
+                    viewModel = viewModel,
+                    onBack = {},
+                )
+            }
+        }
+
+        composeRule.waitUntil(timeoutMillis = 5_000) {
+            viewModel.uiState.value.messages.size == 35
+        }
+
+        // Scroll up to top -> new incoming message must NOT yank user back to bottom
+        composeRule.onNodeWithTag("tg_chat_message_list").performScrollToIndex(0)
+        composeRule.onNodeWithText("Thread message 1").assertIsDisplayed()
+
+        fakeClient.messagesByChat[chatId]?.add(
+            TelegramChatMessage(
+                id = 36L,
+                chatId = chatId,
+                senderName = "Alice TG",
+                senderUserId = 9001L,
+                text = "Incoming while scrolled up",
+                timestampEpochMs = 1_735_000_036_000L,
+                isOutgoing = false,
+            ),
+        )
+        composeRule.runOnUiThread {
+            viewModel.refresh()
+        }
+        composeRule.waitUntil(timeoutMillis = 5_000) {
+            viewModel.uiState.value.messages.size == 36
+        }
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText("Thread message 1").assertIsDisplayed()
+        assertEquals(0, composeRule.onAllNodesWithText("Incoming while scrolled up").fetchSemanticsNodes().size)
+
+        // Scroll near bottom -> next incoming message MUST auto-scroll into view
+        composeRule.onNodeWithTag("tg_chat_message_list").performScrollToIndex(35)
+        composeRule.onNodeWithText("Incoming while scrolled up").assertIsDisplayed()
+
+        fakeClient.messagesByChat[chatId]?.add(
+            TelegramChatMessage(
+                id = 37L,
+                chatId = chatId,
+                senderName = "Alice TG",
+                senderUserId = 9001L,
+                text = "Incoming near bottom",
+                timestampEpochMs = 1_735_000_037_000L,
+                isOutgoing = false,
+            ),
+        )
+        composeRule.runOnUiThread {
+            viewModel.refresh()
+        }
+        composeRule.waitUntil(timeoutMillis = 5_000) {
+            composeRule.onAllNodesWithText("Incoming near bottom").fetchSemanticsNodes().isNotEmpty()
+        }
+        composeRule.onNodeWithText("Incoming near bottom").assertIsDisplayed()
+    }
+
+    @Test
+    fun tappingQuotedReplyBannerJumpsToLoadedTargetAndHighlightsBriefly() {
+        val chatId = 701L
+        val messages = (1L..50L).map { id ->
+            if (id == 50L) {
+                TelegramChatMessage(
+                    id = id,
+                    chatId = chatId,
+                    senderName = "Test User",
+                    senderUserId = 1001L,
+                    text = "Replying back to #2",
+                    timestampEpochMs = 1_735_000_000_000L + id * 1_000L,
+                    isOutgoing = true,
+                    replyToMessageId = 2L,
+                    replyPreview = TelegramReplyPreview(
+                        messageId = 2L,
+                        senderName = "Alice TG",
+                        snippet = "Target quote message #2",
+                    ),
+                )
+            } else {
+                TelegramChatMessage(
+                    id = id,
+                    chatId = chatId,
+                    senderName = "Alice TG",
+                    senderUserId = 9001L,
+                    text = if (id == 2L) "Target quote message #2" else "Chat message $id",
+                    timestampEpochMs = 1_735_000_000_000L + id * 1_000L,
+                    isOutgoing = false,
+                )
+            }
+        }
+        val fakeClient = FakeTelegramClient().apply {
+            messagesByChat[chatId] = messages.toMutableList()
+        }
+        val viewModel = TelegramChatViewModel(
+            telegramClient = fakeClient,
+            chatId = chatId,
+            title = "Alice TG",
+            kind = TelegramChatKind.PRIVATE,
+            peerUserId = 9001L,
+        )
+
+        composeRule.setContent {
+            TgSpamShieldTheme {
+                TelegramChatRoute(
+                    viewModel = viewModel,
+                    onBack = {},
+                )
+            }
+        }
+
+        composeRule.waitUntil(timeoutMillis = 5_000) {
+            viewModel.uiState.value.messages.size == 50
+        }
+        composeRule.onNodeWithText("Replying back to #2").assertIsDisplayed()
+        assertEquals(0, composeRule.onAllNodesWithTag("tg_message_2").fetchSemanticsNodes().size)
+
+        composeRule.onNodeWithTag("reply_quote_50").performClick()
+
+        composeRule.waitUntil(timeoutMillis = 5_000) {
+            composeRule.onAllNodesWithTag("highlighted_message_2", useUnmergedTree = true)
+                .fetchSemanticsNodes().isNotEmpty()
+        }
+        composeRule.onNodeWithTag("tg_message_2").assertIsDisplayed()
+        composeRule.onNodeWithTag("highlighted_message_2", useUnmergedTree = true).assertIsDisplayed()
+
+        // Highlight automatically clears after ~1500ms
+        composeRule.mainClock.advanceTimeBy(1600L)
+        composeRule.waitForIdle()
+        composeRule.onAllNodesWithTag("highlighted_message_2", useUnmergedTree = true).assertCountEquals(0)
+    }
+
+    @Test
+    fun tappingQuotedReplyBannerLoadsOlderMessagesWhenTargetNotLoadedAndJumps() {
+        val chatId = 701L
+        val messages = (1L..60L).map { id ->
+            if (id == 60L) {
+                TelegramChatMessage(
+                    id = id,
+                    chatId = chatId,
+                    senderName = "Test User",
+                    senderUserId = 1001L,
+                    text = "Quoting older message #3",
+                    timestampEpochMs = 1_735_000_000_000L + id * 1_000L,
+                    isOutgoing = true,
+                    replyToMessageId = 3L,
+                    replyPreview = TelegramReplyPreview(
+                        messageId = 3L,
+                        senderName = "Alice TG",
+                        snippet = "Older target #3",
+                    ),
+                )
+            } else {
+                TelegramChatMessage(
+                    id = id,
+                    chatId = chatId,
+                    senderName = "Alice TG",
+                    senderUserId = 9001L,
+                    text = if (id == 3L) "Older target #3" else "History msg $id",
+                    timestampEpochMs = 1_735_000_000_000L + id * 1_000L,
+                    isOutgoing = false,
+                )
+            }
+        }
+        val fakeClient = FakeTelegramClient().apply {
+            messagesByChat[chatId] = messages.toMutableList()
+        }
+        val viewModel = TelegramChatViewModel(
+            telegramClient = fakeClient,
+            chatId = chatId,
+            title = "Alice TG",
+            kind = TelegramChatKind.PRIVATE,
+            peerUserId = 9001L,
+        )
+
+        composeRule.setContent {
+            TgSpamShieldTheme {
+                TelegramChatRoute(
+                    viewModel = viewModel,
+                    onBack = {},
+                )
+            }
+        }
+
+        composeRule.waitUntil(timeoutMillis = 5_000) {
+            viewModel.uiState.value.messages.size == 50
+        }
+        assertTrue(viewModel.uiState.value.messages.none { it.id == 3L })
+        assertTrue(viewModel.uiState.value.hasMoreOlderMessages)
+
+        composeRule.onNodeWithTag("reply_quote_60").performClick()
+
+        composeRule.waitUntil(timeoutMillis = 5_000) {
+            viewModel.uiState.value.messages.any { it.id == 3L } &&
+                composeRule.onAllNodesWithTag("highlighted_message_3", useUnmergedTree = true)
+                    .fetchSemanticsNodes().isNotEmpty()
+        }
+        composeRule.onNodeWithTag("tg_message_3").assertIsDisplayed()
+        composeRule.onNodeWithText("Older target #3").assertIsDisplayed()
+        composeRule.onNodeWithTag("highlighted_message_3", useUnmergedTree = true).assertIsDisplayed()
+    }
+
+    @Test
+    fun computeTelegramMessageLazyIndexAccountsForLoadingOlderHeader() {
+        val messages = (1L..3L).map { id ->
+            TelegramChatMessage(
+                id = id,
+                chatId = 701L,
+                senderName = "Alice TG",
+                senderUserId = 9001L,
+                text = "Msg $id",
+                timestampEpochMs = id * 1_000L,
+                isOutgoing = false,
+            )
+        }
+        assertEquals(1, computeTelegramMessageLazyIndex(messages, targetMessageId = 2L, isLoadingOlder = false))
+        assertEquals(2, computeTelegramMessageLazyIndex(messages, targetMessageId = 2L, isLoadingOlder = true))
+        assertNull(computeTelegramMessageLazyIndex(messages, targetMessageId = 999L, isLoadingOlder = false))
+    }
+
+    @Test
+    fun reactionPillRendersMiniReactorAvatarsInsteadOfCountWhenAtMostThreeWithAvatars() {
+        val avatar1 = createTempPngFile()
+        val avatar2 = createTempPngFile()
+        try {
+            val chatId = -100600L
+            val msgId = 10L
+            val fakeClient = FakeTelegramClient().apply {
+                messagesByChat[chatId] = mutableListOf(
+                    TelegramChatMessage(
+                        id = msgId,
+                        chatId = chatId,
+                        senderName = "Alice TG",
+                        senderUserId = 201L,
+                        text = "Shipped!",
+                        timestampEpochMs = 1_735_000_100_000L,
+                        isOutgoing = false,
+                        reactions = listOf(
+                            TelegramReactionCount(
+                                emoji = "👍",
+                                count = 3,
+                                isChosen = true,
+                                recentReactorAvatarPaths = listOf(
+                                    avatar1.absolutePath,
+                                    avatar2.absolutePath,
+                                    "/nonexistent/fallback_avatar.png",
+                                    avatar1.absolutePath,
+                                ),
+                            ),
+                            TelegramReactionCount(
+                                emoji = "🎉",
+                                count = 1,
+                                isChosen = false,
+                                recentReactorAvatarPaths = listOf(avatar1.absolutePath),
+                            ),
+                        ),
+                    ),
+                )
+            }
+            val viewModel = TelegramChatViewModel(
+                telegramClient = fakeClient,
+                chatId = chatId,
+                title = "Release Group",
+                kind = TelegramChatKind.SUPERGROUP,
+                peerUserId = null,
+            )
+
+            composeRule.setContent {
+                TgSpamShieldTheme {
+                    TelegramChatRoute(
+                        viewModel = viewModel,
+                        onBack = {},
+                    )
+                }
+            }
+
+            composeRule.onNodeWithTag("reaction_pill_${msgId}_👍").assertIsDisplayed()
+            composeRule.onNodeWithTag("reaction_avatar_${msgId}_👍_0", useUnmergedTree = true).assertIsDisplayed()
+            composeRule.onNodeWithTag("reaction_avatar_${msgId}_👍_1", useUnmergedTree = true).assertIsDisplayed()
+            composeRule.onNodeWithTag("reaction_avatar_${msgId}_👍_2", useUnmergedTree = true).assertIsDisplayed()
+            composeRule.onAllNodesWithTag("reaction_avatar_${msgId}_👍_3", useUnmergedTree = true).assertCountEquals(0)
+            composeRule.onNodeWithText("👍", useUnmergedTree = true).assertIsDisplayed()
+            composeRule.onAllNodesWithText("👍 3", useUnmergedTree = true).assertCountEquals(0)
+            composeRule.onAllNodesWithText("👍 3").assertCountEquals(0)
+
+            composeRule.onNodeWithTag("reaction_pill_${msgId}_🎉").assertIsDisplayed()
+            composeRule.onNodeWithTag("reaction_avatar_${msgId}_🎉_0", useUnmergedTree = true).assertIsDisplayed()
+            composeRule.onNodeWithText("🎉", useUnmergedTree = true).assertIsDisplayed()
+            composeRule.onAllNodesWithText("🎉 1", useUnmergedTree = true).assertCountEquals(0)
+            composeRule.onAllNodesWithText("🎉 1").assertCountEquals(0)
+
+            composeRule.onNodeWithTag("reaction_pill_${msgId}_🎉").performClick()
+            assertTrue(
+                fakeClient.toggledReactions.contains(
+                    FakeTelegramClient.ToggledReactionRecord(
+                        chatId = chatId,
+                        messageId = msgId,
+                        emoji = "🎉",
+                        currentlyChosen = false,
+                    ),
+                ),
+            )
+        } finally {
+            avatar1.delete()
+            avatar2.delete()
+        }
+    }
+
+    @Test
+    fun reactionPillFallsBackToNumericCountWhenCountExceedsThreeOrAvatarsEmpty() {
+        val avatar1 = createTempPngFile()
+        try {
+            val chatId = -100601L
+            val msgId = 11L
+            val fakeClient = FakeTelegramClient().apply {
+                messagesByChat[chatId] = mutableListOf(
+                    TelegramChatMessage(
+                        id = msgId,
+                        chatId = chatId,
+                        senderName = "Bob TG",
+                        senderUserId = 202L,
+                        text = "Big thread",
+                        timestampEpochMs = 1_735_000_200_000L,
+                        isOutgoing = false,
+                        reactions = listOf(
+                            TelegramReactionCount(
+                                emoji = "🔥",
+                                count = 4,
+                                isChosen = false,
+                                recentReactorAvatarPaths = listOf(avatar1.absolutePath),
+                            ),
+                            TelegramReactionCount(
+                                emoji = "❤",
+                                count = 2,
+                                isChosen = true,
+                                recentReactorAvatarPaths = emptyList(),
+                            ),
+                        ),
+                    ),
+                )
+            }
+            val viewModel = TelegramChatViewModel(
+                telegramClient = fakeClient,
+                chatId = chatId,
+                title = "Release Group",
+                kind = TelegramChatKind.SUPERGROUP,
+                peerUserId = null,
+            )
+
+            composeRule.setContent {
+                TgSpamShieldTheme {
+                    TelegramChatRoute(
+                        viewModel = viewModel,
+                        onBack = {},
+                    )
+                }
+            }
+
+            composeRule.onNodeWithTag("reaction_pill_${msgId}_🔥").assertIsDisplayed()
+            composeRule.onNodeWithText("🔥 4").assertIsDisplayed()
+            composeRule.onAllNodesWithTag("reaction_avatar_${msgId}_🔥_0", useUnmergedTree = true).assertCountEquals(0)
+
+            composeRule.onNodeWithTag("reaction_pill_${msgId}_❤").assertIsDisplayed()
+            composeRule.onNodeWithText("❤ 2").assertIsDisplayed()
+            composeRule.onAllNodesWithTag("reaction_avatar_${msgId}_❤_0", useUnmergedTree = true).assertCountEquals(0)
+        } finally {
+            avatar1.delete()
+        }
+    }
+
+    @Test
+    fun tuckedReactionsRenderInsideBubbleBottomAndRemainClickableAndLongClickable() {
+        val avatar1 = createTempPngFile()
+        try {
+            val chatId = -100700L
+            val singleReactionMsgId = 10L
+            val multiReactionMsgId = 11L
+            val fakeClient = FakeTelegramClient().apply {
+                messagesByChat[chatId] = mutableListOf(
+                    TelegramChatMessage(
+                        id = singleReactionMsgId,
+                        chatId = chatId,
+                        senderName = "Alice TG",
+                        senderUserId = 201L,
+                        text = "Got em",
+                        timestampEpochMs = 1_735_000_100_000L,
+                        isOutgoing = false,
+                        reactions = listOf(
+                            TelegramReactionCount(
+                                emoji = "👍",
+                                count = 1,
+                                isChosen = false,
+                                recentReactorAvatarPaths = listOf(avatar1.absolutePath),
+                            ),
+                        ),
+                    ),
+                    TelegramChatMessage(
+                        id = multiReactionMsgId,
+                        chatId = chatId,
+                        senderName = "Me",
+                        senderUserId = 1001L,
+                        text = "Multi reaction message",
+                        timestampEpochMs = 1_735_000_200_000L,
+                        isOutgoing = true,
+                        reactions = listOf(
+                            TelegramReactionCount(
+                                emoji = "🔥",
+                                count = 2,
+                                isChosen = false,
+                            ),
+                            TelegramReactionCount(
+                                emoji = "❤",
+                                count = 3,
+                                isChosen = true,
+                            ),
+                        ),
+                    ),
+                )
+                addedReactionsByMessage[chatId to singleReactionMsgId] = listOf(
+                    TelegramMessageReactor(
+                        userId = 201L,
+                        displayName = "Alice TG",
+                        username = "alice_tg",
+                        emoji = "👍",
+                        reactedAtEpochSec = 300L,
+                    ),
+                )
+            }
+            val viewModel = TelegramChatViewModel(
+                telegramClient = fakeClient,
+                chatId = chatId,
+                title = "Release Group",
+                kind = TelegramChatKind.SUPERGROUP,
+                peerUserId = null,
+            )
+
+            composeRule.setContent {
+                TgSpamShieldTheme {
+                    TelegramChatRoute(
+                        viewModel = viewModel,
+                        onBack = {},
+                    )
+                }
+            }
+
+            val singleBubbleBounds = composeRule
+                .onNodeWithTag("tg_bubble_$singleReactionMsgId", useUnmergedTree = true)
+                .fetchSemanticsNode()
+                .boundsInRoot
+            val singlePillBounds = composeRule
+                .onNodeWithTag("reaction_pill_${singleReactionMsgId}_👍", useUnmergedTree = true)
+                .fetchSemanticsNode()
+                .boundsInRoot
+            assertTrue(singlePillBounds.left >= singleBubbleBounds.left)
+            assertTrue(singlePillBounds.right <= singleBubbleBounds.right)
+            assertTrue(singlePillBounds.top >= singleBubbleBounds.top)
+            assertTrue(singlePillBounds.bottom <= singleBubbleBounds.bottom)
+            composeRule.onNodeWithTag("reaction_avatar_${singleReactionMsgId}_👍_0", useUnmergedTree = true)
+                .assertIsDisplayed()
+
+            val multiBubbleBounds = composeRule
+                .onNodeWithTag("tg_bubble_$multiReactionMsgId", useUnmergedTree = true)
+                .fetchSemanticsNode()
+                .boundsInRoot
+            val firePillBounds = composeRule
+                .onNodeWithTag("reaction_pill_${multiReactionMsgId}_🔥", useUnmergedTree = true)
+                .fetchSemanticsNode()
+                .boundsInRoot
+            val heartPillBounds = composeRule
+                .onNodeWithTag("reaction_pill_${multiReactionMsgId}_❤", useUnmergedTree = true)
+                .fetchSemanticsNode()
+                .boundsInRoot
+            assertTrue(firePillBounds.top >= multiBubbleBounds.top)
+            assertTrue(firePillBounds.bottom <= multiBubbleBounds.bottom)
+            assertTrue(heartPillBounds.top >= multiBubbleBounds.top)
+            assertTrue(heartPillBounds.bottom <= multiBubbleBounds.bottom)
+
+            composeRule.onNodeWithTag("reaction_pill_${singleReactionMsgId}_👍")
+                .performTouchInput { longClick() }
+            composeRule.waitUntil(timeoutMillis = 5_000) {
+                composeRule.onAllNodesWithTag("reactor_row_201_👍")
+                    .fetchSemanticsNodes().isNotEmpty()
+            }
+            composeRule.onNodeWithTag("btn_close_reaction_inspector").performClick()
+
+            composeRule.onNodeWithTag("reaction_pill_${singleReactionMsgId}_👍").performClick()
+            assertTrue(
+                fakeClient.toggledReactions.contains(
+                    FakeTelegramClient.ToggledReactionRecord(
+                        chatId = chatId,
+                        messageId = singleReactionMsgId,
+                        emoji = "👍",
+                        currentlyChosen = false,
+                    ),
+                ),
+            )
+        } finally {
+            avatar1.delete()
+        }
+    }
+
+    @Test
+    fun plainTextBubbleUsesInlineTimestampForShortTextAndStackedForMultiline() {
+        val chatId = 701L
+        val fakeClient = FakeTelegramClient().apply {
+            lastReadOutboxMessageIds[chatId] = 2L
+            messagesByChat[chatId] = mutableListOf(
+                TelegramChatMessage(
+                    id = 1L,
+                    chatId = chatId,
+                    senderName = "Me",
+                    senderUserId = 1001L,
+                    text = "Got em",
+                    timestampEpochMs = 1_735_000_100_000L,
+                    isOutgoing = true,
+                ),
+                TelegramChatMessage(
+                    id = 2L,
+                    chatId = chatId,
+                    senderName = "Me",
+                    senderUserId = 1001L,
+                    text = "Line one\nLine two",
+                    timestampEpochMs = 1_735_000_200_000L,
+                    isOutgoing = true,
+                ),
+            )
+        }
+        val viewModel = TelegramChatViewModel(
+            telegramClient = fakeClient,
+            chatId = chatId,
+            title = "Alice TG",
+            kind = TelegramChatKind.PRIVATE,
+            peerUserId = 9001L,
+        )
+
+        composeRule.setContent {
+            TgSpamShieldTheme {
+                TelegramChatRoute(
+                    viewModel = viewModel,
+                    onBack = {},
+                )
+            }
+        }
+
+        val shortTextBounds = composeRule
+            .onNodeWithText("Got em", useUnmergedTree = true)
+            .fetchSemanticsNode()
+            .boundsInRoot
+        val shortReceiptBounds = composeRule
+            .onNodeWithTag("receipt_read_1", useUnmergedTree = true)
+            .fetchSemanticsNode()
+            .boundsInRoot
+        assertTrue(shortReceiptBounds.left >= shortTextBounds.right)
+        assertTrue(shortReceiptBounds.top < shortTextBounds.bottom)
+
+        val multiTextBounds = composeRule
+            .onNodeWithText("Line one\nLine two", useUnmergedTree = true)
+            .fetchSemanticsNode()
+            .boundsInRoot
+        val multiReceiptBounds = composeRule
+            .onNodeWithTag("receipt_read_2", useUnmergedTree = true)
+            .fetchSemanticsNode()
+            .boundsInRoot
+        assertTrue(multiReceiptBounds.top >= multiTextBounds.bottom)
     }
 }

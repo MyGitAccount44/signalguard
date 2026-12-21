@@ -21,7 +21,6 @@ import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.consumeWindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
@@ -61,6 +60,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -84,13 +84,13 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.tgspamshield.domain.sms.SmsMessageRecord
 import com.tgspamshield.sms.DefaultSmsRoleHelper
+import com.tgspamshield.ui.common.ChatBubbleBox
 import com.tgspamshield.ui.common.ChatDateDivider
 import com.tgspamshield.ui.common.ChatWallpaperBackground
+import com.tgspamshield.ui.common.CompactMessageTextWithMeta
 import com.tgspamshield.ui.common.ConversationAvatar
 import com.tgspamshield.ui.common.FloatingComposerBar
-import com.tgspamshield.ui.common.LinkifiedMessageText
 import com.tgspamshield.ui.common.MessageDeliveryStatusIcon
-import com.tgspamshield.ui.common.ChatBubbleBox
 import com.tgspamshield.ui.common.formatChatDateDivider
 import com.tgspamshield.ui.common.modernBubbleShape
 import com.tgspamshield.ui.theme.LocalChatAppearance
@@ -196,9 +196,54 @@ fun SmsThreadContent(
     val clipboardManager = LocalClipboardManager.current
     val appearance = LocalChatAppearance.current
 
-    LaunchedEffect(uiState.messages.size) {
-        if (uiState.messages.isNotEmpty()) {
-            listState.animateScrollToItem(uiState.messages.lastIndex)
+    var hasInitialScrolled by remember { mutableStateOf(false) }
+    var previousLastMessageId by remember { mutableStateOf<Long?>(null) }
+    var previousLastTimestampMs by remember { mutableStateOf<Long?>(null) }
+    var previousMessageCount by remember { mutableStateOf(0) }
+    val currentUiState by rememberUpdatedState(uiState)
+
+    LaunchedEffect(uiState.messages) {
+        val messages = uiState.messages
+        if (messages.isEmpty()) {
+            previousLastMessageId = null
+            previousLastTimestampMs = null
+            previousMessageCount = 0
+            return@LaunchedEffect
+        }
+        val lastMessage = messages.last()
+        val lastId = lastMessage.id
+        val count = messages.size
+        if (!hasInitialScrolled) {
+            listState.scrollToItem(messages.lastIndex)
+            hasInitialScrolled = true
+        } else {
+            val prevLastId = previousLastMessageId
+            val prevLastTimestampMs = previousLastTimestampMs
+            val isNewMessageAppended = prevLastId != null &&
+                lastId != prevLastId &&
+                count >= previousMessageCount &&
+                (prevLastTimestampMs == null || lastMessage.dateEpochMs >= prevLastTimestampMs)
+            if (isNewMessageAppended) {
+                val layoutInfo = listState.layoutInfo
+                val totalItems = layoutInfo.totalItemsCount
+                val lastVisibleItemIndex = layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: -1
+                val isNearBottom = totalItems == 0 || lastVisibleItemIndex >= totalItems - 3
+                if (isNearBottom) {
+                    listState.animateScrollToItem(messages.lastIndex)
+                }
+            }
+        }
+        previousLastMessageId = lastId
+        previousLastTimestampMs = lastMessage.dateEpochMs
+        previousMessageCount = count
+    }
+
+    LaunchedEffect(uiState.scrollToBottomNonce) {
+        if (uiState.scrollToBottomNonce > 0) {
+            val messages = currentUiState.messages
+            if (messages.isNotEmpty()) {
+                listState.animateScrollToItem(messages.lastIndex)
+            }
         }
     }
 
@@ -427,7 +472,9 @@ fun SmsThreadContent(
                         val zoneId = ZoneId.systemDefault()
                         LazyColumn(
                             state = listState,
-                            modifier = Modifier.fillMaxSize(),
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .testTag("sms_thread_message_list"),
                             contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
                             verticalArrangement = Arrangement.spacedBy(0.dp),
                         ) {
@@ -716,18 +763,18 @@ private fun SmsMessageBubble(
                     .testTag("sms_message_${message.id}"),
             ) {
                 CompositionLocalProvider(LocalContentColor provides contentColor) {
+                    val showMeta = message.dateEpochMs > 0L || !message.isIncoming
                     Column(
-                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                        verticalArrangement = Arrangement.spacedBy(2.dp),
                     ) {
-                        LinkifiedMessageText(
+                        CompactMessageTextWithMeta(
                             text = message.body,
-                            color = contentColor,
-                            style = messageBodyStyle,
-                        )
-                        if (message.dateEpochMs > 0L || !message.isIncoming) {
-                            Spacer(modifier = Modifier.height(4.dp))
+                            textColor = contentColor,
+                            textStyle = messageBodyStyle,
+                            showMeta = showMeta,
+                        ) {
                             Row(
-                                modifier = Modifier.align(Alignment.End),
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.spacedBy(4.dp),
                             ) {

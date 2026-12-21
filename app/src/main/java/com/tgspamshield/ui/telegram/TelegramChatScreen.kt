@@ -6,6 +6,7 @@ import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.animateColorAsState
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.Image
@@ -92,6 +93,7 @@ import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -107,24 +109,27 @@ import com.tgspamshield.domain.messaging.TelegramChatMessage
 import com.tgspamshield.domain.messaging.TelegramMediaInfo
 import com.tgspamshield.domain.messaging.TelegramMediaKind
 import com.tgspamshield.domain.messaging.TelegramMessageReactor
+import com.tgspamshield.domain.messaging.TelegramReactionCount
 import com.tgspamshield.domain.messaging.TelegramStickerFormat
 import com.tgspamshield.domain.messaging.resolveTelegramDeliveryStatus
 import com.tgspamshield.domain.model.TelegramInlineResult
 import com.tgspamshield.domain.model.TelegramMentionSuggestion
+import com.tgspamshield.ui.common.ChatBubbleBox
 import com.tgspamshield.ui.common.ChatDateDivider
 import com.tgspamshield.ui.common.ChatWallpaperBackground
+import com.tgspamshield.ui.common.CompactMessageTextWithMeta
 import com.tgspamshield.ui.common.ConversationAvatar
 import com.tgspamshield.ui.common.FloatingComposerBar
 import com.tgspamshield.ui.common.LinkifiedMessageText
 import com.tgspamshield.ui.common.LoopingGifVideoView
 import com.tgspamshield.ui.common.MessageDeliveryStatusIcon
 import com.tgspamshield.ui.common.TelegramLinkPreviewCard
-import com.tgspamshield.ui.common.ChatBubbleBox
 import com.tgspamshield.ui.common.formatChatDateDivider
 import com.tgspamshield.ui.common.modernBubbleShape
 import com.tgspamshield.ui.theme.LocalChatAppearance
 import com.tgspamshield.ui.theme.effectiveIncomingGradient
 import com.tgspamshield.ui.theme.effectiveOutgoingGradient
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import java.io.File
 import java.time.Instant
@@ -292,10 +297,15 @@ fun TelegramChatContent(
         }
     }
 
+    val coroutineScope = rememberCoroutineScope()
     var hasInitialScrolled by remember { mutableStateOf(false) }
     var previousFirstMessageId by remember { mutableStateOf<Long?>(null) }
     var previousLastMessageId by remember { mutableStateOf<Long?>(null) }
+    var previousLastTimestampMs by remember { mutableStateOf<Long?>(null) }
     var previousMessageCount by remember { mutableStateOf(0) }
+    var highlightedMessageId by remember { mutableStateOf<Long?>(null) }
+    var pendingJumpMessageId by remember { mutableStateOf<Long?>(null) }
+    var lastLoadedOldestIdForJump by remember { mutableStateOf<Long?>(null) }
     val currentUiState by rememberUpdatedState(uiState)
     val currentOnLoadOlderMessages by rememberUpdatedState(onLoadOlderMessages)
 
@@ -304,32 +314,130 @@ fun TelegramChatContent(
         if (messages.isEmpty()) {
             previousFirstMessageId = null
             previousLastMessageId = null
+            previousLastTimestampMs = null
             previousMessageCount = 0
             return@LaunchedEffect
         }
         val firstId = messages.first().id
-        val lastId = messages.last().id
+        val lastMessage = messages.last()
+        val lastId = lastMessage.id
         val count = messages.size
+        val headerOffset = if (currentUiState.isLoadingOlder) 1 else 0
+        val lastItemIndex = (headerOffset + messages.lastIndex).coerceAtLeast(0)
         if (!hasInitialScrolled) {
-            listState.scrollToItem(messages.lastIndex)
+            listState.scrollToItem(lastItemIndex)
             hasInitialScrolled = true
         } else {
             val prevFirstId = previousFirstMessageId
             val prevLastId = previousLastMessageId
+            val prevLastTimestampMs = previousLastTimestampMs
+            val isNewMessageAppended = prevLastId != null &&
+                lastId != prevLastId &&
+                count >= previousMessageCount &&
+                (prevLastTimestampMs == null || lastMessage.timestampEpochMs >= prevLastTimestampMs)
             if (prevFirstId != null && firstId != prevFirstId && count > previousMessageCount) {
                 val anchorIndex = messages.indexOfFirst { it.id == prevFirstId }
                 if (anchorIndex > 0) {
                     val targetIndex = (listState.firstVisibleItemIndex + anchorIndex)
-                        .coerceIn(0, messages.lastIndex)
+                        .coerceIn(0, lastItemIndex)
                     listState.scrollToItem(targetIndex, listState.firstVisibleItemScrollOffset)
                 }
-            } else if (prevLastId != null && lastId != prevLastId && count > previousMessageCount) {
-                listState.animateScrollToItem(messages.lastIndex)
+            } else if (isNewMessageAppended) {
+                val layoutInfo = listState.layoutInfo
+                val totalItems = layoutInfo.totalItemsCount
+                val lastVisibleItemIndex = layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: -1
+                val isNearBottom = totalItems == 0 || lastVisibleItemIndex >= totalItems - 3
+                if (isNearBottom) {
+                    listState.animateScrollToItem(lastItemIndex)
+                }
             }
         }
         previousFirstMessageId = firstId
         previousLastMessageId = lastId
+        previousLastTimestampMs = lastMessage.timestampEpochMs
         previousMessageCount = count
+    }
+
+    LaunchedEffect(uiState.scrollToBottomNonce) {
+        if (uiState.scrollToBottomNonce > 0) {
+            val messages = currentUiState.messages
+            if (messages.isNotEmpty()) {
+                val headerOffset = if (currentUiState.isLoadingOlder) 1 else 0
+                val targetIndex = (headerOffset + messages.lastIndex).coerceAtLeast(0)
+                listState.animateScrollToItem(targetIndex)
+                val updatedMessages = currentUiState.messages
+                if (updatedMessages.isNotEmpty()) {
+                    val updatedHeaderOffset = if (currentUiState.isLoadingOlder) 1 else 0
+                    val updatedTargetIndex = (updatedHeaderOffset + updatedMessages.lastIndex).coerceAtLeast(0)
+                    if (updatedTargetIndex > targetIndex) {
+                        listState.animateScrollToItem(updatedTargetIndex)
+                    }
+                }
+            }
+        }
+    }
+
+    LaunchedEffect(highlightedMessageId) {
+        if (highlightedMessageId != null) {
+            delay(1500L)
+            highlightedMessageId = null
+        }
+    }
+
+    val onJumpToMessage: (Long) -> Unit = { targetId ->
+        val state = currentUiState
+        val targetIndex = computeTelegramMessageLazyIndex(
+            messages = state.messages,
+            targetMessageId = targetId,
+            isLoadingOlder = state.isLoadingOlder,
+        )
+        if (targetIndex != null) {
+            pendingJumpMessageId = null
+            lastLoadedOldestIdForJump = null
+            coroutineScope.launch {
+                listState.animateScrollToItem(targetIndex)
+                highlightedMessageId = targetId
+            }
+        } else if (state.hasMoreOlderMessages) {
+            pendingJumpMessageId = targetId
+            lastLoadedOldestIdForJump = state.messages.firstOrNull()?.id
+            if (!state.isLoadingOlder) {
+                currentOnLoadOlderMessages()
+            }
+        }
+    }
+
+    LaunchedEffect(
+        uiState.messages,
+        uiState.isLoadingOlder,
+        uiState.hasMoreOlderMessages,
+        pendingJumpMessageId,
+    ) {
+        val targetId = pendingJumpMessageId ?: return@LaunchedEffect
+        val targetIndex = computeTelegramMessageLazyIndex(
+            messages = uiState.messages,
+            targetMessageId = targetId,
+            isLoadingOlder = uiState.isLoadingOlder,
+        )
+        if (targetIndex != null) {
+            pendingJumpMessageId = null
+            lastLoadedOldestIdForJump = null
+            coroutineScope.launch {
+                listState.animateScrollToItem(targetIndex)
+                highlightedMessageId = targetId
+            }
+        } else if (!uiState.isLoadingOlder) {
+            if (!uiState.hasMoreOlderMessages) {
+                pendingJumpMessageId = null
+                lastLoadedOldestIdForJump = null
+            } else {
+                val currentOldestId = uiState.messages.firstOrNull()?.id
+                if (currentOldestId != null && currentOldestId != lastLoadedOldestIdForJump) {
+                    lastLoadedOldestIdForJump = currentOldestId
+                    currentOnLoadOlderMessages()
+                }
+            }
+        }
     }
 
     LaunchedEffect(listState, hasInitialScrolled) {
@@ -670,6 +778,7 @@ fun TelegramChatContent(
                                         downloadedPaths = uiState.downloadedPaths,
                                         isMultiSelectMode = isMultiSelectMode,
                                         isSelected = message.id in uiState.selectedMessageIds,
+                                        isHighlighted = highlightedMessageId == message.id,
                                         onRequestMediaDownload = onRequestMediaDownload,
                                         onOpenLightbox = onOpenLightbox,
                                         onOpenAnimationLightbox = onOpenAnimationLightbox,
@@ -681,6 +790,7 @@ fun TelegramChatContent(
                                         onInspectReaction = { msg, emoji ->
                                             onInspectMessageReactions(msg.id, emoji)
                                         },
+                                        onJumpToMessage = onJumpToMessage,
                                         modifier = Modifier.padding(
                                             top = if (isGroupedWithPrevious) 2.dp else 8.dp,
                                         ),
@@ -979,6 +1089,7 @@ private fun TelegramMessageBubble(
     downloadedPaths: Map<Int, String>,
     isMultiSelectMode: Boolean,
     isSelected: Boolean,
+    isHighlighted: Boolean = false,
     onRequestMediaDownload: (Int) -> Unit,
     onOpenLightbox: (String) -> Unit,
     onOpenAnimationLightbox: (String) -> Unit,
@@ -988,10 +1099,19 @@ private fun TelegramMessageBubble(
     onToggleSelection: (Long) -> Unit,
     onToggleReaction: (TelegramChatMessage, String) -> Unit,
     onInspectReaction: (TelegramChatMessage, String) -> Unit = { _, _ -> },
+    onJumpToMessage: (Long) -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     val uriHandler = LocalUriHandler.current
     val appearance = LocalChatAppearance.current
+    val highlightColor by animateColorAsState(
+        targetValue = if (isHighlighted) {
+            MaterialTheme.colorScheme.primary.copy(alpha = 0.25f)
+        } else {
+            Color.Transparent
+        },
+        label = "jumpHighlightColor",
+    )
     val isIncoming = !message.isOutgoing
     val alignment = if (isIncoming) Alignment.Start else Alignment.End
     val bubbleShape = modernBubbleShape(
@@ -1042,17 +1162,30 @@ private fun TelegramMessageBubble(
             )
         }
 
+        val media = message.media
+        val hasMeta = message.timestampEpochMs > 0L || message.isOutgoing
+        val hasReactions = message.reactions.isNotEmpty()
+        val isPlainTextMessage = (media == null || media.kind == TelegramMediaKind.NONE) &&
+            !message.isLargeEmoji &&
+            !message.isAnimatedEmoji &&
+            !message.isMediaPlaceholder
+        val useInlineMetaInPlainText = !isFrameless &&
+            isPlainTextMessage &&
+            message.linkPreview == null &&
+            !hasReactions &&
+            hasMeta
+
         ChatBubbleBox(
             solidColor = if (isFrameless) Color.Transparent else containerColor,
             gradientColors = if (isFrameless) null else bubbleGradient,
             shape = bubbleShape,
             modifier = Modifier
                 .widthIn(max = 300.dp)
-                .then(
+                .testTag(
                     if (isFrameless) {
-                        Modifier.testTag("frameless_bubble_${message.id}")
+                        "frameless_bubble_${message.id}"
                     } else {
-                        Modifier
+                        "tg_bubble_${message.id}"
                     },
                 ),
             afterBackgroundModifier = Modifier.combinedClickable(
@@ -1082,18 +1215,32 @@ private fun TelegramMessageBubble(
                     modifier = if (isFrameless) {
                         Modifier.padding(horizontal = 4.dp, vertical = 2.dp)
                     } else {
-                        Modifier.padding(horizontal = 14.dp, vertical = 10.dp)
+                        Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
                     },
-                    verticalArrangement = Arrangement.spacedBy(if (isFrameless) 4.dp else 6.dp),
+                    verticalArrangement = Arrangement.spacedBy(if (isFrameless) 4.dp else 2.dp),
                 ) {
                 val replyPreview = message.replyPreview
                 if (replyPreview != null) {
+                    val replyTargetId = message.replyToMessageId?.takeIf { it > 0L }
+                        ?: replyPreview.messageId
                     Surface(
                         color = contentColor.copy(alpha = 0.08f),
                         shape = RoundedCornerShape(8.dp),
                         modifier = Modifier.testTag("reply_preview_${message.id}"),
                     ) {
-                        Row(modifier = Modifier.height(IntrinsicSize.Min)) {
+                        Row(
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(8.dp))
+                                .height(IntrinsicSize.Min)
+                                .then(
+                                    if (!isMultiSelectMode && replyTargetId > 0L) {
+                                        Modifier.clickable { onJumpToMessage(replyTargetId) }
+                                    } else {
+                                        Modifier
+                                    },
+                                )
+                                .testTag("reply_quote_${message.id}"),
+                        ) {
                             Box(
                                 modifier = Modifier
                                     .width(3.dp)
@@ -1127,7 +1274,6 @@ private fun TelegramMessageBubble(
                     }
                 }
 
-                val media = message.media
                 when {
                     media != null && media.kind == TelegramMediaKind.PHOTO -> {
                         val effectivePath = media.localPath?.takeIf { it.isNotBlank() }
@@ -1558,11 +1704,19 @@ private fun TelegramMessageBubble(
                     }
 
                     else -> {
-                        LinkifiedMessageText(
+                        CompactMessageTextWithMeta(
                             text = message.text,
-                            color = contentColor,
-                            style = messageBodyStyle,
-                        )
+                            textColor = contentColor,
+                            textStyle = messageBodyStyle,
+                            showMeta = useInlineMetaInPlainText,
+                            modifier = Modifier.semantics(mergeDescendants = true) {},
+                        ) {
+                            TelegramMessageMeta(
+                                message = message,
+                                lastReadOutboxMessageId = lastReadOutboxMessageId,
+                                textColor = contentColor,
+                            )
+                        }
                     }
                 }
 
@@ -1578,128 +1732,125 @@ private fun TelegramMessageBubble(
                         )
                     }
 
-                    if (message.timestampEpochMs > 0L || message.isOutgoing) {
-                        if (isFrameless) {
+                    if (isFrameless) {
+                        if (hasMeta) {
                             Surface(
                                 color = MaterialTheme.colorScheme.surfaceContainerHighest.copy(alpha = 0.72f),
                                 contentColor = MaterialTheme.colorScheme.onSurfaceVariant,
                                 shape = RoundedCornerShape(10.dp),
                                 modifier = Modifier.align(Alignment.End),
                             ) {
-                                Row(
+                                TelegramMessageMeta(
+                                    message = message,
+                                    lastReadOutboxMessageId = lastReadOutboxMessageId,
+                                    textColor = LocalContentColor.current,
+                                    textAlpha = 0.85f,
+                                    iconAlpha = 0.85f,
                                     modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(4.dp),
-                                ) {
-                                    if (message.timestampEpochMs > 0L) {
-                                        Text(
-                                            text = formatTgMessageTimestamp(message.timestampEpochMs),
-                                            style = MaterialTheme.typography.labelSmall,
-                                            fontWeight = FontWeight.Normal,
-                                            color = LocalContentColor.current.copy(alpha = 0.85f),
-                                        )
-                                    }
-                                    if (message.isOutgoing) {
-                                        val deliveryStatus = resolveTelegramDeliveryStatus(
-                                            isPending = message.isPending,
-                                            messageId = message.id,
-                                            lastReadOutboxMessageId = lastReadOutboxMessageId,
-                                        )
-                                        MessageDeliveryStatusIcon(
-                                            status = deliveryStatus,
-                                            messageId = message.id,
-                                            tint = LocalContentColor.current.copy(alpha = 0.85f),
-                                        )
-                                    }
+                                )
+                            }
+                        }
+                        if (hasReactions) {
+                            FlowRow(
+                                modifier = Modifier.align(alignment),
+                                horizontalArrangement = Arrangement.spacedBy(4.dp),
+                                verticalArrangement = Arrangement.spacedBy(4.dp),
+                            ) {
+                                message.reactions.forEach { reaction ->
+                                    ReactionPill(
+                                        message = message,
+                                        reaction = reaction,
+                                        onToggleReaction = onToggleReaction,
+                                        onInspectReaction = onInspectReaction,
+                                    )
                                 }
                             }
-                        } else {
-                            Row(
-                                modifier = Modifier.align(Alignment.End),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(4.dp),
-                            ) {
-                                if (message.timestampEpochMs > 0L) {
-                                    Text(
-                                        text = formatTgMessageTimestamp(message.timestampEpochMs),
-                                        style = MaterialTheme.typography.labelSmall,
-                                        fontWeight = FontWeight.Normal,
-                                        color = contentColor.copy(alpha = 0.75f),
+                        }
+                    } else if (!useInlineMetaInPlainText) {
+                        when {
+                            hasReactions && message.reactions.size == 1 && hasMeta -> {
+                                Row(
+                                    modifier = Modifier
+                                        .align(Alignment.End)
+                                        .padding(top = 2.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                ) {
+                                    ReactionPill(
+                                        message = message,
+                                        reaction = message.reactions.first(),
+                                        onToggleReaction = onToggleReaction,
+                                        onInspectReaction = onInspectReaction,
                                     )
-                                }
-                                if (message.isOutgoing) {
-                                    val deliveryStatus = resolveTelegramDeliveryStatus(
-                                        isPending = message.isPending,
-                                        messageId = message.id,
+                                    TelegramMessageMeta(
+                                        message = message,
                                         lastReadOutboxMessageId = lastReadOutboxMessageId,
-                                    )
-                                    MessageDeliveryStatusIcon(
-                                        status = deliveryStatus,
-                                        messageId = message.id,
-                                        tint = contentColor.copy(alpha = 0.78f),
+                                        textColor = contentColor,
                                     )
                                 }
+                            }
+
+                            hasReactions -> {
+                                FlowRow(
+                                    modifier = Modifier.padding(top = 2.dp),
+                                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                                ) {
+                                    message.reactions.forEach { reaction ->
+                                        ReactionPill(
+                                            message = message,
+                                            reaction = reaction,
+                                            onToggleReaction = onToggleReaction,
+                                            onInspectReaction = onInspectReaction,
+                                        )
+                                    }
+                                }
+                                if (hasMeta) {
+                                    TelegramMessageMeta(
+                                        message = message,
+                                        lastReadOutboxMessageId = lastReadOutboxMessageId,
+                                        textColor = contentColor,
+                                        modifier = Modifier
+                                            .align(Alignment.End)
+                                            .padding(top = 2.dp),
+                                    )
+                                }
+                            }
+
+                            hasMeta -> {
+                                TelegramMessageMeta(
+                                    message = message,
+                                    lastReadOutboxMessageId = lastReadOutboxMessageId,
+                                    textColor = contentColor,
+                                    modifier = Modifier.align(Alignment.End),
+                                )
                             }
                         }
                     }
                 }
             }
-        }
-
-        if (message.reactions.isNotEmpty()) {
-            FlowRow(
-                modifier = Modifier
-                    .padding(top = 4.dp)
-                    .widthIn(max = 300.dp),
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
-                verticalArrangement = Arrangement.spacedBy(4.dp),
-            ) {
-                message.reactions.forEach { reaction ->
-                    val chipContainer = if (reaction.isChosen) {
-                        MaterialTheme.colorScheme.primaryContainer
-                    } else {
-                        MaterialTheme.colorScheme.surfaceVariant
-                    }
-                    val chipContent = if (reaction.isChosen) {
-                        MaterialTheme.colorScheme.onPrimaryContainer
-                    } else {
-                        MaterialTheme.colorScheme.onSurfaceVariant
-                    }
-                    val chipBorder = if (reaction.isChosen) {
-                        BorderStroke(1.dp, MaterialTheme.colorScheme.primary)
-                    } else {
-                        BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
-                    }
-                    Surface(
-                        color = chipContainer,
-                        contentColor = chipContent,
-                        shape = RoundedCornerShape(12.dp),
-                        border = chipBorder,
-                        modifier = Modifier
-                            .clip(RoundedCornerShape(12.dp))
-                            .combinedClickable(
-                                onClick = { onToggleReaction(message, reaction.emoji) },
-                                onLongClick = { onInspectReaction(message, reaction.emoji) },
-                            )
-                            .testTag("reaction_pill_${message.id}_${reaction.emoji}"),
-                    ) {
-                        Text(
-                            text = "${reaction.emoji} ${reaction.count}",
-                            style = MaterialTheme.typography.labelSmall,
-                            fontWeight = if (reaction.isChosen) FontWeight.SemiBold else FontWeight.Normal,
-                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
-                        )
-                    }
-                }
+            if (highlightColor != Color.Transparent) {
+                Box(
+                    modifier = Modifier
+                        .matchParentSize()
+                        .background(highlightColor, shape = bubbleShape)
+                        .then(
+                            if (isHighlighted) {
+                                Modifier.testTag("highlighted_message_${message.id}")
+                            } else {
+                                Modifier
+                            },
+                        ),
+                )
             }
         }
         }
     }
 
-    val rowBackground = if (isMultiSelectMode && isSelected) {
-        MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.22f)
-    } else {
-        Color.Transparent
+    val rowBackground = when {
+        isMultiSelectMode && isSelected -> MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.22f)
+        highlightColor != Color.Transparent -> highlightColor.copy(alpha = highlightColor.alpha * 0.45f)
+        else -> Color.Transparent
     }
     Row(
         modifier = modifier
@@ -2238,6 +2389,155 @@ private fun ReactionInspectorDialog(
 }
 
 @Composable
+private fun TelegramMessageMeta(
+    message: TelegramChatMessage,
+    lastReadOutboxMessageId: Long,
+    textColor: Color,
+    modifier: Modifier = Modifier,
+    textAlpha: Float = 0.75f,
+    iconAlpha: Float = 0.78f,
+) {
+    Row(
+        modifier = modifier,
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(4.dp),
+    ) {
+        if (message.timestampEpochMs > 0L) {
+            Text(
+                text = formatTgMessageTimestamp(message.timestampEpochMs),
+                style = MaterialTheme.typography.labelSmall,
+                fontWeight = FontWeight.Normal,
+                color = textColor.copy(alpha = textAlpha),
+            )
+        }
+        if (message.isOutgoing) {
+            val deliveryStatus = resolveTelegramDeliveryStatus(
+                isPending = message.isPending,
+                messageId = message.id,
+                lastReadOutboxMessageId = lastReadOutboxMessageId,
+            )
+            MessageDeliveryStatusIcon(
+                status = deliveryStatus,
+                messageId = message.id,
+                tint = textColor.copy(alpha = iconAlpha),
+            )
+        }
+    }
+}
+
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+private fun ReactionPill(
+    message: TelegramChatMessage,
+    reaction: TelegramReactionCount,
+    onToggleReaction: (TelegramChatMessage, String) -> Unit,
+    onInspectReaction: (TelegramChatMessage, String) -> Unit,
+) {
+    val chipContainer = if (reaction.isChosen) {
+        MaterialTheme.colorScheme.primaryContainer
+    } else {
+        MaterialTheme.colorScheme.surfaceVariant
+    }
+    val chipContent = if (reaction.isChosen) {
+        MaterialTheme.colorScheme.onPrimaryContainer
+    } else {
+        MaterialTheme.colorScheme.onSurfaceVariant
+    }
+    val chipBorder = if (reaction.isChosen) {
+        BorderStroke(1.dp, MaterialTheme.colorScheme.primary)
+    } else {
+        BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
+    }
+    val showAvatarStack = reaction.recentReactorAvatarPaths.isNotEmpty() && reaction.count <= 3
+    Surface(
+        color = chipContainer,
+        contentColor = chipContent,
+        shape = RoundedCornerShape(12.dp),
+        border = chipBorder,
+        modifier = Modifier
+            .clip(RoundedCornerShape(12.dp))
+            .combinedClickable(
+                onClick = { onToggleReaction(message, reaction.emoji) },
+                onLongClick = { onInspectReaction(message, reaction.emoji) },
+            )
+            .testTag("reaction_pill_${message.id}_${reaction.emoji}"),
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(4.dp),
+        ) {
+            if (showAvatarStack) {
+                Text(
+                    text = reaction.emoji,
+                    style = MaterialTheme.typography.labelSmall,
+                    fontWeight = if (reaction.isChosen) FontWeight.SemiBold else FontWeight.Normal,
+                )
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy((-6).dp),
+                ) {
+                    reaction.recentReactorAvatarPaths.take(3).forEachIndexed { index, path ->
+                        ReactionMiniAvatar(
+                            path = path,
+                            pillBackgroundColor = chipContainer,
+                            fallbackColor = chipContent.copy(alpha = 0.22f),
+                            modifier = Modifier.testTag("reaction_avatar_${message.id}_${reaction.emoji}_$index"),
+                        )
+                    }
+                }
+            } else {
+                Text(
+                    text = "${reaction.emoji} ${reaction.count}",
+                    style = MaterialTheme.typography.labelSmall,
+                    fontWeight = if (reaction.isChosen) FontWeight.SemiBold else FontWeight.Normal,
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun ReactionMiniAvatar(
+    path: String,
+    pillBackgroundColor: Color,
+    fallbackColor: Color,
+    modifier: Modifier = Modifier,
+) {
+    var avatarBitmap by remember(path) {
+        mutableStateOf<ImageBitmap?>(
+            if (path.isNotBlank()) LocalBitmapCache.getCached(path, 256) else null,
+        )
+    }
+    LaunchedEffect(path) {
+        if (path.isNotBlank() && avatarBitmap == null) {
+            avatarBitmap = LocalBitmapCache.loadDownsampledBitmap(
+                path = path,
+                maxDimensionPx = 256,
+            )
+        }
+    }
+
+    Box(
+        modifier = modifier
+            .size(18.dp)
+            .border(1.dp, pillBackgroundColor, CircleShape)
+            .clip(CircleShape)
+            .background(fallbackColor),
+    ) {
+        val loadedBitmap = avatarBitmap
+        if (loadedBitmap != null) {
+            Image(
+                bitmap = loadedBitmap,
+                contentDescription = null,
+                contentScale = ContentScale.Crop,
+                modifier = Modifier.fillMaxSize(),
+            )
+        }
+    }
+}
+
+@Composable
 private fun MessageActionMenuItem(
     label: String,
     onClick: () -> Unit,
@@ -2445,6 +2745,17 @@ private fun formatTgMessageTimestamp(epochMs: Long): String {
     return TG_MESSAGE_TIMESTAMP_FORMATTER
         .withZone(ZoneId.systemDefault())
         .format(Instant.ofEpochMilli(epochMs))
+}
+
+internal fun computeTelegramMessageLazyIndex(
+    messages: List<TelegramChatMessage>,
+    targetMessageId: Long,
+    isLoadingOlder: Boolean,
+): Int? {
+    val msgIndex = messages.indexOfFirst { it.id == targetMessageId }
+    if (msgIndex < 0) return null
+    val headerCount = if (isLoadingOlder) 1 else 0
+    return headerCount + msgIndex
 }
 
 @Composable
