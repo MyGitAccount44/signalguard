@@ -3,6 +3,7 @@ package com.tgspamshield.ui.common
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -14,6 +15,7 @@ import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.unit.dp
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -261,5 +263,66 @@ class MessagingComponentsTest {
         composeRule.onNodeWithText("Outgoing gradient").assertIsDisplayed()
         composeRule.onNodeWithTag("test_solid_bubble").assertIsDisplayed()
         composeRule.onNodeWithText("Solid bubble").assertIsDisplayed()
+    }
+
+    @Test
+    fun shouldUseInlineMessageMetaHandlesShortBoundaryMultilineAndBlankText() {
+        assertTrue(shouldUseInlineMessageMeta("Got em"))
+        assertTrue(shouldUseInlineMessageMeta("a".repeat(INLINE_MESSAGE_META_MAX_LENGTH)))
+        assertFalse(shouldUseInlineMessageMeta("a".repeat(INLINE_MESSAGE_META_MAX_LENGTH + 1)))
+        assertFalse(shouldUseInlineMessageMeta("Line 1\nLine 2"))
+        assertFalse(shouldUseInlineMessageMeta("Line 1\rLine 2"))
+        assertFalse(shouldUseInlineMessageMeta(""))
+        assertFalse(shouldUseInlineMessageMeta("   "))
+    }
+
+    @Test
+    fun compactMessageTextWithMetaPlacesShortSingleLineInlineAndLongOrMultilineBelow() {
+        val longText = "This message is definitely longer than 28 characters"
+        val multilineText = "Line 1\nLine 2"
+
+        composeRule.setContent {
+            MaterialTheme {
+                Column(modifier = Modifier.padding(16.dp)) {
+                    CompactMessageTextWithMeta(
+                        text = "Got em",
+                        textColor = Color.Black,
+                        textStyle = MaterialTheme.typography.bodyMedium,
+                        showMeta = true,
+                    ) {
+                        Text(text = "16:51", modifier = Modifier.testTag("meta_short"))
+                    }
+                    CompactMessageTextWithMeta(
+                        text = longText,
+                        textColor = Color.Black,
+                        textStyle = MaterialTheme.typography.bodyMedium,
+                        showMeta = true,
+                    ) {
+                        Text(text = "16:52", modifier = Modifier.testTag("meta_long"))
+                    }
+                    CompactMessageTextWithMeta(
+                        text = multilineText,
+                        textColor = Color.Black,
+                        textStyle = MaterialTheme.typography.bodyMedium,
+                        showMeta = true,
+                    ) {
+                        Text(text = "16:53", modifier = Modifier.testTag("meta_multiline"))
+                    }
+                }
+            }
+        }
+
+        val shortTextBounds = composeRule.onNodeWithText("Got em").fetchSemanticsNode().boundsInRoot
+        val shortMetaBounds = composeRule.onNodeWithTag("meta_short").fetchSemanticsNode().boundsInRoot
+        assertTrue(shortMetaBounds.left >= shortTextBounds.right)
+        assertTrue(shortMetaBounds.top < shortTextBounds.bottom)
+
+        val longTextBounds = composeRule.onNodeWithText(longText).fetchSemanticsNode().boundsInRoot
+        val longMetaBounds = composeRule.onNodeWithTag("meta_long").fetchSemanticsNode().boundsInRoot
+        assertTrue(longMetaBounds.top >= longTextBounds.bottom)
+
+        val multilineTextBounds = composeRule.onNodeWithText(multilineText).fetchSemanticsNode().boundsInRoot
+        val multilineMetaBounds = composeRule.onNodeWithTag("meta_multiline").fetchSemanticsNode().boundsInRoot
+        assertTrue(multilineMetaBounds.top >= multilineTextBounds.bottom)
     }
 }

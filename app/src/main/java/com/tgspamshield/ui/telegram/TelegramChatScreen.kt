@@ -113,15 +113,16 @@ import com.tgspamshield.domain.messaging.TelegramStickerFormat
 import com.tgspamshield.domain.messaging.resolveTelegramDeliveryStatus
 import com.tgspamshield.domain.model.TelegramInlineResult
 import com.tgspamshield.domain.model.TelegramMentionSuggestion
+import com.tgspamshield.ui.common.ChatBubbleBox
 import com.tgspamshield.ui.common.ChatDateDivider
 import com.tgspamshield.ui.common.ChatWallpaperBackground
+import com.tgspamshield.ui.common.CompactMessageTextWithMeta
 import com.tgspamshield.ui.common.ConversationAvatar
 import com.tgspamshield.ui.common.FloatingComposerBar
 import com.tgspamshield.ui.common.LinkifiedMessageText
 import com.tgspamshield.ui.common.LoopingGifVideoView
 import com.tgspamshield.ui.common.MessageDeliveryStatusIcon
 import com.tgspamshield.ui.common.TelegramLinkPreviewCard
-import com.tgspamshield.ui.common.ChatBubbleBox
 import com.tgspamshield.ui.common.formatChatDateDivider
 import com.tgspamshield.ui.common.modernBubbleShape
 import com.tgspamshield.ui.theme.LocalChatAppearance
@@ -1157,17 +1158,30 @@ private fun TelegramMessageBubble(
             )
         }
 
+        val media = message.media
+        val hasMeta = message.timestampEpochMs > 0L || message.isOutgoing
+        val hasReactions = message.reactions.isNotEmpty()
+        val isPlainTextMessage = (media == null || media.kind == TelegramMediaKind.NONE) &&
+            !message.isLargeEmoji &&
+            !message.isAnimatedEmoji &&
+            !message.isMediaPlaceholder
+        val useInlineMetaInPlainText = !isFrameless &&
+            isPlainTextMessage &&
+            message.linkPreview == null &&
+            !hasReactions &&
+            hasMeta
+
         ChatBubbleBox(
             solidColor = if (isFrameless) Color.Transparent else containerColor,
             gradientColors = if (isFrameless) null else bubbleGradient,
             shape = bubbleShape,
             modifier = Modifier
                 .widthIn(max = 300.dp)
-                .then(
+                .testTag(
                     if (isFrameless) {
-                        Modifier.testTag("frameless_bubble_${message.id}")
+                        "frameless_bubble_${message.id}"
                     } else {
-                        Modifier
+                        "tg_bubble_${message.id}"
                     },
                 ),
             afterBackgroundModifier = Modifier.combinedClickable(
@@ -1197,9 +1211,9 @@ private fun TelegramMessageBubble(
                     modifier = if (isFrameless) {
                         Modifier.padding(horizontal = 4.dp, vertical = 2.dp)
                     } else {
-                        Modifier.padding(horizontal = 14.dp, vertical = 10.dp)
+                        Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
                     },
-                    verticalArrangement = Arrangement.spacedBy(if (isFrameless) 4.dp else 6.dp),
+                    verticalArrangement = Arrangement.spacedBy(if (isFrameless) 4.dp else 2.dp),
                 ) {
                 val replyPreview = message.replyPreview
                 if (replyPreview != null) {
@@ -1256,7 +1270,6 @@ private fun TelegramMessageBubble(
                     }
                 }
 
-                val media = message.media
                 when {
                     media != null && media.kind == TelegramMediaKind.PHOTO -> {
                         val effectivePath = media.localPath?.takeIf { it.isNotBlank() }
@@ -1687,11 +1700,18 @@ private fun TelegramMessageBubble(
                     }
 
                     else -> {
-                        LinkifiedMessageText(
+                        CompactMessageTextWithMeta(
                             text = message.text,
-                            color = contentColor,
-                            style = messageBodyStyle,
-                        )
+                            textColor = contentColor,
+                            textStyle = messageBodyStyle,
+                            showMeta = useInlineMetaInPlainText,
+                        ) {
+                            TelegramMessageMeta(
+                                message = message,
+                                lastReadOutboxMessageId = lastReadOutboxMessageId,
+                                textColor = contentColor,
+                            )
+                        }
                     }
                 }
 
@@ -1707,67 +1727,98 @@ private fun TelegramMessageBubble(
                         )
                     }
 
-                    if (message.timestampEpochMs > 0L || message.isOutgoing) {
-                        if (isFrameless) {
+                    if (isFrameless) {
+                        if (hasMeta) {
                             Surface(
                                 color = MaterialTheme.colorScheme.surfaceContainerHighest.copy(alpha = 0.72f),
                                 contentColor = MaterialTheme.colorScheme.onSurfaceVariant,
                                 shape = RoundedCornerShape(10.dp),
                                 modifier = Modifier.align(Alignment.End),
                             ) {
-                                Row(
+                                TelegramMessageMeta(
+                                    message = message,
+                                    lastReadOutboxMessageId = lastReadOutboxMessageId,
+                                    textColor = LocalContentColor.current,
+                                    textAlpha = 0.85f,
+                                    iconAlpha = 0.85f,
                                     modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(4.dp),
-                                ) {
-                                    if (message.timestampEpochMs > 0L) {
-                                        Text(
-                                            text = formatTgMessageTimestamp(message.timestampEpochMs),
-                                            style = MaterialTheme.typography.labelSmall,
-                                            fontWeight = FontWeight.Normal,
-                                            color = LocalContentColor.current.copy(alpha = 0.85f),
-                                        )
-                                    }
-                                    if (message.isOutgoing) {
-                                        val deliveryStatus = resolveTelegramDeliveryStatus(
-                                            isPending = message.isPending,
-                                            messageId = message.id,
-                                            lastReadOutboxMessageId = lastReadOutboxMessageId,
-                                        )
-                                        MessageDeliveryStatusIcon(
-                                            status = deliveryStatus,
-                                            messageId = message.id,
-                                            tint = LocalContentColor.current.copy(alpha = 0.85f),
-                                        )
-                                    }
+                                )
+                            }
+                        }
+                        if (hasReactions) {
+                            FlowRow(
+                                modifier = Modifier.align(alignment),
+                                horizontalArrangement = Arrangement.spacedBy(4.dp),
+                                verticalArrangement = Arrangement.spacedBy(4.dp),
+                            ) {
+                                message.reactions.forEach { reaction ->
+                                    ReactionPill(
+                                        message = message,
+                                        reaction = reaction,
+                                        onToggleReaction = onToggleReaction,
+                                        onInspectReaction = onInspectReaction,
+                                    )
                                 }
                             }
-                        } else {
-                            Row(
-                                modifier = Modifier.align(Alignment.End),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(4.dp),
-                            ) {
-                                if (message.timestampEpochMs > 0L) {
-                                    Text(
-                                        text = formatTgMessageTimestamp(message.timestampEpochMs),
-                                        style = MaterialTheme.typography.labelSmall,
-                                        fontWeight = FontWeight.Normal,
-                                        color = contentColor.copy(alpha = 0.75f),
+                        }
+                    } else if (!useInlineMetaInPlainText) {
+                        when {
+                            hasReactions && message.reactions.size == 1 && hasMeta -> {
+                                Row(
+                                    modifier = Modifier
+                                        .align(Alignment.End)
+                                        .padding(top = 2.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                ) {
+                                    ReactionPill(
+                                        message = message,
+                                        reaction = message.reactions.first(),
+                                        onToggleReaction = onToggleReaction,
+                                        onInspectReaction = onInspectReaction,
                                     )
-                                }
-                                if (message.isOutgoing) {
-                                    val deliveryStatus = resolveTelegramDeliveryStatus(
-                                        isPending = message.isPending,
-                                        messageId = message.id,
+                                    TelegramMessageMeta(
+                                        message = message,
                                         lastReadOutboxMessageId = lastReadOutboxMessageId,
-                                    )
-                                    MessageDeliveryStatusIcon(
-                                        status = deliveryStatus,
-                                        messageId = message.id,
-                                        tint = contentColor.copy(alpha = 0.78f),
+                                        textColor = contentColor,
                                     )
                                 }
+                            }
+
+                            hasReactions -> {
+                                FlowRow(
+                                    modifier = Modifier.padding(top = 2.dp),
+                                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                                ) {
+                                    message.reactions.forEach { reaction ->
+                                        ReactionPill(
+                                            message = message,
+                                            reaction = reaction,
+                                            onToggleReaction = onToggleReaction,
+                                            onInspectReaction = onInspectReaction,
+                                        )
+                                    }
+                                }
+                                if (hasMeta) {
+                                    TelegramMessageMeta(
+                                        message = message,
+                                        lastReadOutboxMessageId = lastReadOutboxMessageId,
+                                        textColor = contentColor,
+                                        modifier = Modifier
+                                            .align(Alignment.End)
+                                            .padding(top = 2.dp),
+                                    )
+                                }
+                            }
+
+                            hasMeta -> {
+                                TelegramMessageMeta(
+                                    message = message,
+                                    lastReadOutboxMessageId = lastReadOutboxMessageId,
+                                    textColor = contentColor,
+                                    modifier = Modifier.align(Alignment.End),
+                                )
                             }
                         }
                     }
@@ -1786,25 +1837,6 @@ private fun TelegramMessageBubble(
                             },
                         ),
                 )
-            }
-        }
-
-        if (message.reactions.isNotEmpty()) {
-            FlowRow(
-                modifier = Modifier
-                    .padding(top = 4.dp)
-                    .widthIn(max = 300.dp),
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
-                verticalArrangement = Arrangement.spacedBy(4.dp),
-            ) {
-                message.reactions.forEach { reaction ->
-                    ReactionPill(
-                        message = message,
-                        reaction = reaction,
-                        onToggleReaction = onToggleReaction,
-                        onInspectReaction = onInspectReaction,
-                    )
-                }
             }
         }
         }
@@ -2349,6 +2381,43 @@ private fun ReactionInspectorDialog(
             }
         },
     )
+}
+
+@Composable
+private fun TelegramMessageMeta(
+    message: TelegramChatMessage,
+    lastReadOutboxMessageId: Long,
+    textColor: Color,
+    modifier: Modifier = Modifier,
+    textAlpha: Float = 0.75f,
+    iconAlpha: Float = 0.78f,
+) {
+    Row(
+        modifier = modifier,
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(4.dp),
+    ) {
+        if (message.timestampEpochMs > 0L) {
+            Text(
+                text = formatTgMessageTimestamp(message.timestampEpochMs),
+                style = MaterialTheme.typography.labelSmall,
+                fontWeight = FontWeight.Normal,
+                color = textColor.copy(alpha = textAlpha),
+            )
+        }
+        if (message.isOutgoing) {
+            val deliveryStatus = resolveTelegramDeliveryStatus(
+                isPending = message.isPending,
+                messageId = message.id,
+                lastReadOutboxMessageId = lastReadOutboxMessageId,
+            )
+            MessageDeliveryStatusIcon(
+                status = deliveryStatus,
+                messageId = message.id,
+                tint = textColor.copy(alpha = iconAlpha),
+            )
+        }
+    }
 }
 
 @OptIn(ExperimentalFoundationApi::class)

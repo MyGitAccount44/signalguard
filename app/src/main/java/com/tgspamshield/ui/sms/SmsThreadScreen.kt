@@ -21,7 +21,6 @@ import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.consumeWindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
@@ -85,13 +84,13 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.tgspamshield.domain.sms.SmsMessageRecord
 import com.tgspamshield.sms.DefaultSmsRoleHelper
+import com.tgspamshield.ui.common.ChatBubbleBox
 import com.tgspamshield.ui.common.ChatDateDivider
 import com.tgspamshield.ui.common.ChatWallpaperBackground
+import com.tgspamshield.ui.common.CompactMessageTextWithMeta
 import com.tgspamshield.ui.common.ConversationAvatar
 import com.tgspamshield.ui.common.FloatingComposerBar
-import com.tgspamshield.ui.common.LinkifiedMessageText
 import com.tgspamshield.ui.common.MessageDeliveryStatusIcon
-import com.tgspamshield.ui.common.ChatBubbleBox
 import com.tgspamshield.ui.common.formatChatDateDivider
 import com.tgspamshield.ui.common.modernBubbleShape
 import com.tgspamshield.ui.theme.LocalChatAppearance
@@ -763,18 +762,18 @@ private fun SmsMessageBubble(
                     .testTag("sms_message_${message.id}"),
             ) {
                 CompositionLocalProvider(LocalContentColor provides contentColor) {
+                    val showMeta = message.dateEpochMs > 0L || !message.isIncoming
                     Column(
-                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                        verticalArrangement = Arrangement.spacedBy(2.dp),
                     ) {
-                        LinkifiedMessageText(
+                        CompactMessageTextWithMeta(
                             text = message.body,
-                            color = contentColor,
-                            style = messageBodyStyle,
-                        )
-                        if (message.dateEpochMs > 0L || !message.isIncoming) {
-                            Spacer(modifier = Modifier.height(4.dp))
+                            textColor = contentColor,
+                            textStyle = messageBodyStyle,
+                            showMeta = showMeta,
+                        ) {
                             Row(
-                                modifier = Modifier.align(Alignment.End),
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.spacedBy(4.dp),
                             ) {
