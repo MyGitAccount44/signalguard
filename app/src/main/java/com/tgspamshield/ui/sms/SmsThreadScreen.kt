@@ -218,10 +218,11 @@ fun SmsThreadContent(
             hasInitialScrolled = true
         } else {
             val prevLastId = previousLastMessageId
+            val prevLastTimestampMs = previousLastTimestampMs
             val isNewMessageAppended = prevLastId != null &&
                 lastId != prevLastId &&
                 count >= previousMessageCount &&
-                (previousLastTimestampMs == null || lastMessage.dateEpochMs >= previousLastTimestampMs)
+                (prevLastTimestampMs == null || lastMessage.dateEpochMs >= prevLastTimestampMs)
             if (isNewMessageAppended) {
                 val layoutInfo = listState.layoutInfo
                 val totalItems = layoutInfo.totalItemsCount
