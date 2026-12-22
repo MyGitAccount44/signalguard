@@ -4636,4 +4636,97 @@ class TdLibClientImplTest {
 
         collectJob.cancel()
     }
+
+    @Test
+    fun getChatMessagesMapsIsEditedFromEditDateAndHandlesUpdateMessageEdited() = runTest {
+        val fakeRaw = FakeTdRawClient()
+        val alice = tdUser(id = 301L, firstName = "Alice")
+        val client = createClient(fakeRaw = fakeRaw)
+        bringClientToReady(client = client, fakeRaw = fakeRaw, contacts = listOf(alice))
+
+        val chatId = 711L
+        fakeRaw.pushUpdate(TdApi.UpdateNewChat(tdChat(id = chatId, type = TdApi.ChatTypePrivate(chatId), title = "Alice")))
+
+        val uneditedMsg = tdMessage(
+            id = 1L,
+            chatId = chatId,
+            senderUserId = 301L,
+            date = 1_700_000_100,
+            content = TdApi.MessageText(TdApi.FormattedText("Original", emptyArray()), null, null),
+        ).apply {
+            editDate = 0
+        }
+        val editedMsg = tdMessage(
+            id = 2L,
+            chatId = chatId,
+            senderUserId = 301L,
+            date = 1_700_000_200,
+            content = TdApi.MessageText(TdApi.FormattedText("Already edited", emptyArray()), null, null),
+        ).apply {
+            editDate = 1_700_000_250
+        }
+
+        fakeRaw.registerHandler<TdApi.GetChatHistory> { query ->
+            if (query.fromMessageId == 0L) {
+                TdApi.Messages(2, arrayOf(editedMsg, uneditedMsg))
+            } else {
+                TdApi.Messages(0, emptyArray())
+            }
+        }
+
+        val initial = client.getChatMessages(chatId = chatId, limit = 20)
+        assertEquals(2, initial.size)
+        assertFalse(initial[0].isEdited)
+        assertTrue(initial[1].isEdited)
+
+        val emittedChatIds = mutableListOf<Long>()
+        val collectJob = backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) {
+            client.chatUpdates.toList(emittedChatIds)
+        }
+
+        // Push UpdateMessageEdited for message 1L
+        fakeRaw.pushUpdate(
+            TdApi.UpdateMessageEdited(
+                /* chatId = */ chatId,
+                /* messageId = */ 1L,
+                /* editDate = */ 1_700_000_300,
+                /* replyMarkup = */ null,
+            ),
+        )
+        advanceUntilIdle()
+
+        assertTrue(chatId in emittedChatIds)
+
+        // Even if GetChatHistory still returns stale editDate = 0, UpdateMessageEdited sets isEdited immediately
+        val afterUpdate = client.getChatMessages(chatId = chatId, limit = 20)
+        assertTrue(afterUpdate[0].isEdited)
+        assertTrue(afterUpdate[1].isEdited)
+
+        collectJob.cancel()
+    }
+
+    @Test
+    fun resolveChatByUsernameSearchesPublicChatAndHandlesErrors() = runTest {
+        val fakeRaw = FakeTdRawClient()
+        val client = createClient(fakeRaw = fakeRaw)
+        bringClientToReady(client = client, fakeRaw = fakeRaw)
+
+        val aliceChat = tdChat(id = 888L, type = TdApi.ChatTypePrivate(888L), title = "Alice Wonder")
+        fakeRaw.registerHandler<TdApi.SearchPublicChat> { query ->
+            if (query.username == "alice_w") {
+                aliceChat
+            } else {
+                TdApi.Error(400, "USERNAME_INVALID")
+            }
+        }
+
+        val resolved = client.resolveChatByUsername("@alice_w")
+        assertEquals(888L, resolved?.chatId)
+        assertEquals("Alice Wonder", resolved?.title)
+        assertEquals(TelegramChatKind.PRIVATE, resolved?.kind)
+        assertEquals(888L, resolved?.peerUserId)
+
+        assertNull(client.resolveChatByUsername("@nonexistent"))
+        assertNull(client.resolveChatByUsername("   "))
+    }
 }

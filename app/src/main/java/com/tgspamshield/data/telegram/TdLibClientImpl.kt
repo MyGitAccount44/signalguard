@@ -77,6 +77,7 @@ class TdLibClientImpl(
     private val reactionUpdateSeq = AtomicLong(0L)
     private val latestReactionSeq = ConcurrentHashMap<Pair<Long, Long>, Long>()
     private val latestInteractionInfo = ConcurrentHashMap<Pair<Long, Long>, CachedInteractionInfo>()
+    private val editedMessageDates = ConcurrentHashMap<Pair<Long, Long>, Int>()
     private val inFlightAvatarDownloads = ConcurrentHashMap<Int, Deferred<String?>>()
     private val downloadedFilePathCache = ConcurrentHashMap<Int, String>()
     private val inFlightInboxThumbnailDownloads = ConcurrentHashMap.newKeySet<Int>()
@@ -192,6 +193,7 @@ class TdLibClientImpl(
             chatCache.clear()
             latestReactionSeq.clear()
             latestInteractionInfo.clear()
+            editedMessageDates.clear()
             inFlightAvatarDownloads.clear()
             downloadedFilePathCache.clear()
             inFlightInboxThumbnailDownloads.clear()
@@ -416,6 +418,9 @@ class TdLibClientImpl(
             if (existing == null || freshMsg.interactionInfo != null) {
                 collectedById[freshMsg.id] = freshMsg
                 refreshedByGetMessages.add(freshMsg.id)
+            } else if (freshMsg.editDate > existing.editDate) {
+                freshMsg.interactionInfo = existing.interactionInfo
+                collectedById[freshMsg.id] = freshMsg
             }
         }
 
@@ -875,6 +880,20 @@ class TdLibClientImpl(
         )
     }
 
+    override suspend fun resolveChatByUsername(username: String): TelegramChatSummary? {
+        val cleanUsername = username.trim().removePrefix("@")
+        if (cleanUsername.isEmpty()) return null
+        val chat = try {
+            sendQuery<TdApi.Chat>(TdApi.SearchPublicChat(cleanUsername))
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Throwable) {
+            null
+        } ?: return null
+        chatCache[chat.id] = chat
+        return mapChatSummary(chat, _onlineUserIds.value)
+    }
+
     override suspend fun searchChatMembersForMention(
         chatId: Long,
         query: String,
@@ -1153,6 +1172,25 @@ class TdLibClientImpl(
                 update.message?.let { _chatUpdates.tryEmit(it.chatId) }
                 handleUpdateNewMessage(update)
             }
+            is TdApi.UpdateMessageEdited -> {
+                if (update.editDate > 0) {
+                    editedMessageDates[update.chatId to update.messageId] = update.editDate
+                    chatCache[update.chatId]?.lastMessage?.let { lastMsg ->
+                        if (lastMsg.id == update.messageId) {
+                            lastMsg.editDate = update.editDate
+                        }
+                    }
+                }
+                _chatUpdates.tryEmit(update.chatId)
+            }
+            is TdApi.UpdateMessageContent -> {
+                chatCache[update.chatId]?.lastMessage?.let { lastMsg ->
+                    if (lastMsg.id == update.messageId && update.newContent != null) {
+                        lastMsg.content = update.newContent
+                    }
+                }
+                _chatUpdates.tryEmit(update.chatId)
+            }
             is TdApi.UpdateMessageInteractionInfo -> {
                 _chatUpdates.tryEmit(update.chatId)
                 handleUpdateMessageInteractionInfo(update)
@@ -1239,6 +1277,7 @@ class TdLibClientImpl(
                     chatCache.clear()
                     latestReactionSeq.clear()
                     latestInteractionInfo.clear()
+                    editedMessageDates.clear()
                     inFlightAvatarDownloads.clear()
                     downloadedFilePathCache.clear()
                     inFlightInboxThumbnailDownloads.clear()
@@ -1860,6 +1899,7 @@ class TdLibClientImpl(
             canBeEdited = message.isOutgoing && content is TdApi.MessageText,
             canBeDeletedForAll = message.isOutgoing,
             isPending = message.isSendingPending(),
+            isEdited = message.isEditedMessage() || (editedMessageDates[message.chatId to message.id] ?: 0) > 0,
             isAnimatedEmoji = isAnimatedEmoji,
             isLargeEmoji = isLargeEmoji,
         )

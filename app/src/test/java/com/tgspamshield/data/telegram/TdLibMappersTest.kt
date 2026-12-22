@@ -225,4 +225,13 @@ class TdLibMappersTest {
         assertEquals("Hi", dmSummary.lastMessageText)
         assertFalse(dmSummary.lastMessageIsMedia)
     }
+
+    @Test
+    fun isEditedMessageReflectsPositiveEditDate() {
+        val unedited = TdApi.Message().apply { editDate = 0 }
+        val edited = TdApi.Message().apply { editDate = 1_700_000_123 }
+
+        assertFalse(unedited.isEditedMessage())
+        assertTrue(edited.isEditedMessage())
+    }
 }

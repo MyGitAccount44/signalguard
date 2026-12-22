@@ -1088,6 +1088,42 @@ class TelegramChatViewModel(
         _uiState.update { it.copy(statusMessage = null) }
     }
 
+    fun showStatusMessage(message: String) {
+        if (message.isNotBlank()) {
+            _uiState.update { it.copy(statusMessage = message) }
+        }
+    }
+
+    fun onMentionClick(
+        mention: String,
+        onOpenChat: ((TelegramChatSummary) -> Unit)?,
+        onFallbackCopy: (String) -> Unit,
+    ) {
+        val trimmed = mention.trim()
+        if (trimmed.isEmpty()) return
+        val normalizedMention = if (trimmed.startsWith("@")) trimmed else "@$trimmed"
+        if (onOpenChat == null) {
+            onFallbackCopy(normalizedMention)
+            showStatusMessage("Copied $normalizedMention")
+            return
+        }
+        viewModelScope.launch {
+            val resolved = try {
+                telegramClient.resolveChatByUsername(normalizedMention)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Throwable) {
+                null
+            }
+            if (resolved != null && resolved.chatId != chatId) {
+                onOpenChat(resolved)
+            } else {
+                onFallbackCopy(normalizedMention)
+                showStatusMessage("Copied $normalizedMention")
+            }
+        }
+    }
+
     private fun reactWithFallback(
         message: TelegramChatMessage,
         requestedEmoji: String,

@@ -484,6 +484,9 @@ private fun TdApi.Sticker.toTelegramStickerMediaInfo(
 fun TdApi.Message.isSendingPending(): Boolean =
     sendingState is TdApi.MessageSendingStatePending
 
+fun TdApi.Message.isEditedMessage(): Boolean =
+    editDate > 0
+
 internal fun TdApi.MessageReaction.toReactionEmojiOrNull(): String? {
     if (totalCount <= 0) return null
     return when (val reactionType = type) {

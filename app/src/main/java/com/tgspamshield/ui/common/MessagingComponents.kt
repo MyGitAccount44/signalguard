@@ -68,6 +68,7 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.LinkAnnotation
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.TextLinkStyles
@@ -782,6 +783,8 @@ fun FloatingComposerBar(
 
 private val UrlRegex = Regex("https?://[^\\s<>()]+")
 private val TrailingUrlPunctuation = charArrayOf('.', ',', ')', ';', '!', '?')
+private val MentionRegex = Regex("(?<![A-Za-z0-9_@])@([A-Za-z0-9_]{3,})")
+internal const val MENTION_ANNOTATION_TAG = "MENTION"
 
 internal fun extractLinkRanges(text: String): List<Pair<IntRange, String>> {
     if (text.isEmpty()) return emptyList()
@@ -796,6 +799,88 @@ internal fun extractLinkRanges(text: String): List<Pair<IntRange, String>> {
         }
     }
     return results
+}
+
+internal fun extractMentionRanges(
+    text: String,
+    linkRanges: List<Pair<IntRange, String>> = extractLinkRanges(text),
+): List<Pair<IntRange, String>> {
+    if (text.isEmpty()) return emptyList()
+    val results = mutableListOf<Pair<IntRange, String>>()
+    for (match in MentionRegex.findAll(text)) {
+        val range = match.range
+        val overlapsUrl = linkRanges.any { (urlRange, _) ->
+            range.first <= urlRange.last && range.last >= urlRange.first
+        }
+        if (!overlapsUrl) {
+            results.add(range to match.value)
+        }
+    }
+    return results
+}
+
+internal fun buildLinkifiedAnnotatedString(
+    text: String,
+    linkColor: Color,
+    onUrlClick: (String) -> Unit,
+    onMentionClick: ((String) -> Unit)? = null,
+): AnnotatedString {
+    val linkRanges = extractLinkRanges(text)
+    val mentionRanges = extractMentionRanges(text, linkRanges)
+    return buildAnnotatedString {
+        append(text)
+        val linkStyles = TextLinkStyles(
+            style = SpanStyle(
+                color = linkColor,
+                textDecoration = TextDecoration.Underline,
+            ),
+        )
+        linkRanges.forEach { (range, matchedUrl) ->
+            addLink(
+                url = LinkAnnotation.Url(
+                    url = matchedUrl,
+                    styles = linkStyles,
+                    linkInteractionListener = {
+                        onUrlClick(matchedUrl)
+                    },
+                ),
+                start = range.first,
+                end = range.last + 1,
+            )
+        }
+        val mentionSpanStyle = SpanStyle(
+            color = linkColor,
+            textDecoration = TextDecoration.None,
+        )
+        val mentionStyles = TextLinkStyles(style = mentionSpanStyle)
+        mentionRanges.forEach { (range, mention) ->
+            addStringAnnotation(
+                tag = MENTION_ANNOTATION_TAG,
+                annotation = mention,
+                start = range.first,
+                end = range.last + 1,
+            )
+            if (onMentionClick != null) {
+                addLink(
+                    clickable = LinkAnnotation.Clickable(
+                        tag = MENTION_ANNOTATION_TAG,
+                        styles = mentionStyles,
+                        linkInteractionListener = {
+                            onMentionClick(mention)
+                        },
+                    ),
+                    start = range.first,
+                    end = range.last + 1,
+                )
+            } else {
+                addStyle(
+                    style = mentionSpanStyle,
+                    start = range.first,
+                    end = range.last + 1,
+                )
+            }
+        }
+    }
 }
 
 internal fun extractHostFallback(url: String): String {
@@ -817,33 +902,17 @@ fun LinkifiedMessageText(
     color: Color,
     style: TextStyle,
     modifier: Modifier = Modifier,
+    onMentionClick: ((String) -> Unit)? = null,
 ) {
     val uriHandler = LocalUriHandler.current
     val linkColor = MaterialTheme.colorScheme.primary
-    val linkRanges = remember(text) { extractLinkRanges(text) }
-    val annotated = remember(text, linkRanges, linkColor, uriHandler) {
-        buildAnnotatedString {
-            append(text)
-            val linkStyles = TextLinkStyles(
-                style = SpanStyle(
-                    color = linkColor,
-                    textDecoration = TextDecoration.Underline,
-                ),
-            )
-            linkRanges.forEach { (range, matchedUrl) ->
-                addLink(
-                    url = LinkAnnotation.Url(
-                        url = matchedUrl,
-                        styles = linkStyles,
-                        linkInteractionListener = {
-                            runCatching { uriHandler.openUri(matchedUrl) }
-                        },
-                    ),
-                    start = range.first,
-                    end = range.last + 1,
-                )
-            }
-        }
+    val annotated = remember(text, linkColor, uriHandler, onMentionClick) {
+        buildLinkifiedAnnotatedString(
+            text = text,
+            linkColor = linkColor,
+            onUrlClick = { matchedUrl -> runCatching { uriHandler.openUri(matchedUrl) } },
+            onMentionClick = onMentionClick,
+        )
     }
     Text(
         text = annotated,
@@ -869,6 +938,7 @@ fun CompactMessageTextWithMeta(
     textStyle: TextStyle,
     showMeta: Boolean,
     modifier: Modifier = Modifier,
+    onMentionClick: ((String) -> Unit)? = null,
     metaContent: @Composable () -> Unit,
 ) {
     if (showMeta && shouldUseInlineMessageMeta(text)) {
@@ -881,6 +951,7 @@ fun CompactMessageTextWithMeta(
                 text = text,
                 color = textColor,
                 style = textStyle,
+                onMentionClick = onMentionClick,
                 modifier = Modifier.weight(1f, fill = false),
             )
             metaContent()
@@ -894,6 +965,7 @@ fun CompactMessageTextWithMeta(
                 text = text,
                 color = textColor,
                 style = textStyle,
+                onMentionClick = onMentionClick,
                 modifier = Modifier.fillMaxWidth(),
             )
             if (showMeta) {
