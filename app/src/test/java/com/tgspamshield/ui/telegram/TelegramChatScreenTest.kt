@@ -735,9 +735,26 @@ class TelegramChatScreenTest {
                 }
             }
 
-            composeRule.onNodeWithTag("sender_avatar_1").assertIsDisplayed()
-            assertEquals(0, composeRule.onAllNodesWithTag("sender_avatar_2").fetchSemanticsNodes().size)
+            assertEquals(0, composeRule.onAllNodesWithTag("sender_avatar_1").fetchSemanticsNodes().size)
+            composeRule.onNodeWithTag("sender_avatar_2").assertIsDisplayed()
             composeRule.onNodeWithTag("sender_avatar_3").assertIsDisplayed()
+            composeRule.onAllNodesWithText("Bob Builder", useUnmergedTree = true).assertCountEquals(1)
+
+            val bubble1Bounds = composeRule
+                .onNodeWithTag("tg_bubble_1", useUnmergedTree = true)
+                .fetchSemanticsNode()
+                .boundsInRoot
+            val bubble2Bounds = composeRule
+                .onNodeWithTag("tg_bubble_2", useUnmergedTree = true)
+                .fetchSemanticsNode()
+                .boundsInRoot
+            val avatar2Bounds = composeRule
+                .onNodeWithTag("sender_avatar_2", useUnmergedTree = true)
+                .fetchSemanticsNode()
+                .boundsInRoot
+
+            assertEquals(bubble1Bounds.left, bubble2Bounds.left, 2f)
+            assertEquals(bubble2Bounds.bottom, avatar2Bounds.bottom, 2f)
 
             composeRule.waitUntil(timeoutMillis = 5_000) {
                 viewModel.uiState.value.downloadedPaths[avatarFileId] == avatarFile.absolutePath
@@ -5717,5 +5734,126 @@ class TelegramChatScreenTest {
             thumbFile.delete()
             videoFile.delete()
         }
+    }
+
+    @Test
+    fun floatingScrollToBottomButtonAppearsWhenScrolledUpAndScrollsToNewestMessage() {
+        val chatId = 701L
+        val messages = (1L..40L).map { id ->
+            TelegramChatMessage(
+                id = id,
+                chatId = chatId,
+                senderName = "Alice TG",
+                senderUserId = 9001L,
+                text = "Scrollable telegram msg $id",
+                timestampEpochMs = 1_735_000_000_000L + id * 1_000L,
+                isOutgoing = id % 2L == 0L,
+            )
+        }
+        val uiState = TelegramChatUiState(
+            chatId = chatId,
+            title = "Alice TG",
+            kind = TelegramChatKind.PRIVATE,
+            peerUserId = 9001L,
+            messages = messages,
+        )
+
+        composeRule.setContent {
+            TgSpamShieldTheme {
+                TelegramChatContent(
+                    uiState = uiState,
+                    onBack = {},
+                    onOpenInTelegram = {},
+                    onDraftChange = {},
+                    onSend = {},
+                    onDismissError = {},
+                )
+            }
+        }
+
+        composeRule.onNodeWithText("Scrollable telegram msg 40").assertIsDisplayed()
+        assertEquals(0, composeRule.onAllNodesWithTag("btn_scroll_to_bottom").fetchSemanticsNodes().size)
+
+        composeRule.onNodeWithTag("tg_chat_message_list").performScrollToIndex(0)
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText("Scrollable telegram msg 1").assertIsDisplayed()
+        assertEquals(0, composeRule.onAllNodesWithText("Scrollable telegram msg 40").fetchSemanticsNodes().size)
+
+        composeRule.onNodeWithTag("btn_scroll_to_bottom").assertIsDisplayed().performClick()
+
+        composeRule.waitUntil(timeoutMillis = 5_000) {
+            composeRule.onAllNodesWithText("Scrollable telegram msg 40").fetchSemanticsNodes().isNotEmpty()
+        }
+        composeRule.onNodeWithText("Scrollable telegram msg 40").assertIsDisplayed()
+        composeRule.waitUntil(timeoutMillis = 5_000) {
+            composeRule.onAllNodesWithTag("btn_scroll_to_bottom").fetchSemanticsNodes().isEmpty()
+        }
+    }
+
+    @Test
+    fun groupChatRendersSenderAvatarOnLastMessageInConsecutiveBurst() {
+        val chatId = -100200L
+        val uiState = TelegramChatUiState(
+            chatId = chatId,
+            title = "Core Team",
+            kind = TelegramChatKind.SUPERGROUP,
+            peerUserId = null,
+            messages = listOf(
+                TelegramChatMessage(
+                    id = 1L,
+                    chatId = chatId,
+                    senderName = "Bob Builder",
+                    senderUserId = 8002L,
+                    text = "Burst message one",
+                    timestampEpochMs = 1_735_000_100_000L,
+                    isOutgoing = false,
+                ),
+                TelegramChatMessage(
+                    id = 2L,
+                    chatId = chatId,
+                    senderName = "Bob Builder",
+                    senderUserId = 8002L,
+                    text = "Burst message two",
+                    timestampEpochMs = 1_735_000_110_000L,
+                    isOutgoing = false,
+                ),
+                TelegramChatMessage(
+                    id = 3L,
+                    chatId = chatId,
+                    senderName = "Bob Builder",
+                    senderUserId = 8002L,
+                    text = "Burst message three",
+                    timestampEpochMs = 1_735_000_120_000L,
+                    isOutgoing = false,
+                ),
+                TelegramChatMessage(
+                    id = 4L,
+                    chatId = chatId,
+                    senderName = "Carol Ops",
+                    senderUserId = 8003L,
+                    text = "Single message from Carol",
+                    timestampEpochMs = 1_735_000_200_000L,
+                    isOutgoing = false,
+                ),
+            ),
+        )
+
+        composeRule.setContent {
+            TgSpamShieldTheme {
+                TelegramChatContent(
+                    uiState = uiState,
+                    onBack = {},
+                    onOpenInTelegram = {},
+                    onDraftChange = {},
+                    onSend = {},
+                    onDismissError = {},
+                )
+            }
+        }
+
+        assertEquals(0, composeRule.onAllNodesWithTag("sender_avatar_1").fetchSemanticsNodes().size)
+        assertEquals(0, composeRule.onAllNodesWithTag("sender_avatar_2").fetchSemanticsNodes().size)
+        composeRule.onNodeWithTag("sender_avatar_3").assertIsDisplayed()
+        composeRule.onNodeWithTag("sender_avatar_4").assertIsDisplayed()
     }
 }

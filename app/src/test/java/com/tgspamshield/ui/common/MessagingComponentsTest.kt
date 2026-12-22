@@ -9,14 +9,19 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.test.assertCountEquals
+import androidx.compose.ui.test.assertHeightIsEqualTo
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertWidthIsEqualTo
 import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.text.LinkAnnotation
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.unit.dp
+import com.tgspamshield.domain.messaging.MessageSource
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -458,6 +463,38 @@ class MessagingComponentsTest {
             assertTrue("Width $outW out of bounds for ($w, $h)", outW in 140f..240f)
             assertTrue("Height $outH out of bounds for ($w, $h)", outH in 110f..260f)
         }
+    }
+
+    @Test
+    fun conversationAvatarShowsFullSizeOnlineRingOnlyWhenOnlineWithoutBlockingChannelBadge() {
+        composeRule.setContent {
+            MaterialTheme {
+                Column(modifier = Modifier.padding(16.dp)) {
+                    ConversationAvatar(
+                        title = "Alice TG",
+                        source = MessageSource.TELEGRAM,
+                        size = 46.dp,
+                        showOnlineIndicator = true,
+                        modifier = Modifier.testTag("avatar_online"),
+                    )
+                    ConversationAvatar(
+                        title = "Bob TG",
+                        source = MessageSource.TELEGRAM,
+                        size = 46.dp,
+                        showOnlineIndicator = false,
+                        modifier = Modifier.testTag("avatar_offline"),
+                    )
+                }
+            }
+        }
+
+        composeRule.onAllNodesWithTag("online_indicator", useUnmergedTree = true).assertCountEquals(1)
+        composeRule.onNodeWithTag("online_indicator", useUnmergedTree = true)
+            .assertIsDisplayed()
+            .assertWidthIsEqualTo(46.dp)
+            .assertHeightIsEqualTo(46.dp)
+        composeRule.onNodeWithTag("avatar_online").assertIsDisplayed()
+        composeRule.onNodeWithTag("avatar_offline").assertIsDisplayed()
     }
 }
 

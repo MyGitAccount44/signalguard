@@ -4,6 +4,10 @@ import android.Manifest
 import android.content.Context
 import android.content.pm.PackageManager
 import androidx.activity.compose.BackHandler
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -39,6 +43,7 @@ import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.rounded.KeyboardArrowDown
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -58,9 +63,11 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -97,6 +104,7 @@ import com.tgspamshield.ui.common.modernBubbleShape
 import com.tgspamshield.ui.theme.LocalChatAppearance
 import com.tgspamshield.ui.theme.effectiveIncomingGradient
 import com.tgspamshield.ui.theme.effectiveOutgoingGradient
+import kotlinx.coroutines.launch
 import java.time.Instant
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
@@ -196,6 +204,14 @@ fun SmsThreadContent(
     val listState = rememberLazyListState()
     val clipboardManager = LocalClipboardManager.current
     val appearance = LocalChatAppearance.current
+    val coroutineScope = rememberCoroutineScope()
+    val showScrollToBottom by remember(listState) {
+        derivedStateOf {
+            listState.layoutInfo.totalItemsCount > 0 &&
+                (listState.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: 0) <
+                listState.layoutInfo.totalItemsCount - 2
+        }
+    }
 
     var hasInitialScrolled by remember { mutableStateOf(false) }
     var previousLastMessageId by remember { mutableStateOf<Long?>(null) }
@@ -529,6 +545,41 @@ fun SmsThreadContent(
                                     )
                                 }
                             }
+                        }
+                    }
+                }
+
+                androidx.compose.animation.AnimatedVisibility(
+                    visible = showScrollToBottom,
+                    enter = fadeIn() + scaleIn(),
+                    exit = fadeOut() + scaleOut(),
+                    modifier = Modifier
+                        .align(Alignment.BottomEnd)
+                        .padding(end = 14.dp, bottom = 12.dp),
+                ) {
+                    Surface(
+                        onClick = {
+                            coroutineScope.launch {
+                                listState.animateScrollToItem(
+                                    (listState.layoutInfo.totalItemsCount - 1).coerceAtLeast(0),
+                                )
+                            }
+                        },
+                        shape = CircleShape,
+                        color = MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.94f),
+                        contentColor = MaterialTheme.colorScheme.onSurface,
+                        tonalElevation = 4.dp,
+                        shadowElevation = 4.dp,
+                        modifier = Modifier
+                            .size(44.dp)
+                            .testTag("btn_scroll_to_bottom"),
+                    ) {
+                        Box(contentAlignment = Alignment.Center) {
+                            Icon(
+                                imageVector = Icons.Rounded.KeyboardArrowDown,
+                                contentDescription = "Scroll to bottom",
+                                modifier = Modifier.size(24.dp),
+                            )
                         }
                     }
                 }

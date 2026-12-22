@@ -7,6 +7,10 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.Image
@@ -55,6 +59,7 @@ import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.KeyboardArrowUp
 import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.rounded.KeyboardArrowDown
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -76,6 +81,7 @@ import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -294,6 +300,13 @@ fun TelegramChatContent(
     val context = LocalContext.current
     val appearance = LocalChatAppearance.current
     val coroutineScope = rememberCoroutineScope()
+    val showScrollToBottom by remember(listState) {
+        derivedStateOf {
+            listState.layoutInfo.totalItemsCount > 0 &&
+                (listState.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: 0) <
+                listState.layoutInfo.totalItemsCount - 2
+        }
+    }
     val effectiveOnMentionClick: (String) -> Unit = onMentionClick ?: { mention ->
         val normalized = if (mention.startsWith("@")) mention else "@$mention"
         clipboardManager.setText(AnnotatedString(normalized))
@@ -881,6 +894,17 @@ fun TelegramChatContent(
                                     previousMessage != null &&
                                     isSameTelegramSender(previousMessage, message)
 
+                                val nextMessage = if (index < uiState.messages.lastIndex) uiState.messages[index + 1] else null
+                                val nextDate = if (nextMessage != null && nextMessage.timestampEpochMs > 0L) {
+                                    Instant.ofEpochMilli(nextMessage.timestampEpochMs).atZone(zoneId).toLocalDate()
+                                } else {
+                                    null
+                                }
+                                val nextStartsDateDivider = nextDate != null && nextDate != currentDate
+                                val isGroupedWithNext = !nextStartsDateDivider &&
+                                    nextMessage != null &&
+                                    isSameTelegramSender(message, nextMessage)
+
                                 Column(modifier = Modifier.fillMaxWidth()) {
                                     if (showDateDivider) {
                                         ChatDateDivider(
@@ -893,7 +917,7 @@ fun TelegramChatContent(
                                         lastReadOutboxMessageId = uiState.lastReadOutboxMessageId,
                                         showSenderName = showSenderNameInBubbles && !isGroupedWithPrevious,
                                         showSenderAvatarColumn = showSenderNameInBubbles && !message.isOutgoing,
-                                        showSenderAvatar = showSenderNameInBubbles && !message.isOutgoing && !isGroupedWithPrevious,
+                                        showSenderAvatar = showSenderNameInBubbles && !message.isOutgoing && !isGroupedWithNext,
                                         downloadedPaths = uiState.downloadedPaths,
                                         downloadingFileIds = uiState.downloadingFileIds,
                                         isMultiSelectMode = isMultiSelectMode,
@@ -953,6 +977,41 @@ fun TelegramChatContent(
                                     )
                                 }
                             }
+                        }
+                    }
+                }
+
+                androidx.compose.animation.AnimatedVisibility(
+                    visible = showScrollToBottom,
+                    enter = fadeIn() + scaleIn(),
+                    exit = fadeOut() + scaleOut(),
+                    modifier = Modifier
+                        .align(Alignment.BottomEnd)
+                        .padding(end = 14.dp, bottom = 12.dp),
+                ) {
+                    Surface(
+                        onClick = {
+                            coroutineScope.launch {
+                                listState.animateScrollToItem(
+                                    (listState.layoutInfo.totalItemsCount - 1).coerceAtLeast(0),
+                                )
+                            }
+                        },
+                        shape = CircleShape,
+                        color = MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.94f),
+                        contentColor = MaterialTheme.colorScheme.onSurface,
+                        tonalElevation = 4.dp,
+                        shadowElevation = 4.dp,
+                        modifier = Modifier
+                            .size(44.dp)
+                            .testTag("btn_scroll_to_bottom"),
+                    ) {
+                        Box(contentAlignment = Alignment.Center) {
+                            Icon(
+                                imageVector = Icons.Rounded.KeyboardArrowDown,
+                                contentDescription = "Scroll to bottom",
+                                modifier = Modifier.size(24.dp),
+                            )
                         }
                     }
                 }
@@ -2411,7 +2470,7 @@ private fun TelegramMessageBubble(
                 ?: message.senderAvatarFileId?.let { downloadedPaths[it] }
             Row(
                 modifier = Modifier.weight(1f),
-                verticalAlignment = Alignment.Top,
+                verticalAlignment = Alignment.Bottom,
             ) {
                 if (showSenderAvatar) {
                     ConversationAvatar(

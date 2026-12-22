@@ -224,6 +224,15 @@ fun ConversationAvatar(
             }
         }
 
+        if (showOnlineIndicator) {
+            Box(
+                modifier = Modifier
+                    .matchParentSize()
+                    .border(2.5.dp, Color(0xFF22C55E), CircleShape)
+                    .testTag("online_indicator"),
+            )
+        }
+
         if (source != null) {
             ChannelIconBadge(
                 source = source,
@@ -231,18 +240,6 @@ fun ConversationAvatar(
                 modifier = Modifier
                     .align(Alignment.BottomEnd)
                     .border(1.5.dp, MaterialTheme.colorScheme.surface, CircleShape),
-            )
-        }
-
-        if (showOnlineIndicator) {
-            Box(
-                modifier = Modifier
-                    .align(Alignment.BottomEnd)
-                    .size(11.dp)
-                    .clip(CircleShape)
-                    .background(Color(0xFF22C55E))
-                    .border(2.dp, MaterialTheme.colorScheme.surface, CircleShape)
-                    .testTag("online_indicator"),
             )
         }
     }

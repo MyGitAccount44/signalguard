@@ -1267,4 +1267,69 @@ class SmsScreensTest {
             .boundsInRoot
         assertTrue(multiReceiptBounds.top >= multiTextBounds.bottom)
     }
+
+    @Test
+    @Config(qualifiers = "w411dp-h891dp")
+    fun smsThreadFloatingScrollToBottomButtonAppearsWhenScrolledUpAndScrollsToNewest() {
+        val initialList = (1L..40L).map { id ->
+            SmsMessageRecord(
+                id = id,
+                threadId = 42L,
+                address = "+15550100",
+                body = "Scrollable SMS $id",
+                dateEpochMs = 1_735_000_000_000L + id * 1_000L,
+                isIncoming = id % 2L == 1L,
+                isRead = true,
+            )
+        }
+        val fakeStore = FakeSmsStore(
+            initialThreads = listOf(
+                SmsThreadSummary(
+                    threadId = 42L,
+                    address = "+15550100",
+                    displayName = "Alex Neighbor",
+                    snippet = "Scrollable SMS 40",
+                    dateEpochMs = 1_735_000_040_000L,
+                    unreadCount = 0,
+                ),
+            ),
+            initialMessages = mapOf(42L to initialList),
+            initialDisplayNames = mapOf("+15550100" to "Alex Neighbor"),
+        )
+        val viewModel = SmsThreadViewModel(
+            smsStore = fakeStore,
+            initialThreadId = 42L,
+            initialAddress = "+15550100",
+        )
+
+        composeRule.setContent {
+            TgSpamShieldTheme {
+                SmsThreadRoute(
+                    viewModel = viewModel,
+                    onBack = {},
+                )
+            }
+        }
+
+        composeRule.waitUntil(timeoutMillis = 5_000) {
+            viewModel.uiState.value.messages.size == 40
+        }
+        composeRule.onNodeWithText("Scrollable SMS 40").assertIsDisplayed()
+        assertEquals(0, composeRule.onAllNodesWithTag("btn_scroll_to_bottom").fetchSemanticsNodes().size)
+
+        composeRule.onNodeWithTag("sms_thread_message_list").performScrollToIndex(0)
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText("Scrollable SMS 1").assertIsDisplayed()
+        assertEquals(0, composeRule.onAllNodesWithText("Scrollable SMS 40").fetchSemanticsNodes().size)
+
+        composeRule.onNodeWithTag("btn_scroll_to_bottom").assertIsDisplayed().performClick()
+
+        composeRule.waitUntil(timeoutMillis = 5_000) {
+            composeRule.onAllNodesWithText("Scrollable SMS 40").fetchSemanticsNodes().isNotEmpty()
+        }
+        composeRule.onNodeWithText("Scrollable SMS 40").assertIsDisplayed()
+        composeRule.waitUntil(timeoutMillis = 5_000) {
+            composeRule.onAllNodesWithTag("btn_scroll_to_bottom").fetchSemanticsNodes().isEmpty()
+        }
+    }
 }
