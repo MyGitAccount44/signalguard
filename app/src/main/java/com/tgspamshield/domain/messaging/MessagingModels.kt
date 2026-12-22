@@ -115,7 +115,6 @@ data class TelegramMediaInfo(
     val thumbnailLocalPath: String? = null,
     val stickerFormat: TelegramStickerFormat? = null,
     val stickerEmoji: String? = null,
-    val fileSizeBytes: Long? = null,
 )
 
 data class TelegramReplyPreview(
@@ -124,12 +123,20 @@ data class TelegramReplyPreview(
     val snippet: String,
 )
 
+data class TelegramReactionSender(
+    val userId: Long,
+    val displayName: String,
+    val avatarLocalPath: String? = null,
+    val avatarFileId: Int? = null,
+)
+
 data class TelegramReactionCount(
     val emoji: String,
     val count: Int,
     val isChosen: Boolean = false,
     val recentReactorAvatarPaths: List<String> = emptyList(),
     val recentReactorUserIds: List<Long> = emptyList(),
+    val recentReactors: List<TelegramReactionSender> = emptyList(),
 )
 
 data class TelegramReactionUpdate(

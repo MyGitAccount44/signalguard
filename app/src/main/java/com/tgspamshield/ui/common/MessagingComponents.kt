@@ -78,6 +78,7 @@ import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import com.tgspamshield.R
 import com.tgspamshield.domain.messaging.MessageDeliveryStatus
 import com.tgspamshield.domain.messaging.MessageSource
@@ -207,12 +208,17 @@ fun ConversationAvatar(
                 Text(
                     text = initials,
                     color = Color.White,
-                    style = if (size < 40.dp) {
-                        MaterialTheme.typography.labelMedium
-                    } else {
-                        MaterialTheme.typography.titleMedium
+                    style = when {
+                        size <= 22.dp -> MaterialTheme.typography.labelSmall.copy(
+                            fontSize = 8.sp,
+                            lineHeight = 9.sp,
+                        )
+                        size < 40.dp -> MaterialTheme.typography.labelMedium
+                        else -> MaterialTheme.typography.titleMedium
                     },
                     fontWeight = FontWeight.SemiBold,
+                    maxLines = 1,
+                    softWrap = false,
                 )
             }
         }

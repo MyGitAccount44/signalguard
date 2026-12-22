@@ -2090,6 +2090,7 @@ private fun TelegramMessageBubble(
                                     ReactionPill(
                                         message = message,
                                         reaction = reaction,
+                                        downloadedPaths = downloadedPaths,
                                         onToggleReaction = onToggleReaction,
                                         onInspectReaction = onInspectReaction,
                                     )
@@ -2109,6 +2110,7 @@ private fun TelegramMessageBubble(
                                     ReactionPill(
                                         message = message,
                                         reaction = message.reactions.first(),
+                                        downloadedPaths = downloadedPaths,
                                         onToggleReaction = onToggleReaction,
                                         onInspectReaction = onInspectReaction,
                                     )
@@ -2130,6 +2132,7 @@ private fun TelegramMessageBubble(
                                         ReactionPill(
                                             message = message,
                                             reaction = reaction,
+                                            downloadedPaths = downloadedPaths,
                                             onToggleReaction = onToggleReaction,
                                             onInspectReaction = onInspectReaction,
                                         )
@@ -2761,6 +2764,7 @@ private fun TelegramMessageMeta(
 private fun ReactionPill(
     message: TelegramChatMessage,
     reaction: TelegramReactionCount,
+    downloadedPaths: Map<Int, String> = emptyMap(),
     onToggleReaction: (TelegramChatMessage, String) -> Unit,
     onInspectReaction: (TelegramChatMessage, String) -> Unit,
 ) {
@@ -2779,7 +2783,10 @@ private fun ReactionPill(
     } else {
         BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
     }
-    val showAvatarStack = reaction.recentReactorAvatarPaths.isNotEmpty() && reaction.count <= 3
+    val reactorsToRender = reaction.recentReactors.take(3)
+    val hasRecentReactors = reactorsToRender.isNotEmpty()
+    val hasLegacyPaths = reaction.recentReactorAvatarPaths.isNotEmpty()
+    val showAvatarStack = reaction.count <= 3 && (hasRecentReactors || hasLegacyPaths)
     Surface(
         color = chipContainer,
         contentColor = chipContent,
@@ -2808,13 +2815,32 @@ private fun ReactionPill(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy((-6).dp),
                 ) {
-                    reaction.recentReactorAvatarPaths.take(3).forEachIndexed { index, path ->
-                        ReactionMiniAvatar(
-                            path = path,
-                            pillBackgroundColor = chipContainer,
-                            fallbackColor = chipContent.copy(alpha = 0.22f),
-                            modifier = Modifier.testTag("reaction_avatar_${message.id}_${reaction.emoji}_$index"),
-                        )
+                    if (hasRecentReactors) {
+                        reactorsToRender.forEachIndexed { index, sender ->
+                            val resolvedPath = sender.avatarLocalPath?.takeIf { it.isNotBlank() }
+                                ?: sender.avatarFileId?.let { downloadedPaths[it] }?.takeIf { it.isNotBlank() }
+                            ConversationAvatar(
+                                title = sender.displayName,
+                                source = null,
+                                avatarLocalPath = resolvedPath,
+                                size = 18.dp,
+                                modifier = Modifier
+                                    .border(1.dp, chipContainer, CircleShape)
+                                    .testTag("reaction_avatar_${message.id}_${reaction.emoji}_$index"),
+                            )
+                        }
+                    } else {
+                        reaction.recentReactorAvatarPaths.take(3).forEachIndexed { index, path ->
+                            ConversationAvatar(
+                                title = "",
+                                source = null,
+                                avatarLocalPath = path.takeIf { it.isNotBlank() },
+                                size = 18.dp,
+                                modifier = Modifier
+                                    .border(1.dp, chipContainer, CircleShape)
+                                    .testTag("reaction_avatar_${message.id}_${reaction.emoji}_$index"),
+                            )
+                        }
                     }
                 }
             } else {
@@ -2824,46 +2850,6 @@ private fun ReactionPill(
                     fontWeight = if (reaction.isChosen) FontWeight.SemiBold else FontWeight.Normal,
                 )
             }
-        }
-    }
-}
-
-@Composable
-private fun ReactionMiniAvatar(
-    path: String,
-    pillBackgroundColor: Color,
-    fallbackColor: Color,
-    modifier: Modifier = Modifier,
-) {
-    var avatarBitmap by remember(path) {
-        mutableStateOf<ImageBitmap?>(
-            if (path.isNotBlank()) LocalBitmapCache.getCached(path, 256) else null,
-        )
-    }
-    LaunchedEffect(path) {
-        if (path.isNotBlank() && avatarBitmap == null) {
-            avatarBitmap = LocalBitmapCache.loadDownsampledBitmap(
-                path = path,
-                maxDimensionPx = 256,
-            )
-        }
-    }
-
-    Box(
-        modifier = modifier
-            .size(18.dp)
-            .border(1.dp, pillBackgroundColor, CircleShape)
-            .clip(CircleShape)
-            .background(fallbackColor),
-    ) {
-        val loadedBitmap = avatarBitmap
-        if (loadedBitmap != null) {
-            Image(
-                bitmap = loadedBitmap,
-                contentDescription = null,
-                contentScale = ContentScale.Crop,
-                modifier = Modifier.fillMaxSize(),
-            )
         }
     }
 }

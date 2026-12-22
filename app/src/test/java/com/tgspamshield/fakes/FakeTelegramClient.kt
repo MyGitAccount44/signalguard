@@ -162,6 +162,7 @@ class FakeTelegramClient(
     var onMutation: (suspend (String) -> Unit)? = null
     var getChatsGate: CompletableDeferred<Unit>? = null
     var getOlderMessagesGate: CompletableDeferred<Unit>? = null
+    var downloadFileGate: CompletableDeferred<Unit>? = null
 
     private fun record(method: String, targetId: Long? = null) {
         callRecords.add(CallRecord(method = method, targetId = targetId))
@@ -456,6 +457,7 @@ class FakeTelegramClient(
     }
 
     override suspend fun downloadFile(fileId: Int): String? {
+        downloadFileGate?.await()
         record("downloadFile")
         downloadedFileIds.add(fileId)
         return downloadableFiles[fileId]

@@ -8,6 +8,7 @@ import com.tgspamshield.domain.messaging.TelegramChatMessage
 import com.tgspamshield.domain.messaging.TelegramChatSummary
 import com.tgspamshield.domain.messaging.TelegramMediaKind
 import com.tgspamshield.domain.messaging.TelegramMessageReactor
+import com.tgspamshield.domain.messaging.TelegramReactionSender
 import com.tgspamshield.domain.messaging.TelegramReactionUpdate
 import com.tgspamshield.domain.messaging.TelegramReplyPreview
 import com.tgspamshield.domain.model.GroupAddEvent
@@ -64,12 +65,18 @@ class TdLibClientImpl(
     @Volatile
     private var cachedCurrentUser: UserProfile? = null
 
+    private data class CachedInteractionInfo(
+        val info: TdApi.MessageInteractionInfo?,
+        val fromLiveUpdate: Boolean,
+        val seq: Long,
+    )
+
     private val userCache = ConcurrentHashMap<Long, UserProfile>()
     private val userAvatarCache = ConcurrentHashMap<Long, Pair<Int, String?>>()
     private val chatCache = ConcurrentHashMap<Long, TdApi.Chat>()
     private val reactionUpdateSeq = AtomicLong(0L)
     private val latestReactionSeq = ConcurrentHashMap<Pair<Long, Long>, Long>()
-    private val latestInteractionInfo = ConcurrentHashMap<Pair<Long, Long>, TdApi.MessageInteractionInfo>()
+    private val latestInteractionInfo = ConcurrentHashMap<Pair<Long, Long>, CachedInteractionInfo>()
     private val inFlightAvatarDownloads = ConcurrentHashMap<Int, Deferred<String?>>()
 
     private var authGeneration: Long = 0L
@@ -313,6 +320,7 @@ class TdLibClientImpl(
         limit: Int,
         fromMessageId: Long,
     ): List<TelegramChatMessage> {
+        val seqBeforeFetch = reactionUpdateSeq.get()
         val collectedById = LinkedHashMap<Long, TdApi.Message>()
         var cursor = fromMessageId
         val visitedCursors = mutableSetOf<Long>()
@@ -345,15 +353,52 @@ class TdLibClientImpl(
         val fallbackChatTitle = getOrFetchChat(chatId)?.title.orEmpty()
         if (collectedById.isEmpty()) return emptyList()
 
+        // TDLib GetChatHistory can return locally cached messages with null/stale interactionInfo
+        // (especially on older/paginated pages). Best-effort GetMessages refreshes server state.
+        val refreshedByGetMessages = mutableSetOf<Long>()
+        val refreshedMessages = try {
+            sendQuery<TdApi.Messages>(
+                TdApi.GetMessages(chatId, collectedById.keys.toLongArray()),
+            ).messages?.filterNotNull().orEmpty()
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Throwable) {
+            emptyList()
+        }
+        for (freshMsg in refreshedMessages) {
+            val existing = collectedById[freshMsg.id]
+            if (existing == null || freshMsg.interactionInfo != null) {
+                collectedById[freshMsg.id] = freshMsg
+                refreshedByGetMessages.add(freshMsg.id)
+            }
+        }
+
+        val effectiveInteractionInfoById = HashMap<Long, TdApi.MessageInteractionInfo?>(collectedById.size)
+        for (msg in collectedById.values) {
+            val key = msg.chatId to msg.id
+            val live = latestInteractionInfo[key]
+            val effective = when {
+                live != null && live.fromLiveUpdate && live.seq > seqBeforeFetch -> live.info
+                msg.id in refreshedByGetMessages -> msg.interactionInfo
+                live != null && live.fromLiveUpdate -> live.info
+                else -> msg.interactionInfo
+            }
+            effectiveInteractionInfoById[msg.id] = effective
+            if (effective != null && (live == null || !live.fromLiveUpdate)) {
+                val seq = reactionUpdateSeq.incrementAndGet()
+                latestReactionSeq[key] = seq
+                latestInteractionInfo[key] = CachedInteractionInfo(
+                    info = effective,
+                    fromLiveUpdate = false,
+                    seq = seq,
+                )
+            }
+        }
+
         val senderUserIds = collectedById.values
             .mapNotNull { (it.senderId as? TdApi.MessageSenderUser)?.userId }
-        val reactorUserIds = collectedById.values
-            .flatMap { msg ->
-                msg.interactionInfo?.reactions?.reactions
-                    ?.filterNotNull()
-                    ?.flatMap { it.extractRecentReactorUserIds() }
-                    .orEmpty()
-            }
+        val reactorUserIds = effectiveInteractionInfoById.values
+            .flatMap { info -> collectReactorUserIds(info) }
         val missingUserIds = (senderUserIds + reactorUserIds)
             .distinct()
             .filter { it > 0L && !userCache.containsKey(it) }
@@ -373,12 +418,13 @@ class TdLibClientImpl(
             }
         }
 
-        val attemptedAvatarDownloads = mutableSetOf<Int>()
+        val failedAvatarFileIds = mutableSetOf<Int>()
         val mapped = collectedById.values.map { message ->
             mapTdMessage(
                 message = message,
                 fallbackChatTitle = fallbackChatTitle,
-                attemptedAvatarDownloads = attemptedAvatarDownloads,
+                interactionInfoOverride = effectiveInteractionInfoById[message.id],
+                failedAvatarFileIds = failedAvatarFileIds,
             )
         }
         val byId = mapped.associateBy { it.id }
@@ -1512,22 +1558,44 @@ class TdLibClientImpl(
         }
     }
 
+    private fun resolveReactionSender(userId: Long): TelegramReactionSender {
+        val user = userCache[userId]
+        val displayName = if (user != null) {
+            listOf(user.firstName, user.lastName)
+                .filter { it.isNotBlank() }
+                .joinToString(" ")
+                .ifBlank { user.username?.let { "@$it" } ?: "User $userId" }
+        } else {
+            "User $userId"
+        }
+        val avatarEntry = userAvatarCache[userId]
+        val avatarFileId = avatarEntry?.first?.takeIf { it > 0 }
+        val avatarLocalPath = avatarEntry?.second?.takeIf { it.isNotBlank() }
+        return TelegramReactionSender(
+            userId = userId,
+            displayName = displayName,
+            avatarLocalPath = avatarLocalPath,
+            avatarFileId = avatarFileId,
+        )
+    }
+
     private fun handleUpdateMessageInteractionInfo(update: TdApi.UpdateMessageInteractionInfo) {
         val key = update.chatId to update.messageId
         val seq = reactionUpdateSeq.incrementAndGet()
         latestReactionSeq[key] = seq
-        val info = update.interactionInfo
-        if (info != null) {
-            latestInteractionInfo[key] = info
-        } else {
-            latestInteractionInfo.remove(key)
-        }
+        latestInteractionInfo[key] = CachedInteractionInfo(
+            info = update.interactionInfo,
+            fromLiveUpdate = true,
+            seq = seq,
+        )
 
         val reactorUserIds = collectReactorUserIds(update.interactionInfo)
         val missingUserIds = reactorUserIds.filter { !userCache.containsKey(it) }
 
         if (missingUserIds.isEmpty()) {
-            val mapped = update.interactionInfo.extractReactions { uid -> userAvatarCache[uid]?.second }
+            val mapped = update.interactionInfo.extractReactions(
+                resolveReactionSender = ::resolveReactionSender,
+            )
             _reactionUpdates.tryEmit(
                 TelegramReactionUpdate(
                     chatId = update.chatId,
@@ -1542,9 +1610,9 @@ class TdLibClientImpl(
                         pendingFileIds.map { fid -> async { downloadUserAvatarDeduped(fid) } }.awaitAll()
                     }.any { !it.isNullOrBlank() }
                     if (anyDownloaded && latestReactionSeq[key] == seq) {
-                        val refreshed = latestInteractionInfo[key].extractReactions { uid ->
-                            userAvatarCache[uid]?.second
-                        }
+                        val refreshed = latestInteractionInfo[key]?.info.extractReactions(
+                            resolveReactionSender = ::resolveReactionSender,
+                        )
                         _reactionUpdates.emit(
                             TelegramReactionUpdate(
                                 chatId = update.chatId,
@@ -1571,7 +1639,9 @@ class TdLibClientImpl(
                     }.awaitAll()
                 }
                 if (latestReactionSeq[key] != seq) return@launch
-                val mapped = latestInteractionInfo[key].extractReactions { uid -> userAvatarCache[uid]?.second }
+                val mapped = latestInteractionInfo[key]?.info.extractReactions(
+                    resolveReactionSender = ::resolveReactionSender,
+                )
                 _reactionUpdates.emit(
                     TelegramReactionUpdate(
                         chatId = update.chatId,
@@ -1585,9 +1655,9 @@ class TdLibClientImpl(
                         pendingFileIds.map { fid -> async { downloadUserAvatarDeduped(fid) } }.awaitAll()
                     }.any { !it.isNullOrBlank() }
                     if (anyDownloaded && latestReactionSeq[key] == seq) {
-                        val refreshed = latestInteractionInfo[key].extractReactions { uid ->
-                            userAvatarCache[uid]?.second
-                        }
+                        val refreshed = latestInteractionInfo[key]?.info.extractReactions(
+                            resolveReactionSender = ::resolveReactionSender,
+                        )
                         _reactionUpdates.emit(
                             TelegramReactionUpdate(
                                 chatId = update.chatId,
@@ -1604,7 +1674,8 @@ class TdLibClientImpl(
     private suspend fun mapTdMessage(
         message: TdApi.Message,
         fallbackChatTitle: String,
-        attemptedAvatarDownloads: MutableSet<Int> = mutableSetOf(),
+        interactionInfoOverride: TdApi.MessageInteractionInfo? = message.interactionInfo,
+        failedAvatarFileIds: MutableSet<Int> = mutableSetOf(),
     ): TelegramChatMessage {
         var senderAvatarFileId: Int? = null
         var senderAvatarLocalPath: String? = null
@@ -1641,7 +1712,7 @@ class TdLibClientImpl(
             }
         }
 
-        val reactorUserIds = collectReactorUserIds(message.interactionInfo)
+        val reactorUserIds = collectReactorUserIds(interactionInfoOverride)
         val missingReactorIds = reactorUserIds.filter { !userCache.containsKey(it) }
         if (missingReactorIds.isNotEmpty()) {
             coroutineScope {
@@ -1660,25 +1731,38 @@ class TdLibClientImpl(
         }
 
         val pendingReactorFileIds = pendingAvatarFileIdsForUsers(reactorUserIds)
-            .filter { attemptedAvatarDownloads.add(it) }
+            .filter { it !in failedAvatarFileIds }
         if (pendingReactorFileIds.isNotEmpty()) {
             val key = message.chatId to message.id
-            val seq = reactionUpdateSeq.incrementAndGet()
-            latestReactionSeq[key] = seq
-            val info = message.interactionInfo
-            if (info != null) {
-                latestInteractionInfo[key] = info
+            val existingCached = latestInteractionInfo[key]
+            val seq = if (existingCached != null && existingCached.fromLiveUpdate) {
+                existingCached.seq
             } else {
-                latestInteractionInfo.remove(key)
+                val nextSeq = reactionUpdateSeq.incrementAndGet()
+                latestReactionSeq[key] = nextSeq
+                latestInteractionInfo[key] = CachedInteractionInfo(
+                    info = interactionInfoOverride,
+                    fromLiveUpdate = false,
+                    seq = nextSeq,
+                )
+                nextSeq
             }
             externalScope.launch {
-                val anyDownloaded = coroutineScope {
-                    pendingReactorFileIds.map { fid -> async { downloadUserAvatarDeduped(fid) } }.awaitAll()
-                }.any { !it.isNullOrBlank() }
-                if (anyDownloaded && latestReactionSeq[key] == seq) {
-                    val refreshed = latestInteractionInfo[key].extractReactions { uid ->
-                        userAvatarCache[uid]?.second
+                val results = coroutineScope {
+                    pendingReactorFileIds.map { fid ->
+                        async { fid to downloadUserAvatarDeduped(fid) }
+                    }.awaitAll()
+                }
+                results.forEach { (fid, path) ->
+                    if (path.isNullOrBlank()) {
+                        failedAvatarFileIds.add(fid)
                     }
+                }
+                val anyDownloaded = results.any { (_, path) -> !path.isNullOrBlank() }
+                if (anyDownloaded && latestReactionSeq[key] == seq) {
+                    val refreshed = latestInteractionInfo[key]?.info.extractReactions(
+                        resolveReactionSender = ::resolveReactionSender,
+                    )
                     _reactionUpdates.emit(
                         TelegramReactionUpdate(
                             chatId = message.chatId,
@@ -1706,7 +1790,9 @@ class TdLibClientImpl(
             isMediaPlaceholder = content !is TdApi.MessageText && !isAnimatedEmoji,
             media = media,
             replyToMessageId = (message.replyTo as? TdApi.MessageReplyToMessage)?.messageId?.takeIf { it > 0L },
-            reactions = message.extractReactions { uid -> userAvatarCache[uid]?.second },
+            reactions = interactionInfoOverride.extractReactions(
+                resolveReactionSender = ::resolveReactionSender,
+            ),
             senderAvatarFileId = senderAvatarFileId,
             senderAvatarLocalPath = senderAvatarLocalPath,
             linkPreview = content.extractLinkPreview(),

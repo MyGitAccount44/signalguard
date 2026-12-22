@@ -6,6 +6,7 @@ import com.tgspamshield.domain.messaging.TelegramLinkPreview
 import com.tgspamshield.domain.messaging.TelegramMediaInfo
 import com.tgspamshield.domain.messaging.TelegramMediaKind
 import com.tgspamshield.domain.messaging.TelegramReactionCount
+import com.tgspamshield.domain.messaging.TelegramReactionSender
 import com.tgspamshield.domain.messaging.TelegramStickerFormat
 import com.tgspamshield.domain.model.TelegramInlineResult
 import com.tgspamshield.domain.model.UserProfile
@@ -356,27 +357,44 @@ internal fun TdApi.MessageReaction.extractRecentReactorUserIds(): List<Long> =
 
 fun TdApi.MessageInteractionInfo?.extractReactions(
     resolveAvatarPath: (Long) -> String? = { null },
+    resolveReactionSender: ((Long) -> TelegramReactionSender)? = null,
 ): List<TelegramReactionCount> {
     val rawReactions = this?.reactions?.reactions ?: return emptyList()
     return rawReactions.filterNotNull().mapNotNull { reaction ->
         val emoji = reaction.toReactionEmojiOrNull() ?: return@mapNotNull null
         val recentUserIds = reaction.extractRecentReactorUserIds()
-        val avatarPaths = recentUserIds
-            .mapNotNull { uid -> resolveAvatarPath(uid)?.takeIf { it.isNotBlank() } }
-            .take(3)
+        val recentReactors = if (resolveReactionSender != null) {
+            recentUserIds.map(resolveReactionSender).take(3)
+        } else {
+            emptyList()
+        }
+        val avatarPaths = if (recentReactors.isNotEmpty()) {
+            recentReactors
+                .mapNotNull { it.avatarLocalPath?.takeIf { path -> path.isNotBlank() } }
+                .take(3)
+        } else {
+            recentUserIds
+                .mapNotNull { uid -> resolveAvatarPath(uid)?.takeIf { it.isNotBlank() } }
+                .take(3)
+        }
         TelegramReactionCount(
             emoji = emoji,
             count = reaction.totalCount,
             isChosen = reaction.isChosen,
             recentReactorAvatarPaths = avatarPaths,
             recentReactorUserIds = recentUserIds,
+            recentReactors = recentReactors,
         )
     }
 }
 
 fun TdApi.Message.extractReactions(
     resolveAvatarPath: (Long) -> String? = { null },
-): List<TelegramReactionCount> = interactionInfo.extractReactions(resolveAvatarPath)
+    resolveReactionSender: ((Long) -> TelegramReactionSender)? = null,
+): List<TelegramReactionCount> = interactionInfo.extractReactions(
+    resolveAvatarPath = resolveAvatarPath,
+    resolveReactionSender = resolveReactionSender,
+)
 
 private fun TdApi.Photo?.selectInlineThumbnailFile(): TdApi.File? {
     val validSizes = this?.sizes
