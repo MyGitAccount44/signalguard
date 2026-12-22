@@ -24,7 +24,6 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
-import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.consumeWindowInsets
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
@@ -132,6 +131,7 @@ import com.tgspamshield.ui.common.LoopingGifVideoView
 import com.tgspamshield.ui.common.MessageDeliveryStatusIcon
 import com.tgspamshield.ui.common.TelegramLinkPreviewCard
 import com.tgspamshield.ui.common.VideoLightboxDialog
+import com.tgspamshield.ui.common.computeBoundedMediaSizeDp
 import com.tgspamshield.ui.common.formatChatDateDivider
 import com.tgspamshield.ui.common.modernBubbleShape
 import com.tgspamshield.ui.theme.LocalChatAppearance
@@ -1241,6 +1241,7 @@ private fun TelegramMessageBubble(
         Column(
             modifier = columnModifier,
             horizontalAlignment = alignment,
+            verticalArrangement = Arrangement.spacedBy(4.dp),
         ) {
         if (isIncoming && showSenderName && message.senderName.isNotBlank()) {
             Text(
@@ -1248,7 +1249,7 @@ private fun TelegramMessageBubble(
                 style = MaterialTheme.typography.labelSmall,
                 fontWeight = FontWeight.SemiBold,
                 color = MaterialTheme.colorScheme.primary,
-                modifier = Modifier.padding(start = 6.dp, bottom = 2.dp),
+                modifier = Modifier.padding(start = 6.dp),
             )
         }
 
@@ -1313,7 +1314,7 @@ private fun TelegramMessageBubble(
                             .width(IntrinsicSize.Max)
                             .padding(horizontal = 10.dp, vertical = 6.dp)
                     },
-                    verticalArrangement = Arrangement.spacedBy(if (isFrameless) 4.dp else 2.dp),
+                    verticalArrangement = Arrangement.spacedBy(4.dp),
                 ) {
                 val replyPreview = message.replyPreview
                 if (replyPreview != null) {
@@ -1473,10 +1474,8 @@ private fun TelegramMessageBubble(
                             }
                         }
 
-                        val aspectRatio = remember(media.width, media.height) {
-                            val w = media.width ?: 0
-                            val h = media.height ?: 0
-                            if (w > 0 && h > 0) (w.toFloat() / h.toFloat()).coerceIn(0.4f, 2.5f) else 16f / 9f
+                        val (boxWidthDp, boxHeightDp) = remember(media.width, media.height) {
+                            computeBoundedMediaSizeDp(media.width, media.height)
                         }
 
                         var thumbBitmap by remember(effectiveThumbPath, effectiveVideoPath) {
@@ -1515,10 +1514,7 @@ private fun TelegramMessageBubble(
 
                         Box(
                             modifier = Modifier
-                                .widthIn(min = 240.dp)
-                                .fillMaxWidth()
-                                .heightIn(max = 260.dp)
-                                .aspectRatio(aspectRatio, matchHeightConstraintsFirst = false)
+                                .size(width = boxWidthDp.dp, height = boxHeightDp.dp)
                                 .clip(RoundedCornerShape(12.dp))
                                 .clipToBounds()
                                 .background(Color.Black.copy(alpha = 0.22f))
@@ -1619,10 +1615,8 @@ private fun TelegramMessageBubble(
                         val effectiveThumbPath = media.thumbnailLocalPath?.takeIf { it.isNotBlank() }
                             ?: media.thumbnailFileId?.let { downloadedPaths[it] }
 
-                        val aspectRatio = remember(media.width, media.height) {
-                            val w = media.width ?: 0
-                            val h = media.height ?: 0
-                            if (w > 0 && h > 0) (w.toFloat() / h.toFloat()).coerceIn(0.4f, 2.5f) else 1.33f
+                        val (boxWidthDp, boxHeightDp) = remember(media.width, media.height) {
+                            computeBoundedMediaSizeDp(media.width, media.height)
                         }
 
                         if (effectiveAnimPath == null && media.fileId > 0) {
@@ -1639,10 +1633,7 @@ private fun TelegramMessageBubble(
 
                         Box(
                             modifier = Modifier
-                                .widthIn(min = 240.dp)
-                                .fillMaxWidth()
-                                .heightIn(max = 260.dp)
-                                .aspectRatio(aspectRatio, matchHeightConstraintsFirst = false)
+                                .size(width = boxWidthDp.dp, height = boxHeightDp.dp)
                                 .clip(RoundedCornerShape(12.dp))
                                 .clipToBounds()
                                 .background(contentColor.copy(alpha = 0.08f))
@@ -1672,7 +1663,7 @@ private fun TelegramMessageBubble(
                                 LoopingGifVideoView(
                                     filePath = effectiveAnimPath,
                                     thumbnailPath = effectiveThumbPath,
-                                    cornerRadiusDp = 12.dp,
+                                    cornerRadiusDp = 12f,
                                     modifier = Modifier.fillMaxSize(),
                                 )
                             } else {

@@ -1220,3 +1220,27 @@ private val ReceiptScheduleIcon: ImageVector by lazy {
     }.build()
 }
 
+fun computeBoundedMediaSizeDp(
+    widthPx: Int?,
+    heightPx: Int?,
+    maxWidthDp: Float = 240f,
+    maxHeightDp: Float = 260f,
+    minWidthDp: Float = 140f,
+    minHeightDp: Float = 110f,
+): Pair<Float, Float> {
+    val safeMinWidth = minWidthDp.coerceAtMost(maxWidthDp)
+    val safeMinHeight = minHeightDp.coerceAtMost(maxHeightDp)
+    if (widthPx == null || heightPx == null || widthPx <= 0 || heightPx <= 0) {
+        val defaultWidth = 220f.coerceIn(safeMinWidth, maxWidthDp)
+        val defaultHeight = (defaultWidth * 3f / 4f).coerceIn(safeMinHeight, maxHeightDp)
+        return defaultWidth to defaultHeight
+    }
+    val aspect = widthPx.toFloat() / heightPx.toFloat()
+    var w = maxWidthDp
+    var h = w / aspect
+    if (h > maxHeightDp) {
+        h = maxHeightDp
+        w = h * aspect
+    }
+    return w.coerceIn(safeMinWidth, maxWidthDp) to h.coerceIn(safeMinHeight, maxHeightDp)
+}
