@@ -103,6 +103,9 @@ class FakeTelegramClient(
     val downloadedFileIds: MutableList<Int> = mutableListOf()
     val downloadableFiles: MutableMap<Int, String> = mutableMapOf()
     val toggledReactions: MutableList<ToggledReactionRecord> = mutableListOf()
+    val openedChatIds: MutableList<Long> = mutableListOf()
+    val closedChatIds: MutableList<Long> = mutableListOf()
+    val viewedMessages: MutableList<Pair<Long, List<Long>>> = mutableListOf()
     val markedReadCalls: MutableList<Pair<Long, List<Long>>> = mutableListOf()
     val deletedMessages: MutableList<DeletedMessagesRecord> = mutableListOf()
     val editedMessages: MutableList<EditedMessageRecord> = mutableListOf()
@@ -569,6 +572,22 @@ class FakeTelegramClient(
             }
         }
         chatUpdatesFlow.tryEmit(chatId)
+    }
+
+    override suspend fun openChat(chatId: Long) {
+        record("openChat", chatId)
+        openedChatIds.add(chatId)
+    }
+
+    override suspend fun closeChat(chatId: Long) {
+        record("closeChat", chatId)
+        closedChatIds.add(chatId)
+    }
+
+    override suspend fun viewMessages(chatId: Long, messageIds: List<Long>) {
+        record("viewMessages", chatId)
+        if (messageIds.isEmpty()) return
+        viewedMessages.add(chatId to messageIds.toList())
     }
 
     override suspend fun markChatRead(chatId: Long, messageIds: List<Long>) {

@@ -107,6 +107,12 @@ class NoOpTelegramClient : TelegramClient {
         limit: Int,
     ): List<TelegramMessageReactor> = emptyList()
 
+    override suspend fun openChat(chatId: Long) {}
+
+    override suspend fun closeChat(chatId: Long) {}
+
+    override suspend fun viewMessages(chatId: Long, messageIds: List<Long>) {}
+
     override suspend fun markChatRead(chatId: Long, messageIds: List<Long>) {}
 
     override suspend fun deleteMessages(chatId: Long, messageIds: List<Long>, revoke: Boolean) {}

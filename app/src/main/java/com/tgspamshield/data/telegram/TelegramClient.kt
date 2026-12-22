@@ -61,6 +61,9 @@ interface TelegramClient {
         emoji: String? = null,
         limit: Int = 50,
     ): List<TelegramMessageReactor> = emptyList()
+    suspend fun openChat(chatId: Long) = Unit
+    suspend fun closeChat(chatId: Long) = Unit
+    suspend fun viewMessages(chatId: Long, messageIds: List<Long>) = Unit
     suspend fun markChatRead(chatId: Long, messageIds: List<Long>)
     suspend fun deleteMessages(chatId: Long, messageIds: List<Long>, revoke: Boolean)
     suspend fun editTextMessage(chatId: Long, messageId: Long, newText: String): TelegramChatMessage
