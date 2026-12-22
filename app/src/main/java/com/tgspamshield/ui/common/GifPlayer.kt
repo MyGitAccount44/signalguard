@@ -20,6 +20,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material3.CircularProgressIndicator
@@ -58,11 +59,12 @@ fun LoopingGifVideoView(
     thumbnailPath: String?,
     modifier: Modifier = Modifier,
     contentScale: ContentScale = ContentScale.Crop,
-    cornerRadiusDp: Dp = 12.dp,
+    cornerRadiusDp: Float = 12f,
 ) {
+    val safeCornerRadiusDp = cornerRadiusDp.coerceAtLeast(0f)
     val density = LocalDensity.current
-    val cornerRadiusPx = remember(cornerRadiusDp, density) {
-        with(density) { cornerRadiusDp.toPx().coerceAtLeast(0f) }
+    val cornerRadiusPx = remember(safeCornerRadiusDp, density) {
+        with(density) { safeCornerRadiusDp.dp.toPx().coerceAtLeast(0f) }
     }
 
     var fallbackBitmap by remember(filePath, thumbnailPath) {
@@ -86,7 +88,11 @@ fun LoopingGifVideoView(
     var videoWidth by remember(filePath) { mutableIntStateOf(0) }
     var videoHeight by remember(filePath) { mutableIntStateOf(0) }
 
-    Box(modifier = modifier.clipToBounds()) {
+    Box(
+        modifier = modifier
+            .clip(RoundedCornerShape(safeCornerRadiusDp.dp))
+            .clipToBounds(),
+    ) {
         val loadedFallback = fallbackBitmap
         if (loadedFallback != null && (!isVideoRendering || playerFailed)) {
             Image(
@@ -188,6 +194,10 @@ fun LoopingGifVideoView(
                         }
 
                         FrameLayout(context).apply {
+                            layoutParams = FrameLayout.LayoutParams(
+                                FrameLayout.LayoutParams.MATCH_PARENT,
+                                FrameLayout.LayoutParams.MATCH_PARENT,
+                            )
                             clipChildren = true
                             clipToPadding = true
                             this.outlineProvider = outlineProvider
@@ -207,8 +217,8 @@ fun LoopingGifVideoView(
                         val textureView = container.getChildAt(0) as? TextureView
                         if (outlineProvider != null && outlineProvider.radiusPx != cornerRadiusPx) {
                             outlineProvider.radiusPx = cornerRadiusPx
-                            container.invalidateOutline()
-                            textureView?.invalidateOutline()
+                            runCatching { container.invalidateOutline() }
+                            runCatching { textureView?.invalidateOutline() }
                         }
                         if (textureView != null) {
                             updateTextureTransform(
@@ -233,6 +243,24 @@ fun LoopingGifVideoView(
             }
         }
     }
+}
+
+@Composable
+@JvmName("LoopingGifVideoViewDp")
+fun LoopingGifVideoView(
+    filePath: String,
+    thumbnailPath: String?,
+    cornerRadiusDp: Dp,
+    modifier: Modifier = Modifier,
+    contentScale: ContentScale = ContentScale.Crop,
+) {
+    LoopingGifVideoView(
+        filePath = filePath,
+        thumbnailPath = thumbnailPath,
+        modifier = modifier,
+        contentScale = contentScale,
+        cornerRadiusDp = cornerRadiusDp.value,
+    )
 }
 
 @Composable
@@ -428,9 +456,11 @@ private fun updateTextureTransform(
         videoHeight = videoHeight,
         crop = crop,
     ) ?: return
-    val matrix = Matrix()
-    matrix.setScale(scaleX, scaleY, viewWidth / 2f, viewHeight / 2f)
-    textureView.setTransform(matrix)
+    runCatching {
+        val matrix = Matrix()
+        matrix.setScale(scaleX, scaleY, viewWidth / 2f, viewHeight / 2f)
+        textureView.setTransform(matrix)
+    }
 }
 
 internal class GifMediaPlayerHolder(
