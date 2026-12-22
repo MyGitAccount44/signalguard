@@ -20,7 +20,10 @@ import com.tgspamshield.domain.model.parseTelegramAtQuery
 import com.tgspamshield.domain.notifier.AllowedMessageNotifier
 import com.tgspamshield.domain.repository.SettingsRepository
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -121,6 +124,7 @@ class TelegramChatViewModel(
     private var inlineQueryJob: Job? = null
     private var chatAvatarFileId: Int? = null
     private val markedReadMessageIds = mutableSetOf<Long>()
+    private val viewedMessageIds = mutableSetOf<Long>()
     private val failedDownloadFileIds = mutableSetOf<Int>()
     private var reactionUpdateSeq: Long = 0L
     private val liveReactionsByMessageId = mutableMapOf<Long, Pair<Long, List<TelegramReactionCount>>>()
@@ -137,7 +141,6 @@ class TelegramChatViewModel(
                 requestMediaDownload(fileId)
             }
         }
-        refresh()
         viewModelScope.launch {
             telegramClient.chatUpdates
                 .filter { updatedChatId -> updatedChatId == chatId }
@@ -215,6 +218,18 @@ class TelegramChatViewModel(
                 }
             }
         }
+        if (chatId != 0L) {
+            viewModelScope.launch {
+                try {
+                    telegramClient.openChat(chatId)
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (_: Exception) {
+                    // Best-effort chat lifecycle open.
+                }
+            }
+        }
+        refresh()
     }
 
     fun refresh() {
@@ -289,6 +304,20 @@ class TelegramChatViewModel(
                     )
                 }
                 requestMediaDownloadsForMessages(mergedForMedia)
+                val unviewedIds = loaded
+                    .map { it.id }
+                    .filter { it > 0L && it !in viewedMessageIds }
+                if (chatId != 0L && unviewedIds.isNotEmpty()) {
+                    try {
+                        viewedMessageIds.addAll(unviewedIds)
+                        telegramClient.viewMessages(chatId, unviewedIds)
+                    } catch (e: CancellationException) {
+                        viewedMessageIds.removeAll(unviewedIds.toSet())
+                        throw e
+                    } catch (_: Exception) {
+                        // View tracking failure is non-fatal.
+                    }
+                }
                 val unreadIncomingIds = loaded
                     .filter { !it.isOutgoing && it.id !in markedReadMessageIds }
                     .map { it.id }
@@ -355,6 +384,20 @@ class TelegramChatViewModel(
                     )
                 }
                 requestMediaDownloadsForMessages(newlyAddedMessages)
+                val unviewedOlderIds = newlyAddedMessages
+                    .map { it.id }
+                    .filter { it > 0L && it !in viewedMessageIds }
+                if (chatId != 0L && unviewedOlderIds.isNotEmpty()) {
+                    try {
+                        viewedMessageIds.addAll(unviewedOlderIds)
+                        telegramClient.viewMessages(chatId, unviewedOlderIds)
+                    } catch (e: CancellationException) {
+                        viewedMessageIds.removeAll(unviewedOlderIds.toSet())
+                        throw e
+                    } catch (_: Exception) {
+                        // View tracking failure is non-fatal.
+                    }
+                }
             } catch (e: CancellationException) {
                 throw e
             } catch (_: Exception) {
@@ -1332,8 +1375,19 @@ class TelegramChatViewModel(
     }
 
     override fun onCleared() {
-        if (chatId != 0L && allowedMessageNotifier?.activeChatId == chatId) {
-            allowedMessageNotifier.activeChatId = null
+        if (chatId != 0L) {
+            if (allowedMessageNotifier?.activeChatId == chatId) {
+                allowedMessageNotifier.activeChatId = null
+            }
+            CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate).launch {
+                try {
+                    telegramClient.closeChat(chatId)
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (_: Throwable) {
+                    // Best-effort chat lifecycle close.
+                }
+            }
         }
         super.onCleared()
     }

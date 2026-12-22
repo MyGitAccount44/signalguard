@@ -5518,4 +5518,93 @@ class TelegramChatScreenTest {
         val clipText = composeRule.runOnIdle { clipboardManager.getText()?.text }
         assertEquals("@ghost_user", clipText)
     }
+
+    @Test
+    fun viewModelCallsOpenChatViewMessagesOnInitialAndOlderLoadsCloseChatOnClearedAndSyncsMultiEmojiReactions() {
+        val chatId = -100777L
+        val fakeClient = FakeTelegramClient().apply {
+            messagesByChat[chatId] = (1L..60L).map { id ->
+                TelegramChatMessage(
+                    id = id,
+                    chatId = chatId,
+                    senderName = "Alice TG",
+                    senderUserId = 9001L,
+                    text = "Message $id",
+                    timestampEpochMs = 1_735_000_000_000L + id * 1_000L,
+                    isOutgoing = false,
+                )
+            }.toMutableList()
+        }
+
+        val viewModelStore = ViewModelStore()
+        val factory = TelegramChatViewModel.factory(
+            telegramClient = fakeClient,
+            chatId = chatId,
+            title = "Team Chat",
+            kind = TelegramChatKind.SUPERGROUP,
+            peerUserId = null,
+        )
+
+        val viewModel = ViewModelProvider(viewModelStore, factory)[TelegramChatViewModel::class.java]
+        ShadowLooper.idleMainLooper()
+        composeRule.waitForIdle()
+
+        assertEquals(listOf(chatId), fakeClient.openedChatIds)
+        assertEquals(listOf(chatId to (11L..60L).toList()), fakeClient.viewedMessages)
+
+        // Incoming multi-emoji reaction update (🌭 + 🤣) updates the message in uiState
+        val multiEmojiReactions = listOf(
+            TelegramReactionCount(
+                emoji = "🌭",
+                count = 1,
+                isChosen = false,
+                recentReactorUserIds = listOf(9001L),
+                recentReactors = listOf(TelegramReactionSender(9001L, "Alice")),
+            ),
+            TelegramReactionCount(
+                emoji = "🤣",
+                count = 2,
+                isChosen = true,
+                recentReactorUserIds = listOf(9001L, 1001L),
+                recentReactors = listOf(
+                    TelegramReactionSender(9001L, "Alice"),
+                    TelegramReactionSender(1001L, "Test User"),
+                ),
+            ),
+        )
+        fakeClient.reactionUpdatesFlow.tryEmit(
+            TelegramReactionUpdate(
+                chatId = chatId,
+                messageId = 55L,
+                reactions = multiEmojiReactions,
+            ),
+        )
+        ShadowLooper.idleMainLooper()
+
+        val updatedMsg55 = viewModel.uiState.value.messages.first { it.id == 55L }
+        assertEquals(listOf("🌭", "🤣"), updatedMsg55.reactions.map { it.emoji })
+        assertEquals(multiEmojiReactions, updatedMsg55.reactions)
+
+        // Load older messages -> calls viewMessages for older page IDs (1L..10L)
+        viewModel.loadOlderMessages()
+        ShadowLooper.idleMainLooper()
+
+        assertEquals(
+            listOf(
+                chatId to (11L..60L).toList(),
+                chatId to (1L..10L).toList(),
+            ),
+            fakeClient.viewedMessages,
+        )
+
+        // Subsequent refresh does not re-send viewMessages for already-viewed messages
+        viewModel.refresh()
+        ShadowLooper.idleMainLooper()
+        assertEquals(2, fakeClient.viewedMessages.size)
+
+        // Clearing ViewModel calls closeChat(chatId) even after viewModelScope is cancelled
+        viewModelStore.clear()
+        ShadowLooper.idleMainLooper()
+        assertEquals(listOf(chatId), fakeClient.closedChatIds)
+    }
 }
