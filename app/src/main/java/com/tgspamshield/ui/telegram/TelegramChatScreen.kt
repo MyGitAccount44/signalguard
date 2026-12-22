@@ -112,6 +112,7 @@ import com.tgspamshield.data.telegram.TelegramClient
 import com.tgspamshield.data.telegram.normalizeTelegramReactionEmoji
 import com.tgspamshield.domain.messaging.TelegramChatKind
 import com.tgspamshield.domain.messaging.TelegramChatMessage
+import com.tgspamshield.domain.messaging.TelegramChatSummary
 import com.tgspamshield.domain.messaging.TelegramMediaInfo
 import com.tgspamshield.domain.messaging.TelegramMediaKind
 import com.tgspamshield.domain.messaging.TelegramMessageReactor
@@ -154,9 +155,11 @@ fun TelegramChatRoute(
     viewModel: TelegramChatViewModel,
     onBack: () -> Unit,
     modifier: Modifier = Modifier,
+    onOpenChat: ((TelegramChatSummary) -> Unit)? = null,
 ) {
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
     val context = LocalContext.current
+    val clipboardManager = LocalClipboardManager.current
     val scope = rememberCoroutineScope()
     val photoPickerLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.PickVisualMedia(),
@@ -226,6 +229,15 @@ fun TelegramChatRoute(
         onFilterInspectedReactions = viewModel::filterInspectedReactions,
         onDismissReactionInspector = viewModel::dismissReactionInspector,
         onLoadOlderMessages = viewModel::loadOlderMessages,
+        onMentionClick = { mention ->
+            viewModel.onMentionClick(
+                mention = mention,
+                onOpenChat = onOpenChat,
+                onFallbackCopy = { formatted ->
+                    clipboardManager.setText(AnnotatedString(formatted))
+                },
+            )
+        },
         modifier = modifier,
     )
 }
@@ -272,6 +284,7 @@ fun TelegramChatContent(
     onFilterInspectedReactions: (String?) -> Unit = {},
     onDismissReactionInspector: () -> Unit = {},
     onLoadOlderMessages: () -> Unit = {},
+    onMentionClick: ((String) -> Unit)? = null,
     modifier: Modifier = Modifier,
 ) {
     val listState = rememberLazyListState()
@@ -279,6 +292,14 @@ fun TelegramChatContent(
     val clipboardManager = LocalClipboardManager.current
     val context = LocalContext.current
     val appearance = LocalChatAppearance.current
+    val coroutineScope = rememberCoroutineScope()
+    val effectiveOnMentionClick: (String) -> Unit = onMentionClick ?: { mention ->
+        val normalized = if (mention.startsWith("@")) mention else "@$mention"
+        clipboardManager.setText(AnnotatedString(normalized))
+        coroutineScope.launch {
+            snackbarHostState.showSnackbar("Copied $normalized")
+        }
+    }
     val isMultiSelectMode = uiState.selectedMessageIds.isNotEmpty()
     val selectedMessages = remember(uiState.messages, uiState.selectedMessageIds) {
         uiState.messages.filter { it.id in uiState.selectedMessageIds }
@@ -311,7 +332,6 @@ fun TelegramChatContent(
         }
     }
 
-    val coroutineScope = rememberCoroutineScope()
     var hasInitialScrolled by remember { mutableStateOf(false) }
     var previousFirstMessageId by remember { mutableStateOf<Long?>(null) }
     var previousLastMessageId by remember { mutableStateOf<Long?>(null) }
@@ -854,6 +874,7 @@ fun TelegramChatContent(
                                             onInspectMessageReactions(msg.id, emoji)
                                         },
                                         onJumpToMessage = onJumpToMessage,
+                                        onMentionClick = effectiveOnMentionClick,
                                         modifier = Modifier.padding(
                                             top = if (isGroupedWithPrevious) 2.dp else 8.dp,
                                         ),
@@ -1167,9 +1188,11 @@ private fun TelegramMessageBubble(
     onToggleReaction: (TelegramChatMessage, String) -> Unit,
     onInspectReaction: (TelegramChatMessage, String) -> Unit = { _, _ -> },
     onJumpToMessage: (Long) -> Unit = {},
+    onMentionClick: ((String) -> Unit)? = null,
     modifier: Modifier = Modifier,
 ) {
     val uriHandler = LocalUriHandler.current
+    val activeOnMentionClick = if (isMultiSelectMode) null else onMentionClick
     val appearance = LocalChatAppearance.current
     val highlightColor by animateColorAsState(
         targetValue = if (isHighlighted) {
@@ -1230,7 +1253,7 @@ private fun TelegramMessageBubble(
         }
 
         val media = message.media
-        val hasMeta = message.timestampEpochMs > 0L || message.isOutgoing
+        val hasMeta = message.timestampEpochMs > 0L || message.isOutgoing || message.isEdited
         val hasReactions = message.reactions.isNotEmpty()
         val hasReplyPreview = message.replyPreview != null
         val isPlainTextMessage = (media == null || media.kind == TelegramMediaKind.NONE) &&
@@ -1431,6 +1454,7 @@ private fun TelegramMessageBubble(
                                 text = caption,
                                 color = contentColor,
                                 style = messageBodyStyle,
+                                onMentionClick = activeOnMentionClick,
                                 modifier = Modifier.fillMaxWidth(),
                             )
                         }
@@ -1583,6 +1607,7 @@ private fun TelegramMessageBubble(
                                 text = caption,
                                 color = contentColor,
                                 style = messageBodyStyle,
+                                onMentionClick = activeOnMentionClick,
                                 modifier = Modifier.fillMaxWidth(),
                             )
                         }
@@ -1702,6 +1727,7 @@ private fun TelegramMessageBubble(
                                 text = caption,
                                 color = contentColor,
                                 style = messageBodyStyle,
+                                onMentionClick = activeOnMentionClick,
                                 modifier = Modifier.fillMaxWidth(),
                             )
                         }
@@ -1851,6 +1877,7 @@ private fun TelegramMessageBubble(
                                 text = caption,
                                 color = contentColor,
                                 style = messageBodyStyle,
+                                onMentionClick = activeOnMentionClick,
                                 modifier = Modifier.fillMaxWidth(),
                             )
                         }
@@ -1975,6 +2002,7 @@ private fun TelegramMessageBubble(
                                 text = caption,
                                 color = contentColor,
                                 style = messageBodyStyle,
+                                onMentionClick = activeOnMentionClick,
                                 modifier = Modifier.fillMaxWidth(),
                             )
                         }
@@ -2034,6 +2062,7 @@ private fun TelegramMessageBubble(
                                 text = caption,
                                 color = contentColor,
                                 style = messageBodyStyle,
+                                onMentionClick = activeOnMentionClick,
                                 modifier = Modifier.fillMaxWidth(),
                             )
                         }
@@ -2060,6 +2089,7 @@ private fun TelegramMessageBubble(
                                 text = trimmedText,
                                 color = contentColor,
                                 style = messageBodyStyle,
+                                onMentionClick = activeOnMentionClick,
                                 modifier = Modifier.fillMaxWidth(),
                             )
                         }
@@ -2072,6 +2102,7 @@ private fun TelegramMessageBubble(
                                 textColor = contentColor,
                                 textStyle = messageBodyStyle,
                                 showMeta = true,
+                                onMentionClick = activeOnMentionClick,
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .semantics(mergeDescendants = true) {},
@@ -2087,6 +2118,7 @@ private fun TelegramMessageBubble(
                                 text = message.text,
                                 color = contentColor,
                                 style = messageBodyStyle,
+                                onMentionClick = activeOnMentionClick,
                                 modifier = Modifier.fillMaxWidth(),
                             )
                         }
@@ -2774,12 +2806,24 @@ private fun TelegramMessageMeta(
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(4.dp),
     ) {
-        if (message.timestampEpochMs > 0L) {
+        val formattedTime = if (message.timestampEpochMs > 0L) {
+            formatTgMessageTimestamp(message.timestampEpochMs)
+        } else {
+            ""
+        }
+        val metaLabel = when {
+            message.isEdited && formattedTime.isNotEmpty() -> "edited $formattedTime"
+            message.isEdited -> "edited"
+            else -> formattedTime
+        }
+        if (metaLabel.isNotEmpty()) {
             Text(
-                text = formatTgMessageTimestamp(message.timestampEpochMs),
+                text = metaLabel,
                 style = MaterialTheme.typography.labelSmall,
                 fontWeight = FontWeight.Normal,
                 color = textColor.copy(alpha = textAlpha),
+                maxLines = 1,
+                softWrap = false,
             )
         }
         if (message.isOutgoing) {
@@ -2886,6 +2930,8 @@ private fun ReactionPill(
                     text = "${reaction.emoji} ${reaction.count}",
                     style = MaterialTheme.typography.labelSmall,
                     fontWeight = if (reaction.isChosen) FontWeight.SemiBold else FontWeight.Normal,
+                    maxLines = 1,
+                    softWrap = false,
                 )
             }
         }

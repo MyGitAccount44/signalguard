@@ -83,6 +83,7 @@ data class TelegramChatMessage(
     val canBeEdited: Boolean = false,
     val canBeDeletedForAll: Boolean = false,
     val isPending: Boolean = false,
+    val isEdited: Boolean = false,
     val isAnimatedEmoji: Boolean = false,
     val isLargeEmoji: Boolean = false,
 )

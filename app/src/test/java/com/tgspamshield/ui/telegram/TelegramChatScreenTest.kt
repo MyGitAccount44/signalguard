@@ -1,16 +1,20 @@
 package com.tgspamshield.ui.telegram
 
 import android.graphics.Bitmap
+import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.text.AnnotatedString
 import androidx.activity.OnBackPressedDispatcher
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.LocalOnBackPressedDispatcherOwner
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.compose.ui.test.click
 import androidx.compose.ui.test.doubleClick
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.longClick
@@ -44,6 +48,7 @@ import com.tgspamshield.domain.model.AppColorTheme
 import com.tgspamshield.domain.model.ShieldSettings
 import com.tgspamshield.domain.model.TelegramInlineResult
 import com.tgspamshield.domain.model.TelegramMentionSuggestion
+import com.tgspamshield.domain.model.UserProfile
 import com.tgspamshield.domain.notifier.AllowedMessageNotification
 import com.tgspamshield.domain.notifier.AllowedMessageNotifier
 import com.tgspamshield.fakes.FakeTelegramClient
@@ -63,6 +68,8 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 import org.robolectric.shadows.ShadowLooper
 import java.io.File
+import java.time.Instant
+import java.util.TimeZone
 import java.util.concurrent.TimeUnit
 
 @RunWith(RobolectricTestRunner::class)
@@ -816,6 +823,7 @@ class TelegramChatScreenTest {
         )
         assertEquals(0, composeRule.onAllNodesWithTag("edit_composer_banner").fetchSemanticsNodes().size)
         composeRule.onNodeWithText(updatedText).assertIsDisplayed()
+        composeRule.onNodeWithText("edited ", substring = true, useUnmergedTree = true).assertIsDisplayed()
     }
 
     @Test
@@ -2540,7 +2548,8 @@ class TelegramChatScreenTest {
         assertEquals(0, composeRule.onAllNodesWithTag("message_action_dialog").fetchSemanticsNodes().size)
 
         // Message with reactions shows "Reactions" action item and opens inspector on tap
-        composeRule.onNodeWithText("Has reactions").performClick()
+        composeRule.onNodeWithText("Has reactions")
+            .performTouchInput { click(Offset(centerX, 20f)) }
         composeRule.mainClock.advanceTimeBy(400L)
         composeRule.onNodeWithTag("btn_inspect_reactions").assertIsDisplayed().performClick()
 
@@ -5337,5 +5346,176 @@ class TelegramChatScreenTest {
             thumbFile.delete()
             mp4File.delete()
         }
+    }
+
+    @Test
+    fun editedMessagesRenderEditedTimestampInInlineAndBottomMetaWhileUneditedOmitEdited() {
+        val originalTz = TimeZone.getDefault()
+        TimeZone.setDefault(TimeZone.getTimeZone("UTC"))
+        try {
+            val chatId = 701L
+            val editedInlineMs = Instant.parse("2026-12-20T13:18:00Z").toEpochMilli()
+            val uneditedMs = Instant.parse("2026-12-20T13:19:00Z").toEpochMilli()
+            val editedReplyMs = Instant.parse("2026-12-20T13:20:00Z").toEpochMilli()
+
+            val uiState = TelegramChatUiState(
+                chatId = chatId,
+                title = "Alice TG",
+                kind = TelegramChatKind.PRIVATE,
+                peerUserId = 9001L,
+                lastReadOutboxMessageId = 3L,
+                messages = listOf(
+                    TelegramChatMessage(
+                        id = 1L,
+                        chatId = chatId,
+                        senderName = "Me",
+                        senderUserId = 1001L,
+                        text = "Short edit",
+                        timestampEpochMs = editedInlineMs,
+                        isOutgoing = true,
+                        isEdited = true,
+                    ),
+                    TelegramChatMessage(
+                        id = 2L,
+                        chatId = chatId,
+                        senderName = "Alice TG",
+                        senderUserId = 9001L,
+                        text = "Unedited message",
+                        timestampEpochMs = uneditedMs,
+                        isOutgoing = false,
+                        isEdited = false,
+                    ),
+                    TelegramChatMessage(
+                        id = 3L,
+                        chatId = chatId,
+                        senderName = "Me",
+                        senderUserId = 1001L,
+                        text = "Edited quoted reply with longer content to use bottom metadata row",
+                        timestampEpochMs = editedReplyMs,
+                        isOutgoing = true,
+                        isEdited = true,
+                        replyToMessageId = 2L,
+                        replyPreview = TelegramReplyPreview(
+                            messageId = 2L,
+                            senderName = "Alice TG",
+                            snippet = "Unedited message",
+                        ),
+                    ),
+                ),
+            )
+
+            composeRule.setContent {
+                TgSpamShieldTheme {
+                    TelegramChatContent(
+                        uiState = uiState,
+                        onBack = {},
+                        onOpenInTelegram = {},
+                        onDraftChange = {},
+                        onSend = {},
+                        onDismissError = {},
+                    )
+                }
+            }
+
+            composeRule.onNodeWithText("edited 13:18", useUnmergedTree = true).assertIsDisplayed()
+            composeRule.onNodeWithTag("receipt_read_1", useUnmergedTree = true).assertIsDisplayed()
+
+            composeRule.onNodeWithText("13:19", useUnmergedTree = true).assertIsDisplayed()
+            assertEquals(
+                0,
+                composeRule.onAllNodesWithText("edited 13:19", useUnmergedTree = true)
+                    .fetchSemanticsNodes().size,
+            )
+
+            composeRule.onNodeWithText("edited 13:20", useUnmergedTree = true).assertIsDisplayed()
+            composeRule.onNodeWithTag("receipt_read_3", useUnmergedTree = true).assertIsDisplayed()
+
+            // Verify quoted-reply bottom-right alignment is preserved for edited messages
+            val reply3Bounds = composeRule
+                .onNodeWithTag("reply_preview_3", useUnmergedTree = true)
+                .fetchSemanticsNode()
+                .boundsInRoot
+            val meta3Bounds = composeRule
+                .onNodeWithTag("tg_message_meta_3", useUnmergedTree = true)
+                .fetchSemanticsNode()
+                .boundsInRoot
+            assertEquals(reply3Bounds.right, meta3Bounds.right, 2f)
+        } finally {
+            TimeZone.setDefault(originalTz)
+        }
+    }
+
+    @Test
+    fun tappingMentionOpensResolvableDmOrCopiesUnresolvableMentionWithSnackbar() {
+        val groupChatId = -100200L
+        val fakeClient = FakeTelegramClient(
+            users = mutableMapOf(
+                9002L to UserProfile(
+                    id = 9002L,
+                    firstName = "Alice",
+                    lastName = "Smith",
+                    username = "alice",
+                ),
+            ),
+        ).apply {
+            messagesByChat[groupChatId] = mutableListOf(
+                TelegramChatMessage(
+                    id = 1L,
+                    chatId = groupChatId,
+                    senderName = "Bob",
+                    senderUserId = 9003L,
+                    text = "@alice",
+                    timestampEpochMs = 1_735_000_100_000L,
+                    isOutgoing = false,
+                ),
+                TelegramChatMessage(
+                    id = 2L,
+                    chatId = groupChatId,
+                    senderName = "Bob",
+                    senderUserId = 9003L,
+                    text = "@ghost_user",
+                    timestampEpochMs = 1_735_000_200_000L,
+                    isOutgoing = false,
+                ),
+            )
+        }
+        val viewModel = TelegramChatViewModel(
+            telegramClient = fakeClient,
+            chatId = groupChatId,
+            title = "Team Chat",
+            kind = TelegramChatKind.BASIC_GROUP,
+            peerUserId = null,
+        )
+        val openedChats = mutableListOf<TelegramChatSummary>()
+        lateinit var clipboardManager: androidx.compose.ui.platform.ClipboardManager
+
+        composeRule.setContent {
+            clipboardManager = LocalClipboardManager.current
+            TgSpamShieldTheme {
+                TelegramChatRoute(
+                    viewModel = viewModel,
+                    onBack = {},
+                    onOpenChat = { summary -> openedChats.add(summary) },
+                )
+            }
+        }
+
+        // Tapping @alice resolves her private DM and invokes onOpenChat
+        composeRule.onNodeWithText("@alice", useUnmergedTree = true).performClick()
+        composeRule.waitUntil(timeoutMillis = 5_000) {
+            openedChats.isNotEmpty()
+        }
+        assertEquals(9002L, openedChats.single().chatId)
+        assertEquals("Alice Smith", openedChats.single().title)
+        assertEquals(TelegramChatKind.PRIVATE, openedChats.single().kind)
+
+        // Tapping @ghost_user cannot resolve a DM, copies @ghost_user, and shows snackbar
+        composeRule.onNodeWithText("@ghost_user", useUnmergedTree = true).performClick()
+        composeRule.waitUntil(timeoutMillis = 5_000) {
+            composeRule.onAllNodesWithText("Copied @ghost_user")
+                .fetchSemanticsNodes().isNotEmpty()
+        }
+        val clipText = composeRule.runOnIdle { clipboardManager.getText()?.text }
+        assertEquals("@ghost_user", clipText)
     }
 }

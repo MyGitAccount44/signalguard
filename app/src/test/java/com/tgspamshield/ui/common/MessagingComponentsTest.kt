@@ -13,6 +13,9 @@ import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performClick
+import androidx.compose.ui.text.LinkAnnotation
+import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.unit.dp
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -324,5 +327,78 @@ class MessagingComponentsTest {
         val multilineTextBounds = composeRule.onNodeWithText(multilineText).fetchSemanticsNode().boundsInRoot
         val multilineMetaBounds = composeRule.onNodeWithTag("meta_multiline").fetchSemanticsNode().boundsInRoot
         assertTrue(multilineMetaBounds.top >= multilineTextBounds.bottom)
+    }
+
+    @Test
+    fun extractMentionRangesDetectsMentionsAndExcludesEmailsUrlsAndShortNames() {
+        val text = "@alice ping @bob_2 and (@carol99)! Email user@domain.com, " +
+            "foo.bar+1@example.org, url https://example.com/@alice/post, " +
+            "auth https://user@example.com/path, short @ab, double @@dave"
+
+        val mentions = extractMentionRanges(text)
+
+        assertEquals(
+            listOf("@alice", "@bob_2", "@carol99"),
+            mentions.map { it.second },
+        )
+        mentions.forEach { (range, expected) ->
+            assertEquals(expected, text.substring(range))
+        }
+    }
+
+    @Test
+    fun buildLinkifiedAnnotatedStringStylesMentionsWithLinkColorAndClickableAnnotation() {
+        val linkColor = Color(0xFF1D4ED8)
+        val text = "Hey @alice, see https://example.com and email me@example.com"
+        val clickedMentions = mutableListOf<String>()
+
+        val annotated = buildLinkifiedAnnotatedString(
+            text = text,
+            linkColor = linkColor,
+            onUrlClick = {},
+            onMentionClick = { clickedMentions.add(it) },
+        )
+
+        val mentionAnnotations = annotated.getStringAnnotations(
+            tag = MENTION_ANNOTATION_TAG,
+            start = 0,
+            end = text.length,
+        )
+        assertEquals(1, mentionAnnotations.size)
+        assertEquals("@alice", mentionAnnotations.single().item)
+        assertEquals(4, mentionAnnotations.single().start)
+        assertEquals(10, mentionAnnotations.single().end)
+
+        val linkAnnotations = annotated.getLinkAnnotations(start = 0, end = text.length)
+        val mentionLinks = linkAnnotations.filter { it.item is LinkAnnotation.Clickable }
+        assertEquals(1, mentionLinks.size)
+        val clickable = mentionLinks.single().item as LinkAnnotation.Clickable
+        assertEquals(MENTION_ANNOTATION_TAG, clickable.tag)
+        assertEquals(linkColor, clickable.styles?.style?.color)
+        assertEquals(TextDecoration.None, clickable.styles?.style?.textDecoration)
+
+        val urlLinks = linkAnnotations.filter { it.item is LinkAnnotation.Url }
+        assertEquals(1, urlLinks.size)
+        assertEquals(TextDecoration.Underline, urlLinks.single().item.styles?.style?.textDecoration)
+    }
+
+    @Test
+    fun linkifiedMessageTextInvokesOnMentionClickWhenMentionTapped() {
+        val clickedMentions = mutableListOf<String>()
+
+        composeRule.setContent {
+            MaterialTheme {
+                LinkifiedMessageText(
+                    text = "@alice",
+                    color = Color.Black,
+                    style = MaterialTheme.typography.bodyMedium,
+                    onMentionClick = { clickedMentions.add(it) },
+                    modifier = Modifier.testTag("mention_text"),
+                )
+            }
+        }
+
+        composeRule.onNodeWithTag("mention_text").performClick()
+        assertEquals(listOf("@alice"), clickedMentions)
     }
 }
