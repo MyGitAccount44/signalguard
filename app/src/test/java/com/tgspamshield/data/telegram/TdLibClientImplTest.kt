@@ -4106,4 +4106,52 @@ class TdLibClientImplTest {
         assertTrue(client.getChatSummary(302L)!!.isOnline)
         assertFalse(client.getChatSummary(301L)!!.isOnline)
     }
+
+    @Test
+    fun extractMediaInfoMapsMessageDocumentMetadataAndFileSize() {
+        val completedDoc = TdApi.MessageDocument().apply {
+            document = TdApi.Document().apply {
+                fileName = "inspection.pdf"
+                mimeType = "application/pdf"
+                document = tdFile(
+                    id = 401,
+                    localPath = "/cache/tdlib_files/documents/inspection.pdf",
+                    isDownloadingCompleted = true,
+                ).apply {
+                    size = 2_516_582L
+                }
+            }
+        }
+        val mappedCompleted = completedDoc.extractMediaInfo()!!
+        assertEquals(TelegramMediaKind.DOCUMENT, mappedCompleted.kind)
+        assertEquals(401, mappedCompleted.fileId)
+        assertEquals("/cache/tdlib_files/documents/inspection.pdf", mappedCompleted.localPath)
+        assertEquals("inspection.pdf", mappedCompleted.fileName)
+        assertEquals("application/pdf", mappedCompleted.mimeType)
+        assertEquals(2_516_582L, mappedCompleted.fileSizeBytes)
+        assertFalse(mappedCompleted.isDownloading)
+
+        val pendingDocExpectedSize = TdApi.MessageDocument().apply {
+            document = TdApi.Document().apply {
+                fileName = "report.xlsx"
+                mimeType = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+                document = tdFile(
+                    id = 402,
+                    localPath = "",
+                    isDownloadingActive = true,
+                    isDownloadingCompleted = false,
+                ).apply {
+                    size = 0L
+                    expectedSize = 524_288L
+                }
+            }
+        }
+        val mappedPending = pendingDocExpectedSize.extractMediaInfo()!!
+        assertEquals(TelegramMediaKind.DOCUMENT, mappedPending.kind)
+        assertEquals(402, mappedPending.fileId)
+        assertNull(mappedPending.localPath)
+        assertEquals("report.xlsx", mappedPending.fileName)
+        assertEquals(524_288L, mappedPending.fileSizeBytes)
+        assertTrue(mappedPending.isDownloading)
+    }
 }

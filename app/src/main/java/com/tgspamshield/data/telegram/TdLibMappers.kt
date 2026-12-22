@@ -227,6 +227,7 @@ fun TdApi.MessageContent?.extractMediaInfo(): TelegramMediaInfo? = when (this) {
         if (documentData == null || file == null) {
             null
         } else {
+            val fileSize = file.size.takeIf { it > 0L } ?: file.expectedSize.takeIf { it > 0L }
             TelegramMediaInfo(
                 kind = TelegramMediaKind.DOCUMENT,
                 fileId = file.id,
@@ -234,6 +235,7 @@ fun TdApi.MessageContent?.extractMediaInfo(): TelegramMediaInfo? = when (this) {
                 isDownloading = file.isDownloadingNow(),
                 mimeType = documentData.mimeType?.takeIf { it.isNotBlank() },
                 fileName = documentData.fileName?.takeIf { it.isNotBlank() },
+                fileSizeBytes = fileSize,
             )
         }
     }

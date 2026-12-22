@@ -107,6 +107,7 @@ data class TelegramMediaInfo(
     val isDownloading: Boolean = false,
     val mimeType: String? = null,
     val fileName: String? = null,
+    val fileSizeBytes: Long? = null,
     val durationSec: Int? = null,
     val width: Int? = null,
     val height: Int? = null,
