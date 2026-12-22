@@ -15,13 +15,17 @@ import android.widget.VideoView
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -42,6 +46,9 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.graphics.vector.path
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
@@ -51,6 +58,7 @@ import androidx.compose.ui.viewinterop.AndroidView
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import com.tgspamshield.ui.telegram.LocalBitmapCache
+import java.io.File
 
 @Composable
 fun LoopingGifVideoView(
@@ -58,11 +66,12 @@ fun LoopingGifVideoView(
     thumbnailPath: String?,
     modifier: Modifier = Modifier,
     contentScale: ContentScale = ContentScale.Crop,
-    cornerRadiusDp: Dp = 12.dp,
+    cornerRadiusDp: Float = 12f,
 ) {
+    val safeCornerRadiusDp = cornerRadiusDp.coerceAtLeast(0f)
     val density = LocalDensity.current
-    val cornerRadiusPx = remember(cornerRadiusDp, density) {
-        with(density) { cornerRadiusDp.toPx().coerceAtLeast(0f) }
+    val cornerRadiusPx = remember(safeCornerRadiusDp, density) {
+        with(density) { safeCornerRadiusDp.dp.toPx().coerceAtLeast(0f) }
     }
 
     var fallbackBitmap by remember(filePath, thumbnailPath) {
@@ -86,7 +95,11 @@ fun LoopingGifVideoView(
     var videoWidth by remember(filePath) { mutableIntStateOf(0) }
     var videoHeight by remember(filePath) { mutableIntStateOf(0) }
 
-    Box(modifier = modifier.clipToBounds()) {
+    Box(
+        modifier = modifier
+            .clip(RoundedCornerShape(safeCornerRadiusDp.dp))
+            .clipToBounds(),
+    ) {
         val loadedFallback = fallbackBitmap
         if (loadedFallback != null && (!isVideoRendering || playerFailed)) {
             Image(
@@ -188,6 +201,10 @@ fun LoopingGifVideoView(
                         }
 
                         FrameLayout(context).apply {
+                            layoutParams = FrameLayout.LayoutParams(
+                                FrameLayout.LayoutParams.MATCH_PARENT,
+                                FrameLayout.LayoutParams.MATCH_PARENT,
+                            )
                             clipChildren = true
                             clipToPadding = true
                             this.outlineProvider = outlineProvider
@@ -207,8 +224,8 @@ fun LoopingGifVideoView(
                         val textureView = container.getChildAt(0) as? TextureView
                         if (outlineProvider != null && outlineProvider.radiusPx != cornerRadiusPx) {
                             outlineProvider.radiusPx = cornerRadiusPx
-                            container.invalidateOutline()
-                            textureView?.invalidateOutline()
+                            runCatching { container.invalidateOutline() }
+                            runCatching { textureView?.invalidateOutline() }
                         }
                         if (textureView != null) {
                             updateTextureTransform(
@@ -231,6 +248,289 @@ fun LoopingGifVideoView(
                     modifier = Modifier.fillMaxSize(),
                 )
             }
+        }
+    }
+}
+
+@Composable
+@JvmName("LoopingGifVideoViewDp")
+fun LoopingGifVideoView(
+    filePath: String,
+    thumbnailPath: String?,
+    cornerRadiusDp: Dp,
+    modifier: Modifier = Modifier,
+    contentScale: ContentScale = ContentScale.Crop,
+) {
+    LoopingGifVideoView(
+        filePath = filePath,
+        thumbnailPath = thumbnailPath,
+        modifier = modifier,
+        contentScale = contentScale,
+        cornerRadiusDp = cornerRadiusDp.value,
+    )
+}
+
+@Composable
+fun InlineVideoPlayerView(
+    filePath: String,
+    thumbnailPath: String?,
+    isMuted: Boolean,
+    isPlaying: Boolean,
+    cornerRadiusDp: Float = 12f,
+    onTogglePlay: () -> Unit,
+    onToggleMute: () -> Unit,
+    onExpandFullscreen: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val safeCornerRadiusDp = cornerRadiusDp.coerceAtLeast(0f)
+    val density = LocalDensity.current
+    val cornerRadiusPx = remember(safeCornerRadiusDp, density) {
+        with(density) { safeCornerRadiusDp.dp.toPx().coerceAtLeast(0f) }
+    }
+
+    var fallbackBitmap by remember(filePath, thumbnailPath) {
+        mutableStateOf<ImageBitmap?>(
+            resolveCachedFallbackBitmap(filePath = filePath, thumbnailPath = thumbnailPath),
+        )
+    }
+    LaunchedEffect(filePath, thumbnailPath) {
+        if (fallbackBitmap == null && !thumbnailPath.isNullOrBlank()) {
+            val thumbFile = File(thumbnailPath)
+            if (thumbFile.exists() && thumbFile.isFile) {
+                fallbackBitmap = LocalBitmapCache.loadDownsampledBitmap(thumbnailPath, maxDimensionPx = 512)
+                    ?: LocalBitmapCache.loadVideoFrameBitmap(thumbnailPath, maxDimensionPx = 512)
+            }
+        }
+        if (fallbackBitmap == null && filePath.isNotBlank()) {
+            val videoFile = File(filePath)
+            if (videoFile.exists() && videoFile.isFile) {
+                fallbackBitmap = LocalBitmapCache.loadVideoFrameBitmap(filePath, maxDimensionPx = 512)
+                    ?: LocalBitmapCache.loadDownsampledBitmap(filePath, maxDimensionPx = 512)
+            }
+        }
+    }
+
+    var isVideoRendering by remember(filePath) { mutableStateOf(false) }
+    var playerFailed by remember(filePath) { mutableStateOf(false) }
+    var videoWidth by remember(filePath) { mutableIntStateOf(0) }
+    var videoHeight by remember(filePath) { mutableIntStateOf(0) }
+
+    Box(
+        modifier = modifier
+            .clip(RoundedCornerShape(safeCornerRadiusDp.dp))
+            .clipToBounds()
+            .background(Color.Black)
+            .clickable(onClick = onTogglePlay),
+    ) {
+        val loadedFallback = fallbackBitmap
+        if (loadedFallback != null && (!isVideoRendering || playerFailed)) {
+            Image(
+                bitmap = loadedFallback,
+                contentDescription = "Video thumbnail",
+                contentScale = ContentScale.Crop,
+                modifier = Modifier.fillMaxSize(),
+            )
+        }
+
+        if (filePath.isNotBlank() && !playerFailed) {
+            key(filePath) {
+                val holder = remember(filePath) {
+                    InlineVideoMediaPlayerHolder(
+                        filePath = filePath,
+                        initialMuted = isMuted,
+                        initialPlaying = isPlaying,
+                        onVideoSize = { w, h ->
+                            videoWidth = w
+                            videoHeight = h
+                        },
+                        onFirstFrame = {
+                            isVideoRendering = true
+                        },
+                        onError = {
+                            playerFailed = true
+                            isVideoRendering = false
+                        },
+                    )
+                }
+
+                LaunchedEffect(holder, isMuted, isPlaying) {
+                    holder.updateState(isMuted = isMuted, isPlaying = isPlaying)
+                }
+
+                DisposableEffect(holder) {
+                    onDispose {
+                        holder.release()
+                    }
+                }
+
+                AndroidView(
+                    factory = { context ->
+                        val outlineProvider = MutableRoundedOutlineProvider(cornerRadiusPx)
+                        val textureView = TextureView(context).apply {
+                            isOpaque = false
+                            this.outlineProvider = outlineProvider
+                            clipToOutline = true
+                            tag = holder
+                            surfaceTextureListener = object : TextureView.SurfaceTextureListener {
+                                override fun onSurfaceTextureAvailable(
+                                    surface: SurfaceTexture,
+                                    width: Int,
+                                    height: Int,
+                                ) {
+                                    updateTextureTransform(
+                                        textureView = this@apply,
+                                        viewWidth = width,
+                                        viewHeight = height,
+                                        videoWidth = holder.videoWidth,
+                                        videoHeight = holder.videoHeight,
+                                        crop = true,
+                                    )
+                                    holder.attachSurface(surface)
+                                }
+
+                                override fun onSurfaceTextureSizeChanged(
+                                    surface: SurfaceTexture,
+                                    width: Int,
+                                    height: Int,
+                                ) {
+                                    updateTextureTransform(
+                                        textureView = this@apply,
+                                        viewWidth = width,
+                                        viewHeight = height,
+                                        videoWidth = holder.videoWidth,
+                                        videoHeight = holder.videoHeight,
+                                        crop = true,
+                                    )
+                                }
+
+                                override fun onSurfaceTextureDestroyed(surface: SurfaceTexture): Boolean {
+                                    holder.release()
+                                    return true
+                                }
+
+                                override fun onSurfaceTextureUpdated(surface: SurfaceTexture) {
+                                    if (!isVideoRendering) {
+                                        isVideoRendering = true
+                                    }
+                                }
+                            }
+                            addOnLayoutChangeListener { view, _, _, _, _, _, _, _, _ ->
+                                val tv = view as TextureView
+                                updateTextureTransform(
+                                    textureView = tv,
+                                    viewWidth = tv.width,
+                                    viewHeight = tv.height,
+                                    videoWidth = holder.videoWidth,
+                                    videoHeight = holder.videoHeight,
+                                    crop = true,
+                                )
+                            }
+                        }
+
+                        FrameLayout(context).apply {
+                            layoutParams = FrameLayout.LayoutParams(
+                                FrameLayout.LayoutParams.MATCH_PARENT,
+                                FrameLayout.LayoutParams.MATCH_PARENT,
+                            )
+                            clipChildren = true
+                            clipToPadding = true
+                            this.outlineProvider = outlineProvider
+                            clipToOutline = true
+                            tag = outlineProvider
+                            addView(
+                                textureView,
+                                FrameLayout.LayoutParams(
+                                    FrameLayout.LayoutParams.MATCH_PARENT,
+                                    FrameLayout.LayoutParams.MATCH_PARENT,
+                                ),
+                            )
+                        }
+                    },
+                    update = { container ->
+                        holder.updateState(isMuted = isMuted, isPlaying = isPlaying)
+                        val outlineProvider = container.tag as? MutableRoundedOutlineProvider
+                        val textureView = container.getChildAt(0) as? TextureView
+                        if (outlineProvider != null && outlineProvider.radiusPx != cornerRadiusPx) {
+                            outlineProvider.radiusPx = cornerRadiusPx
+                            runCatching { container.invalidateOutline() }
+                            runCatching { textureView?.invalidateOutline() }
+                        }
+                        if (textureView != null) {
+                            updateTextureTransform(
+                                textureView = textureView,
+                                viewWidth = textureView.width,
+                                viewHeight = textureView.height,
+                                videoWidth = videoWidth.takeIf { it > 0 } ?: holder.videoWidth,
+                                videoHeight = videoHeight.takeIf { it > 0 } ?: holder.videoHeight,
+                                crop = true,
+                            )
+                        }
+                    },
+                    onRelease = { container ->
+                        val textureView = container.getChildAt(0) as? TextureView
+                        (textureView?.tag as? InlineVideoMediaPlayerHolder)?.release()
+                        textureView?.surfaceTextureListener = null
+                        textureView?.tag = null
+                        container.removeAllViews()
+                    },
+                    modifier = Modifier.fillMaxSize(),
+                )
+            }
+        }
+
+        if (!isPlaying) {
+            Box(
+                modifier = Modifier
+                    .align(Alignment.Center)
+                    .size(48.dp)
+                    .clip(CircleShape)
+                    .background(Color.Black.copy(alpha = 0.55f))
+                    .testTag("inline_video_paused_icon"),
+                contentAlignment = Alignment.Center,
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.PlayArrow,
+                    contentDescription = "Play video",
+                    tint = Color.White,
+                    modifier = Modifier.size(28.dp),
+                )
+            }
+        }
+
+        IconButton(
+            onClick = onToggleMute,
+            modifier = Modifier
+                .align(Alignment.BottomStart)
+                .padding(6.dp)
+                .size(32.dp)
+                .clip(CircleShape)
+                .background(Color.Black.copy(alpha = 0.55f))
+                .testTag("btn_inline_video_mute"),
+        ) {
+            Icon(
+                imageVector = if (isMuted) VolumeOffIcon else VolumeUpIcon,
+                contentDescription = if (isMuted) "Unmute video" else "Mute video",
+                tint = Color.White,
+                modifier = Modifier.size(18.dp),
+            )
+        }
+
+        IconButton(
+            onClick = onExpandFullscreen,
+            modifier = Modifier
+                .align(Alignment.TopEnd)
+                .padding(6.dp)
+                .size(32.dp)
+                .clip(CircleShape)
+                .background(Color.Black.copy(alpha = 0.55f))
+                .testTag("btn_inline_video_fullscreen"),
+        ) {
+            Icon(
+                imageVector = FullscreenIcon,
+                contentDescription = "Fullscreen video",
+                tint = Color.White,
+                modifier = Modifier.size(18.dp),
+            )
         }
     }
 }
@@ -428,9 +728,11 @@ private fun updateTextureTransform(
         videoHeight = videoHeight,
         crop = crop,
     ) ?: return
-    val matrix = Matrix()
-    matrix.setScale(scaleX, scaleY, viewWidth / 2f, viewHeight / 2f)
-    textureView.setTransform(matrix)
+    runCatching {
+        val matrix = Matrix()
+        matrix.setScale(scaleX, scaleY, viewWidth / 2f, viewHeight / 2f)
+        textureView.setTransform(matrix)
+    }
 }
 
 internal class GifMediaPlayerHolder(
@@ -581,4 +883,287 @@ internal class VideoPlayerViewHolder {
         container = null
         runCatching { parent?.removeAllViews() }
     }
+}
+
+internal class InlineVideoMediaPlayerHolder(
+    private val filePath: String,
+    initialMuted: Boolean,
+    initialPlaying: Boolean,
+    private val onVideoSize: (Int, Int) -> Unit,
+    private val onFirstFrame: () -> Unit,
+    private val onError: () -> Unit,
+) {
+    @Volatile
+    var videoWidth: Int = 0
+        private set
+
+    @Volatile
+    var videoHeight: Int = 0
+        private set
+
+    @Volatile
+    private var currentMuted: Boolean = initialMuted
+
+    @Volatile
+    private var currentPlaying: Boolean = initialPlaying
+
+    private var mediaPlayer: MediaPlayer? = null
+    private var surface: Surface? = null
+    private var isPrepared = false
+    private var released = false
+
+    fun updateState(isMuted: Boolean, isPlaying: Boolean) {
+        currentMuted = isMuted
+        currentPlaying = isPlaying
+        val mp = mediaPlayer ?: return
+        if (released || !isPrepared) return
+        val volume = if (isMuted) 0f else 1f
+        runCatching { mp.setVolume(volume, volume) }
+        runCatching {
+            if (isPlaying) {
+                if (!mp.isPlaying) {
+                    mp.start()
+                }
+            } else {
+                if (mp.isPlaying) {
+                    mp.pause()
+                }
+            }
+        }
+    }
+
+    fun attachSurface(surfaceTexture: SurfaceTexture) {
+        if (released) return
+        releasePlayerOnly()
+        isPrepared = false
+
+        val newSurface = try {
+            Surface(surfaceTexture)
+        } catch (_: Throwable) {
+            onError()
+            return
+        }
+        surface = newSurface
+
+        val player = try {
+            MediaPlayer()
+        } catch (_: Throwable) {
+            runCatching { newSurface.release() }
+            surface = null
+            onError()
+            return
+        }
+        mediaPlayer = player
+
+        try {
+            player.setSurface(newSurface)
+            player.setDataSource(filePath)
+            player.isLooping = true
+            val initVolume = if (currentMuted) 0f else 1f
+            player.setVolume(initVolume, initVolume)
+            player.setOnVideoSizeChangedListener { _, width, height ->
+                if (!released && width > 0 && height > 0) {
+                    videoWidth = width
+                    videoHeight = height
+                    onVideoSize(width, height)
+                }
+            }
+            player.setOnInfoListener { _, what, _ ->
+                if (!released && what == MediaPlayer.MEDIA_INFO_VIDEO_RENDERING_START) {
+                    onFirstFrame()
+                }
+                false
+            }
+            player.setOnPreparedListener { mp ->
+                if (released) return@setOnPreparedListener
+                isPrepared = true
+                try {
+                    mp.isLooping = true
+                    val volume = if (currentMuted) 0f else 1f
+                    mp.setVolume(volume, volume)
+                    if (currentPlaying) {
+                        mp.start()
+                    }
+                } catch (_: Throwable) {
+                    onError()
+                }
+            }
+            player.setOnErrorListener { _, _, _ ->
+                if (!released) {
+                    isPrepared = false
+                    onError()
+                }
+                true
+            }
+            player.prepareAsync()
+        } catch (_: Throwable) {
+            release()
+            onError()
+        }
+    }
+
+    private fun releasePlayerOnly() {
+        isPrepared = false
+        val mp = mediaPlayer
+        mediaPlayer = null
+        if (mp != null) {
+            runCatching {
+                if (mp.isPlaying) {
+                    mp.stop()
+                }
+            }
+            runCatching { mp.reset() }
+            runCatching { mp.release() }
+        }
+        val activeSurface = surface
+        surface = null
+        if (activeSurface != null) {
+            runCatching { activeSurface.release() }
+        }
+    }
+
+    fun release() {
+        released = true
+        releasePlayerOnly()
+    }
+}
+
+private val VolumeOffIcon: ImageVector by lazy {
+    ImageVector.Builder(
+        name = "VolumeOffRounded",
+        defaultWidth = 24.dp,
+        defaultHeight = 24.dp,
+        viewportWidth = 24f,
+        viewportHeight = 24f,
+    ).apply {
+        path(fill = SolidColor(Color.Black)) {
+            moveTo(16.5f, 12.0f)
+            curveToRelative(0.0f, -1.77f, -1.02f, -3.29f, -2.5f, -4.03f)
+            verticalLineToRelative(2.21f)
+            lineToRelative(2.45f, 2.45f)
+            curveToRelative(0.03f, -0.2f, 0.05f, -0.41f, 0.05f, -0.63f)
+            close()
+            moveTo(19.0f, 12.0f)
+            curveToRelative(0.0f, 0.94f, -0.2f, 1.82f, -0.54f, 2.64f)
+            lineToRelative(1.51f, 1.51f)
+            curveTo(20.63f, 14.91f, 21.0f, 13.5f, 21.0f, 12.0f)
+            curveToRelative(0.0f, -4.28f, -2.99f, -7.86f, -7.0f, -8.77f)
+            verticalLineToRelative(2.06f)
+            curveToRelative(2.89f, 0.86f, 5.0f, 3.54f, 5.0f, 6.71f)
+            close()
+            moveTo(4.27f, 3.0f)
+            lineTo(3.0f, 4.27f)
+            lineTo(7.73f, 9.0f)
+            horizontalLineTo(3.0f)
+            verticalLineToRelative(6.0f)
+            horizontalLineToRelative(4.0f)
+            lineToRelative(5.0f, 5.0f)
+            verticalLineToRelative(-6.73f)
+            lineToRelative(4.25f, 4.25f)
+            curveToRelative(-0.67f, 0.52f, -1.42f, 0.93f, -2.25f, 1.18f)
+            verticalLineToRelative(2.06f)
+            curveToRelative(1.38f, -0.31f, 2.63f, -0.95f, 3.69f, -1.81f)
+            lineTo(19.73f, 21.0f)
+            lineTo(21.0f, 19.73f)
+            lineToRelative(-9.0f, -9.0f)
+            lineTo(4.27f, 3.0f)
+            close()
+            moveTo(12.0f, 4.0f)
+            lineTo(9.91f, 6.09f)
+            lineTo(12.0f, 8.18f)
+            verticalLineTo(4.0f)
+            close()
+        }
+    }.build()
+}
+
+private val VolumeUpIcon: ImageVector by lazy {
+    ImageVector.Builder(
+        name = "VolumeUpRounded",
+        defaultWidth = 24.dp,
+        defaultHeight = 24.dp,
+        viewportWidth = 24f,
+        viewportHeight = 24f,
+    ).apply {
+        path(fill = SolidColor(Color.Black)) {
+            moveTo(3.0f, 9.0f)
+            verticalLineToRelative(6.0f)
+            horizontalLineToRelative(4.0f)
+            lineToRelative(5.0f, 5.0f)
+            verticalLineTo(4.0f)
+            lineTo(7.0f, 9.0f)
+            horizontalLineTo(3.0f)
+            close()
+            moveTo(16.5f, 12.0f)
+            curveToRelative(0.0f, -1.77f, -1.02f, -3.29f, -2.5f, -4.03f)
+            verticalLineToRelative(8.05f)
+            curveToRelative(1.48f, -0.73f, 2.5f, -2.25f, 2.5f, -4.02f)
+            close()
+            moveTo(14.0f, 3.23f)
+            verticalLineToRelative(2.06f)
+            curveToRelative(2.89f, 0.86f, 5.0f, 3.54f, 5.0f, 6.71f)
+            reflectiveCurveToRelative(-2.11f, 5.85f, -5.0f, 6.71f)
+            verticalLineToRelative(2.06f)
+            curveToRelative(4.01f, -0.91f, 7.0f, -4.49f, 7.0f, -8.77f)
+            reflectiveCurveToRelative(-2.99f, -7.86f, -7.0f, -8.77f)
+            close()
+        }
+    }.build()
+}
+
+private val FullscreenIcon: ImageVector by lazy {
+    ImageVector.Builder(
+        name = "FullscreenRounded",
+        defaultWidth = 24.dp,
+        defaultHeight = 24.dp,
+        viewportWidth = 24f,
+        viewportHeight = 24f,
+    ).apply {
+        path(fill = SolidColor(Color.Black)) {
+            moveTo(6.0f, 14.0f)
+            curveToRelative(-0.55f, 0.0f, -1.0f, 0.45f, -1.0f, 1.0f)
+            verticalLineToRelative(3.0f)
+            curveToRelative(0.0f, 0.55f, 0.45f, 1.0f, 1.0f, 1.0f)
+            horizontalLineToRelative(3.0f)
+            curveToRelative(0.55f, 0.0f, 1.0f, -0.45f, 1.0f, -1.0f)
+            reflectiveCurveToRelative(-0.45f, -1.0f, -1.0f, -1.0f)
+            horizontalLineTo(7.0f)
+            verticalLineToRelative(-2.0f)
+            curveToRelative(0.0f, -0.55f, -0.45f, -1.0f, -1.0f, -1.0f)
+            close()
+            moveTo(6.0f, 10.0f)
+            curveToRelative(0.55f, 0.0f, 1.0f, -0.45f, 1.0f, -1.0f)
+            verticalLineTo(7.0f)
+            horizontalLineToRelative(2.0f)
+            curveToRelative(0.55f, 0.0f, 1.0f, -0.45f, 1.0f, -1.0f)
+            reflectiveCurveToRelative(-0.45f, -1.0f, -1.0f, -1.0f)
+            horizontalLineTo(6.0f)
+            curveToRelative(-0.55f, 0.0f, -1.0f, 0.45f, -1.0f, 1.0f)
+            verticalLineToRelative(3.0f)
+            curveToRelative(0.0f, 0.55f, 0.45f, 1.0f, 1.0f, 1.0f)
+            close()
+            moveTo(17.0f, 17.0f)
+            horizontalLineToRelative(-2.0f)
+            curveToRelative(-0.55f, 0.0f, -1.0f, 0.45f, -1.0f, 1.0f)
+            reflectiveCurveToRelative(0.45f, 1.0f, 1.0f, 1.0f)
+            horizontalLineToRelative(3.0f)
+            curveToRelative(0.55f, 0.0f, 1.0f, -0.45f, 1.0f, -1.0f)
+            verticalLineToRelative(-3.0f)
+            curveToRelative(0.0f, -0.55f, -0.45f, -1.0f, -1.0f, -1.0f)
+            reflectiveCurveToRelative(-1.0f, 0.45f, -1.0f, 1.0f)
+            verticalLineToRelative(2.0f)
+            close()
+            moveTo(14.0f, 6.0f)
+            curveToRelative(0.0f, 0.55f, 0.45f, 1.0f, 1.0f, 1.0f)
+            horizontalLineToRelative(2.0f)
+            verticalLineToRelative(2.0f)
+            curveToRelative(0.0f, 0.55f, 0.45f, 1.0f, 1.0f, 1.0f)
+            reflectiveCurveToRelative(1.0f, -0.45f, 1.0f, -1.0f)
+            verticalLineTo(6.0f)
+            curveToRelative(0.0f, -0.55f, -0.45f, -1.0f, -1.0f, -1.0f)
+            horizontalLineToRelative(-3.0f)
+            curveToRelative(-0.55f, 0.0f, -1.0f, 0.45f, -1.0f, 1.0f)
+            close()
+        }
+    }.build()
 }

@@ -24,7 +24,6 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
-import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.consumeWindowInsets
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
@@ -127,11 +126,13 @@ import com.tgspamshield.ui.common.ChatWallpaperBackground
 import com.tgspamshield.ui.common.CompactMessageTextWithMeta
 import com.tgspamshield.ui.common.ConversationAvatar
 import com.tgspamshield.ui.common.FloatingComposerBar
+import com.tgspamshield.ui.common.InlineVideoPlayerView
 import com.tgspamshield.ui.common.LinkifiedMessageText
 import com.tgspamshield.ui.common.LoopingGifVideoView
 import com.tgspamshield.ui.common.MessageDeliveryStatusIcon
 import com.tgspamshield.ui.common.TelegramLinkPreviewCard
 import com.tgspamshield.ui.common.VideoLightboxDialog
+import com.tgspamshield.ui.common.computeBoundedMediaSizeDp
 import com.tgspamshield.ui.common.formatChatDateDivider
 import com.tgspamshield.ui.common.modernBubbleShape
 import com.tgspamshield.ui.theme.LocalChatAppearance
@@ -308,8 +309,18 @@ fun TelegramChatContent(
         selectedMessages.map { it.id }
     }
 
+    var activeInlineVideoMessageId by remember(uiState.chatId) { mutableStateOf<Long?>(null) }
+    var inlineVideoMuted by remember(uiState.chatId) { mutableStateOf(false) }
+    var inlineVideoPaused by remember(uiState.chatId) { mutableStateOf(false) }
+    var pendingPlayInlineVideoMessageId by remember(uiState.chatId) { mutableStateOf<Long?>(null) }
+    var sawPendingInlineVideoDownloading by remember(pendingPlayInlineVideoMessageId) {
+        mutableStateOf(false)
+    }
+    var activeVideoLightbox by remember(uiState.chatId) { mutableStateOf<String?>(null) }
+
     val hasActiveOverlayOrMode = uiState.showForwardPickerForIds.isNotEmpty() ||
         uiState.pendingDeleteMessageIds.isNotEmpty() ||
+        activeVideoLightbox != null ||
         uiState.lightboxVideoPath != null ||
         uiState.lightboxPhotoPath != null ||
         uiState.inspectingReactionMessageId != null ||
@@ -322,7 +333,10 @@ fun TelegramChatContent(
         when {
             uiState.showForwardPickerForIds.isNotEmpty() -> onDismissForwardPicker()
             uiState.pendingDeleteMessageIds.isNotEmpty() -> onDismissDeleteDialog()
-            uiState.lightboxVideoPath != null -> onCloseVideoLightbox()
+            activeVideoLightbox != null || uiState.lightboxVideoPath != null -> {
+                activeVideoLightbox = null
+                onCloseVideoLightbox()
+            }
             uiState.lightboxPhotoPath != null -> onCloseLightbox()
             uiState.inspectingReactionMessageId != null -> onDismissReactionInspector()
             uiState.actionMenuMessage != null -> onCloseMessageActions()
@@ -344,6 +358,38 @@ fun TelegramChatContent(
     var sawPendingDocumentDownloading by remember(pendingOpenDocumentFileId) { mutableStateOf(false) }
     val currentUiState by rememberUpdatedState(uiState)
     val currentOnLoadOlderMessages by rememberUpdatedState(onLoadOlderMessages)
+
+    LaunchedEffect(isMultiSelectMode) {
+        if (isMultiSelectMode) {
+            inlineVideoPaused = true
+        }
+    }
+
+    LaunchedEffect(
+        pendingPlayInlineVideoMessageId,
+        uiState.messages,
+        uiState.downloadedPaths,
+        uiState.downloadingFileIds,
+    ) {
+        val pendingId = pendingPlayInlineVideoMessageId ?: return@LaunchedEffect
+        val pendingMessage = uiState.messages.firstOrNull { it.id == pendingId }
+        val pendingMedia = pendingMessage?.media
+        if (pendingMedia == null) {
+            pendingPlayInlineVideoMessageId = null
+            return@LaunchedEffect
+        }
+        val resolvedPath = pendingMedia.localPath?.takeIf { it.isNotBlank() }
+            ?: uiState.downloadedPaths[pendingMedia.fileId]?.takeIf { it.isNotBlank() }
+        if (resolvedPath != null) {
+            activeInlineVideoMessageId = pendingId
+            inlineVideoPaused = false
+            pendingPlayInlineVideoMessageId = null
+        } else if (pendingMedia.fileId in uiState.downloadingFileIds || pendingMedia.isDownloading) {
+            sawPendingInlineVideoDownloading = true
+        } else if (sawPendingInlineVideoDownloading) {
+            pendingPlayInlineVideoMessageId = null
+        }
+    }
 
     LaunchedEffect(uiState.messages) {
         val messages = uiState.messages
@@ -540,11 +586,14 @@ fun TelegramChatContent(
         )
     }
 
-    val lightboxVideoPath = uiState.lightboxVideoPath
+    val lightboxVideoPath = activeVideoLightbox ?: uiState.lightboxVideoPath
     if (lightboxVideoPath != null) {
         VideoLightboxDialog(
             videoPath = lightboxVideoPath,
-            onDismiss = onCloseVideoLightbox,
+            onDismiss = {
+                activeVideoLightbox = null
+                onCloseVideoLightbox()
+            },
         )
     }
 
@@ -865,6 +914,29 @@ fun TelegramChatContent(
                                         onOpenLightbox = onOpenLightbox,
                                         onOpenAnimationLightbox = onOpenAnimationLightbox,
                                         onPlayVideo = onPlayVideo,
+                                        activeInlineVideoMessageId = activeInlineVideoMessageId,
+                                        inlineVideoMuted = inlineVideoMuted,
+                                        inlineVideoPaused = inlineVideoPaused,
+                                        onStartOrDownloadInlineVideo = { msgId, media, resolvedPath ->
+                                            if (resolvedPath != null) {
+                                                pendingPlayInlineVideoMessageId = null
+                                                activeInlineVideoMessageId = msgId
+                                                inlineVideoPaused = false
+                                            } else if (media.fileId > 0) {
+                                                pendingPlayInlineVideoMessageId = msgId
+                                                onRequestMediaDownload(media.fileId)
+                                            }
+                                        },
+                                        onToggleInlineVideoPlay = {
+                                            inlineVideoPaused = !inlineVideoPaused
+                                        },
+                                        onToggleInlineVideoMute = {
+                                            inlineVideoMuted = !inlineVideoMuted
+                                        },
+                                        onExpandInlineVideoFullscreen = { path ->
+                                            inlineVideoPaused = true
+                                            activeVideoLightbox = path
+                                        },
                                         onOpenMessageActions = onOpenMessageActions,
                                         onDoubleTapMessage = onDoubleTapMessage,
                                         onEnterSelectionMode = onEnterSelectionMode,
@@ -1181,6 +1253,15 @@ private fun TelegramMessageBubble(
     onOpenLightbox: (String) -> Unit,
     onOpenAnimationLightbox: (String) -> Unit,
     onPlayVideo: (TelegramMediaInfo) -> Unit = {},
+    activeInlineVideoMessageId: Long? = null,
+    inlineVideoMuted: Boolean = false,
+    inlineVideoPaused: Boolean = false,
+    onStartOrDownloadInlineVideo: (Long, TelegramMediaInfo, String?) -> Unit = { _, media, _ ->
+        onPlayVideo(media)
+    },
+    onToggleInlineVideoPlay: () -> Unit = {},
+    onToggleInlineVideoMute: () -> Unit = {},
+    onExpandInlineVideoFullscreen: (String) -> Unit = {},
     onOpenMessageActions: (TelegramChatMessage) -> Unit,
     onDoubleTapMessage: (TelegramChatMessage) -> Unit,
     onEnterSelectionMode: (Long) -> Unit,
@@ -1241,6 +1322,7 @@ private fun TelegramMessageBubble(
         Column(
             modifier = columnModifier,
             horizontalAlignment = alignment,
+            verticalArrangement = Arrangement.spacedBy(4.dp),
         ) {
         if (isIncoming && showSenderName && message.senderName.isNotBlank()) {
             Text(
@@ -1248,7 +1330,7 @@ private fun TelegramMessageBubble(
                 style = MaterialTheme.typography.labelSmall,
                 fontWeight = FontWeight.SemiBold,
                 color = MaterialTheme.colorScheme.primary,
-                modifier = Modifier.padding(start = 6.dp, bottom = 2.dp),
+                modifier = Modifier.padding(start = 6.dp),
             )
         }
 
@@ -1313,7 +1395,7 @@ private fun TelegramMessageBubble(
                             .width(IntrinsicSize.Max)
                             .padding(horizontal = 10.dp, vertical = 6.dp)
                     },
-                    verticalArrangement = Arrangement.spacedBy(if (isFrameless) 4.dp else 2.dp),
+                    verticalArrangement = Arrangement.spacedBy(4.dp),
                 ) {
                 val replyPreview = message.replyPreview
                 if (replyPreview != null) {
@@ -1473,10 +1555,8 @@ private fun TelegramMessageBubble(
                             }
                         }
 
-                        val aspectRatio = remember(media.width, media.height) {
-                            val w = media.width ?: 0
-                            val h = media.height ?: 0
-                            if (w > 0 && h > 0) (w.toFloat() / h.toFloat()).coerceIn(0.4f, 2.5f) else 16f / 9f
+                        val (boxWidthDp, boxHeightDp) = remember(media.width, media.height) {
+                            computeBoundedMediaSizeDp(media.width, media.height)
                         }
 
                         var thumbBitmap by remember(effectiveThumbPath, effectiveVideoPath) {
@@ -1512,90 +1592,127 @@ private fun TelegramMessageBubble(
 
                         val isDownloadingVideo = effectiveVideoPath == null &&
                             (media.fileId in downloadingFileIds || media.isDownloading)
+                        val isInlinePlayingThis =
+                            activeInlineVideoMessageId == message.id && effectiveVideoPath != null
 
                         Box(
                             modifier = Modifier
-                                .widthIn(min = 240.dp)
-                                .fillMaxWidth()
-                                .heightIn(max = 260.dp)
-                                .aspectRatio(aspectRatio, matchHeightConstraintsFirst = false)
+                                .size(width = boxWidthDp.dp, height = boxHeightDp.dp)
                                 .clip(RoundedCornerShape(12.dp))
                                 .clipToBounds()
                                 .background(Color.Black.copy(alpha = 0.22f))
-                                .clickable {
-                                    if (isMultiSelectMode) {
-                                        onToggleSelection(message.id)
+                                .then(
+                                    if (isInlinePlayingThis) {
+                                        if (isMultiSelectMode) {
+                                            Modifier.clickable { onToggleSelection(message.id) }
+                                        } else {
+                                            Modifier
+                                        }
                                     } else {
-                                        onPlayVideo(media)
-                                    }
-                                }
+                                        Modifier.clickable {
+                                            if (isMultiSelectMode) {
+                                                onToggleSelection(message.id)
+                                            } else {
+                                                onStartOrDownloadInlineVideo(
+                                                    message.id,
+                                                    media,
+                                                    effectiveVideoPath,
+                                                )
+                                            }
+                                        }
+                                    },
+                                )
                                 .testTag("media_video_${message.id}"),
                             contentAlignment = Alignment.Center,
                         ) {
-                            val loadedThumb = thumbBitmap
-                            if (loadedThumb != null) {
-                                Image(
-                                    bitmap = loadedThumb,
-                                    contentDescription = "Video thumbnail",
-                                    contentScale = ContentScale.Crop,
+                            if (isInlinePlayingThis) {
+                                InlineVideoPlayerView(
+                                    filePath = effectiveVideoPath,
+                                    thumbnailPath = effectiveThumbPath,
+                                    isMuted = inlineVideoMuted,
+                                    isPlaying = !inlineVideoPaused,
+                                    cornerRadiusDp = 12f,
+                                    onTogglePlay = {
+                                        if (isMultiSelectMode) {
+                                            onToggleSelection(message.id)
+                                        } else {
+                                            onToggleInlineVideoPlay()
+                                        }
+                                    },
+                                    onToggleMute = onToggleInlineVideoMute,
+                                    onExpandFullscreen = {
+                                        onExpandInlineVideoFullscreen(effectiveVideoPath)
+                                    },
                                     modifier = Modifier
                                         .fillMaxSize()
-                                        .testTag("media_video_thumbnail_${message.id}"),
+                                        .testTag("media_video_inline_player_${message.id}"),
                                 )
+                            } else {
+                                val loadedThumb = thumbBitmap
+                                if (loadedThumb != null) {
+                                    Image(
+                                        bitmap = loadedThumb,
+                                        contentDescription = "Video thumbnail",
+                                        contentScale = ContentScale.Crop,
+                                        modifier = Modifier
+                                            .fillMaxSize()
+                                            .testTag("media_video_thumbnail_${message.id}"),
+                                    )
+                                    Box(
+                                        modifier = Modifier
+                                            .fillMaxSize()
+                                            .background(Color.Black.copy(alpha = 0.18f)),
+                                    )
+                                }
+
+                                val durationLabel = media.durationSec?.takeIf { it > 0 }
+                                    ?.let(::formatDuration)
+                                    ?: "Video"
+                                Surface(
+                                    color = Color.Black.copy(alpha = 0.58f),
+                                    shape = RoundedCornerShape(6.dp),
+                                    modifier = Modifier
+                                        .align(Alignment.TopStart)
+                                        .padding(6.dp)
+                                        .testTag("media_video_duration_${message.id}"),
+                                ) {
+                                    Text(
+                                        text = durationLabel,
+                                        style = MaterialTheme.typography.labelSmall,
+                                        fontWeight = FontWeight.Bold,
+                                        color = Color.White,
+                                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
+                                    )
+                                }
+
                                 Box(
                                     modifier = Modifier
-                                        .fillMaxSize()
-                                        .background(Color.Black.copy(alpha = 0.18f)),
-                                )
-                            }
-
-                            val durationLabel = media.durationSec?.takeIf { it > 0 }
-                                ?.let(::formatDuration)
-                                ?: "Video"
-                            Surface(
-                                color = Color.Black.copy(alpha = 0.58f),
-                                shape = RoundedCornerShape(6.dp),
-                                modifier = Modifier
-                                    .align(Alignment.TopStart)
-                                    .padding(6.dp)
-                                    .testTag("media_video_duration_${message.id}"),
-                            ) {
-                                Text(
-                                    text = durationLabel,
-                                    style = MaterialTheme.typography.labelSmall,
-                                    fontWeight = FontWeight.Bold,
-                                    color = Color.White,
-                                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
-                                )
-                            }
-
-                            Box(
-                                modifier = Modifier
-                                    .size(48.dp)
-                                    .clip(CircleShape)
-                                    .background(Color.Black.copy(alpha = 0.58f))
-                                    .testTag(
-                                        if (isDownloadingVideo) {
-                                            "media_video_downloading_${message.id}"
-                                        } else {
-                                            "media_video_play_${message.id}"
-                                        },
-                                    ),
-                                contentAlignment = Alignment.Center,
-                            ) {
-                                if (isDownloadingVideo) {
-                                    CircularProgressIndicator(
-                                        color = Color.White,
-                                        strokeWidth = 2.5.dp,
-                                        modifier = Modifier.size(24.dp),
-                                    )
-                                } else {
-                                    Icon(
-                                        imageVector = Icons.Rounded.PlayArrow,
-                                        contentDescription = "Play video",
-                                        tint = Color.White,
-                                        modifier = Modifier.size(28.dp),
-                                    )
+                                        .size(48.dp)
+                                        .clip(CircleShape)
+                                        .background(Color.Black.copy(alpha = 0.58f))
+                                        .testTag(
+                                            if (isDownloadingVideo) {
+                                                "media_video_downloading_${message.id}"
+                                            } else {
+                                                "media_video_play_${message.id}"
+                                            },
+                                        ),
+                                    contentAlignment = Alignment.Center,
+                                ) {
+                                    if (isDownloadingVideo) {
+                                        CircularProgressIndicator(
+                                            color = Color.White,
+                                            strokeWidth = 2.5.dp,
+                                            modifier = Modifier.size(24.dp),
+                                        )
+                                    } else {
+                                        Icon(
+                                            imageVector = Icons.Rounded.PlayArrow,
+                                            contentDescription = "Play video",
+                                            tint = Color.White,
+                                            modifier = Modifier.size(28.dp),
+                                        )
+                                    }
                                 }
                             }
                         }
@@ -1619,10 +1736,8 @@ private fun TelegramMessageBubble(
                         val effectiveThumbPath = media.thumbnailLocalPath?.takeIf { it.isNotBlank() }
                             ?: media.thumbnailFileId?.let { downloadedPaths[it] }
 
-                        val aspectRatio = remember(media.width, media.height) {
-                            val w = media.width ?: 0
-                            val h = media.height ?: 0
-                            if (w > 0 && h > 0) (w.toFloat() / h.toFloat()).coerceIn(0.4f, 2.5f) else 1.33f
+                        val (boxWidthDp, boxHeightDp) = remember(media.width, media.height) {
+                            computeBoundedMediaSizeDp(media.width, media.height)
                         }
 
                         if (effectiveAnimPath == null && media.fileId > 0) {
@@ -1639,10 +1754,7 @@ private fun TelegramMessageBubble(
 
                         Box(
                             modifier = Modifier
-                                .widthIn(min = 240.dp)
-                                .fillMaxWidth()
-                                .heightIn(max = 260.dp)
-                                .aspectRatio(aspectRatio, matchHeightConstraintsFirst = false)
+                                .size(width = boxWidthDp.dp, height = boxHeightDp.dp)
                                 .clip(RoundedCornerShape(12.dp))
                                 .clipToBounds()
                                 .background(contentColor.copy(alpha = 0.08f))
@@ -1672,7 +1784,7 @@ private fun TelegramMessageBubble(
                                 LoopingGifVideoView(
                                     filePath = effectiveAnimPath,
                                     thumbnailPath = effectiveThumbPath,
-                                    cornerRadiusDp = 12.dp,
+                                    cornerRadiusDp = 12f,
                                     modifier = Modifier.fillMaxSize(),
                                 )
                             } else {

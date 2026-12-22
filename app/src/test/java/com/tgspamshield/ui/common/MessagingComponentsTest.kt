@@ -401,4 +401,63 @@ class MessagingComponentsTest {
         composeRule.onNodeWithTag("mention_text").performClick()
         assertEquals(listOf("@alice"), clickedMentions)
     }
+
+    @Test
+    fun computeBoundedMediaSizeDpHandlesPortraitSquareAndLandscapeAspectRatios() {
+        // Portrait 9:16 (720x1280)
+        val (portraitW, portraitH) = computeBoundedMediaSizeDp(720, 1280)
+        assertTrue(portraitW in 140f..240f)
+        assertTrue(portraitH in 110f..260f)
+        assertTrue(portraitW < portraitH)
+        assertEquals(9f / 16f, portraitW / portraitH, 0.001f)
+
+        // Square 1:1 (500x500)
+        val (squareW, squareH) = computeBoundedMediaSizeDp(500, 500)
+        assertTrue(squareW in 140f..240f)
+        assertTrue(squareH in 110f..260f)
+        assertEquals(squareW, squareH, 0.001f)
+
+        // Landscape 16:9 (1920x1080)
+        val (landW, landH) = computeBoundedMediaSizeDp(1920, 1080)
+        assertTrue(landW in 140f..240f)
+        assertTrue(landH in 110f..260f)
+        assertTrue(landW > landH)
+        assertEquals(16f / 9f, landW / landH, 0.001f)
+    }
+
+    @Test
+    fun computeBoundedMediaSizeDpClampsExtremeAspectRatiosWithinBounds() {
+        val (tallW, tallH) = computeBoundedMediaSizeDp(100, 2000)
+        assertTrue(tallW in 140f..240f)
+        assertTrue(tallH in 110f..260f)
+        assertEquals(140f, tallW, 0.001f)
+        assertEquals(260f, tallH, 0.001f)
+
+        val (wideW, wideH) = computeBoundedMediaSizeDp(2000, 100)
+        assertTrue(wideW in 140f..240f)
+        assertTrue(wideH in 110f..260f)
+        assertEquals(240f, wideW, 0.001f)
+        assertEquals(110f, wideH, 0.001f)
+    }
+
+    @Test
+    fun computeBoundedMediaSizeDpReturnsBoundedFallbackForNullZeroOrNegativeDimensions() {
+        val invalidInputs = listOf(
+            null to null,
+            null to 720,
+            1280 to null,
+            0 to 0,
+            0 to 480,
+            640 to 0,
+            -320 to 240,
+            320 to -240,
+            -100 to -200,
+        )
+        invalidInputs.forEach { (w, h) ->
+            val (outW, outH) = computeBoundedMediaSizeDp(w, h)
+            assertTrue("Width $outW out of bounds for ($w, $h)", outW in 140f..240f)
+            assertTrue("Height $outH out of bounds for ($w, $h)", outH in 110f..260f)
+        }
+    }
 }
+

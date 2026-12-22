@@ -103,7 +103,7 @@ class TdLibClientImpl(
     private val _chatReadOutboxUpdates = MutableSharedFlow<Pair<Long, Long>>(extraBufferCapacity = 64)
     override val chatReadOutboxUpdates: Flow<Pair<Long, Long>> = _chatReadOutboxUpdates.asSharedFlow()
 
-    private val _reactionUpdates = MutableSharedFlow<TelegramReactionUpdate>(extraBufferCapacity = 64)
+    private val _reactionUpdates = MutableSharedFlow<TelegramReactionUpdate>(extraBufferCapacity = 512)
     override val reactionUpdates: Flow<TelegramReactionUpdate> = _reactionUpdates.asSharedFlow()
 
     private val _onlineUserIds = MutableStateFlow<Set<Long>>(emptySet())
@@ -771,6 +771,26 @@ class TdLibClientImpl(
                 }
             }
             .sortedByDescending { it.reactedAtEpochSec }
+    }
+
+    override suspend fun openChat(chatId: Long) {
+        sendUnitQuery(TdApi.OpenChat(chatId))
+    }
+
+    override suspend fun closeChat(chatId: Long) {
+        sendUnitQuery(TdApi.CloseChat(chatId))
+    }
+
+    override suspend fun viewMessages(chatId: Long, messageIds: List<Long>) {
+        if (messageIds.isEmpty()) return
+        sendUnitQuery(
+            TdApi.ViewMessages(
+                /* chatId = */ chatId,
+                /* messageIds = */ messageIds.toLongArray(),
+                /* source = */ TdApi.MessageSourceChatHistory(),
+                /* forceRead = */ false,
+            ),
+        )
     }
 
     override suspend fun markChatRead(chatId: Long, messageIds: List<Long>) {
@@ -1679,6 +1699,14 @@ class TdLibClientImpl(
         )
     }
 
+    private fun emitReactionUpdate(update: TelegramReactionUpdate) {
+        if (!_reactionUpdates.tryEmit(update)) {
+            externalScope.launch {
+                _reactionUpdates.emit(update)
+            }
+        }
+    }
+
     private fun handleUpdateMessageInteractionInfo(update: TdApi.UpdateMessageInteractionInfo) {
         val key = update.chatId to update.messageId
         val seq = reactionUpdateSeq.incrementAndGet()
@@ -1696,7 +1724,7 @@ class TdLibClientImpl(
             val mapped = update.interactionInfo.extractReactions(
                 resolveReactionSender = ::resolveReactionSender,
             )
-            _reactionUpdates.tryEmit(
+            emitReactionUpdate(
                 TelegramReactionUpdate(
                     chatId = update.chatId,
                     messageId = update.messageId,

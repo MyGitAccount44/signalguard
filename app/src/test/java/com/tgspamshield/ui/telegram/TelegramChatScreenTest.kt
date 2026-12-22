@@ -4396,7 +4396,7 @@ class TelegramChatScreenTest {
     }
 
     @Test
-    fun videoMessageAutoDownloadsThumbnailOnlyRendersCardAndTapDownloadsAndOpensLightbox() {
+    fun videoMessageAutoDownloadsThumbnailOnlyRendersCardTapPlaysInlineAndFullscreenOpensLightbox() {
         val thumbFile = createTempPngFile()
         val videoFile = File.createTempFile("tg_video_msg_", ".mp4").apply {
             deleteOnExit()
@@ -4471,14 +4471,26 @@ class TelegramChatScreenTest {
             composeRule.onNodeWithTag("media_video_play_1", useUnmergedTree = true).assertIsDisplayed()
             composeRule.onNodeWithText("Watch this clip").assertIsDisplayed()
 
-            // Tap video -> downloads video file and auto-opens VideoLightboxDialog
+            // Tap video -> downloads video file and auto-plays inline (does NOT open VideoLightboxDialog)
             composeRule.onNodeWithTag("media_video_1").performClick()
 
+            composeRule.waitUntil(timeoutMillis = 5_000) {
+                composeRule.onAllNodesWithTag("media_video_inline_player_1", useUnmergedTree = true)
+                    .fetchSemanticsNodes().isNotEmpty()
+            }
+            assertTrue(fakeClient.downloadedFileIds.contains(videoFileId))
+            assertEquals(0, composeRule.onAllNodesWithTag("video_lightbox_dialog").fetchSemanticsNodes().size)
+            composeRule.onNodeWithTag("btn_inline_video_mute", useUnmergedTree = true).assertIsDisplayed()
+            composeRule.onNodeWithTag("btn_inline_video_fullscreen", useUnmergedTree = true).assertIsDisplayed()
+
+            // Tapping fullscreen button pauses inline player and opens VideoLightboxDialog without re-downloading
+            val downloadCountBefore = fakeClient.downloadedFileIds.count { it == videoFileId }
+            composeRule.onNodeWithTag("btn_inline_video_fullscreen", useUnmergedTree = true).performClick()
             composeRule.waitUntil(timeoutMillis = 5_000) {
                 composeRule.onAllNodesWithTag("video_lightbox_dialog")
                     .fetchSemanticsNodes().isNotEmpty()
             }
-            assertTrue(fakeClient.downloadedFileIds.contains(videoFileId))
+            assertEquals(downloadCountBefore, fakeClient.downloadedFileIds.count { it == videoFileId })
             composeRule.onNodeWithTag("video_lightbox_player").assertIsDisplayed()
             composeRule.onNodeWithTag("btn_close_video_lightbox").assertIsDisplayed()
 
@@ -4488,13 +4500,9 @@ class TelegramChatScreenTest {
             assertEquals(0, composeRule.onAllNodesWithTag("video_lightbox_dialog").fetchSemanticsNodes().size)
             assertEquals(0, backCalls)
 
-            // Tapping again opens already-downloaded video immediately without re-downloading
-            val downloadCountBefore = fakeClient.downloadedFileIds.count { it == videoFileId }
-            composeRule.onNodeWithTag("media_video_1").performClick()
+            // Re-opening fullscreen and dismissing with close button works cleanly
+            composeRule.onNodeWithTag("btn_inline_video_fullscreen", useUnmergedTree = true).performClick()
             composeRule.onNodeWithTag("video_lightbox_dialog").assertIsDisplayed()
-            assertEquals(downloadCountBefore, fakeClient.downloadedFileIds.count { it == videoFileId })
-
-            // Close button dismisses video lightbox
             composeRule.onNodeWithTag("btn_close_video_lightbox").performClick()
             assertEquals(0, composeRule.onAllNodesWithTag("video_lightbox_dialog").fetchSemanticsNodes().size)
         } finally {
@@ -5517,5 +5525,197 @@ class TelegramChatScreenTest {
         }
         val clipText = composeRule.runOnIdle { clipboardManager.getText()?.text }
         assertEquals("@ghost_user", clipText)
+    }
+
+    @Test
+    fun viewModelCallsOpenChatViewMessagesOnInitialAndOlderLoadsCloseChatOnClearedAndSyncsMultiEmojiReactions() {
+        val chatId = -100777L
+        val fakeClient = FakeTelegramClient().apply {
+            messagesByChat[chatId] = (1L..60L).map { id ->
+                TelegramChatMessage(
+                    id = id,
+                    chatId = chatId,
+                    senderName = "Alice TG",
+                    senderUserId = 9001L,
+                    text = "Message $id",
+                    timestampEpochMs = 1_735_000_000_000L + id * 1_000L,
+                    isOutgoing = false,
+                )
+            }.toMutableList()
+        }
+
+        val viewModelStore = ViewModelStore()
+        val factory = TelegramChatViewModel.factory(
+            telegramClient = fakeClient,
+            chatId = chatId,
+            title = "Team Chat",
+            kind = TelegramChatKind.SUPERGROUP,
+            peerUserId = null,
+        )
+
+        val viewModel = ViewModelProvider(viewModelStore, factory)[TelegramChatViewModel::class.java]
+        ShadowLooper.idleMainLooper()
+        composeRule.waitForIdle()
+
+        assertEquals(listOf(chatId), fakeClient.openedChatIds)
+        assertEquals(listOf(chatId to (11L..60L).toList()), fakeClient.viewedMessages)
+
+        // Incoming multi-emoji reaction update (🌭 + 🤣) updates the message in uiState
+        val multiEmojiReactions = listOf(
+            TelegramReactionCount(
+                emoji = "🌭",
+                count = 1,
+                isChosen = false,
+                recentReactorUserIds = listOf(9001L),
+                recentReactors = listOf(TelegramReactionSender(9001L, "Alice")),
+            ),
+            TelegramReactionCount(
+                emoji = "🤣",
+                count = 2,
+                isChosen = true,
+                recentReactorUserIds = listOf(9001L, 1001L),
+                recentReactors = listOf(
+                    TelegramReactionSender(9001L, "Alice"),
+                    TelegramReactionSender(1001L, "Test User"),
+                ),
+            ),
+        )
+        fakeClient.reactionUpdatesFlow.tryEmit(
+            TelegramReactionUpdate(
+                chatId = chatId,
+                messageId = 55L,
+                reactions = multiEmojiReactions,
+            ),
+        )
+        ShadowLooper.idleMainLooper()
+
+        val updatedMsg55 = viewModel.uiState.value.messages.first { it.id == 55L }
+        assertEquals(listOf("🌭", "🤣"), updatedMsg55.reactions.map { it.emoji })
+        assertEquals(multiEmojiReactions, updatedMsg55.reactions)
+
+        // Load older messages -> calls viewMessages for older page IDs (1L..10L)
+        viewModel.loadOlderMessages()
+        ShadowLooper.idleMainLooper()
+
+        assertEquals(
+            listOf(
+                chatId to (11L..60L).toList(),
+                chatId to (1L..10L).toList(),
+            ),
+            fakeClient.viewedMessages,
+        )
+
+        // Subsequent refresh does not re-send viewMessages for already-viewed messages
+        viewModel.refresh()
+        ShadowLooper.idleMainLooper()
+        assertEquals(2, fakeClient.viewedMessages.size)
+
+        // Clearing ViewModel calls closeChat(chatId) even after viewModelScope is cancelled
+        viewModelStore.clear()
+        ShadowLooper.idleMainLooper()
+        assertEquals(listOf(chatId), fakeClient.closedChatIds)
+    }
+
+    @Test
+    fun downloadedVideoTapPlaysInlineAndSupportsMuteAndFullscreenToggle() {
+        val thumbFile = createTempPngFile()
+        val videoFile = File.createTempFile("tg_inline_vid_", ".mp4").apply {
+            deleteOnExit()
+            writeBytes(byteArrayOf(0, 0, 0, 24))
+        }
+        try {
+            val chatId = 701L
+            val messageId = 42L
+            val uiState = TelegramChatUiState(
+                chatId = chatId,
+                title = "Alice TG",
+                kind = TelegramChatKind.PRIVATE,
+                peerUserId = 9001L,
+                messages = listOf(
+                    TelegramChatMessage(
+                        id = messageId,
+                        chatId = chatId,
+                        senderName = "Alice TG",
+                        senderUserId = 9001L,
+                        text = "[Video]",
+                        timestampEpochMs = 1_735_000_100_000L,
+                        isOutgoing = false,
+                        isMediaPlaceholder = true,
+                        media = TelegramMediaInfo(
+                            kind = TelegramMediaKind.VIDEO,
+                            fileId = 999,
+                            localPath = videoFile.absolutePath,
+                            width = 1280,
+                            height = 720,
+                            durationSec = 14,
+                            thumbnailFileId = 998,
+                            thumbnailLocalPath = thumbFile.absolutePath,
+                        ),
+                    ),
+                ),
+            )
+
+            composeRule.setContent {
+                TgSpamShieldTheme {
+                    TelegramChatContent(
+                        uiState = uiState,
+                        onBack = {},
+                        onOpenInTelegram = {},
+                        onDraftChange = {},
+                        onSend = {},
+                        onDismissError = {},
+                    )
+                }
+            }
+
+            // Initially displays video thumbnail/play overlay, not inline player or lightbox
+            composeRule.onNodeWithTag("media_video_$messageId").assertIsDisplayed()
+            composeRule.onNodeWithTag("media_video_play_$messageId", useUnmergedTree = true).assertIsDisplayed()
+            assertEquals(
+                0,
+                composeRule.onAllNodesWithTag("media_video_inline_player_$messageId", useUnmergedTree = true)
+                    .fetchSemanticsNodes().size,
+            )
+            assertEquals(0, composeRule.onAllNodesWithTag("video_lightbox_dialog").fetchSemanticsNodes().size)
+
+            // Tapping downloaded video plays inline instead of opening VideoLightboxDialog
+            composeRule.onNodeWithTag("media_video_$messageId").performClick()
+            composeRule.onNodeWithTag("media_video_inline_player_$messageId", useUnmergedTree = true)
+                .assertIsDisplayed()
+            assertEquals(0, composeRule.onAllNodesWithTag("video_lightbox_dialog").fetchSemanticsNodes().size)
+
+            // Default unmuted when user explicitly taps Play; tapping mute toggles Mute <-> Unmute
+            composeRule.onNodeWithContentDescription("Mute video", useUnmergedTree = true).assertIsDisplayed()
+            composeRule.onNodeWithTag("btn_inline_video_mute", useUnmergedTree = true).performClick()
+            composeRule.onNodeWithContentDescription("Unmute video", useUnmergedTree = true).assertIsDisplayed()
+            composeRule.onNodeWithTag("btn_inline_video_mute", useUnmergedTree = true).performClick()
+            composeRule.onNodeWithContentDescription("Mute video", useUnmergedTree = true).assertIsDisplayed()
+
+            // Tapping inline video surface pauses playback (shows play icon), tapping again resumes
+            composeRule.onNodeWithTag("media_video_inline_player_$messageId", useUnmergedTree = true)
+                .performClick()
+            composeRule.onNodeWithTag("inline_video_paused_icon", useUnmergedTree = true).assertIsDisplayed()
+            composeRule.onNodeWithTag("media_video_inline_player_$messageId", useUnmergedTree = true)
+                .performClick()
+            assertEquals(
+                0,
+                composeRule.onAllNodesWithTag("inline_video_paused_icon", useUnmergedTree = true)
+                    .fetchSemanticsNodes().size,
+            )
+
+            // Tapping fullscreen pauses inline playback and opens VideoLightboxDialog
+            composeRule.onNodeWithTag("btn_inline_video_fullscreen", useUnmergedTree = true).performClick()
+            composeRule.onNodeWithTag("video_lightbox_dialog").assertIsDisplayed()
+            composeRule.onNodeWithTag("inline_video_paused_icon", useUnmergedTree = true).assertIsDisplayed()
+
+            // Closing lightbox keeps inline video visible in paused state
+            composeRule.onNodeWithTag("btn_close_video_lightbox").performClick()
+            assertEquals(0, composeRule.onAllNodesWithTag("video_lightbox_dialog").fetchSemanticsNodes().size)
+            composeRule.onNodeWithTag("media_video_inline_player_$messageId", useUnmergedTree = true)
+                .assertIsDisplayed()
+        } finally {
+            thumbFile.delete()
+            videoFile.delete()
+        }
     }
 }

@@ -89,6 +89,8 @@ class GifPlayerTest {
             }
             assertNotNull("Expected FrameLayout wrapping TextureView", gifContainer)
             val container = gifContainer!!
+            assertEquals(ViewGroup.LayoutParams.MATCH_PARENT, container.layoutParams.width)
+            assertEquals(ViewGroup.LayoutParams.MATCH_PARENT, container.layoutParams.height)
             assertTrue(container.clipChildren)
             assertTrue(container.clipToPadding)
             assertTrue(container.clipToOutline)
@@ -97,6 +99,43 @@ class GifPlayerTest {
             val textureView = container.getChildAt(0) as TextureView
             assertTrue(textureView.clipToOutline)
             assertNotNull(textureView.outlineProvider)
+        } finally {
+            mp4File.delete()
+        }
+    }
+
+    @Test
+    fun loopingGifVideoViewAcceptsFloatCornerRadiusDpAndClipsWithOutline() {
+        val mp4File = File.createTempFile("tg_gif_float_", ".mp4").apply {
+            deleteOnExit()
+            writeBytes(byteArrayOf(0, 0, 0, 24))
+        }
+        try {
+            var rootView: View? = null
+            composeRule.setContent {
+                rootView = LocalView.current.rootView
+                TgSpamShieldTheme {
+                    LoopingGifVideoView(
+                        filePath = mp4File.absolutePath,
+                        thumbnailPath = null,
+                        contentScale = ContentScale.Crop,
+                        cornerRadiusDp = 12f,
+                        modifier = Modifier.size(width = 146.dp, height = 260.dp),
+                    )
+                }
+            }
+            composeRule.waitForIdle()
+
+            val frameLayouts = findViewsOfType<FrameLayout>(rootView!!)
+            val gifContainer = frameLayouts.firstOrNull { fl ->
+                fl.childCount == 1 && fl.getChildAt(0) is TextureView
+            }
+            assertNotNull("Expected FrameLayout wrapping TextureView", gifContainer)
+            val container = gifContainer!!
+            assertEquals(ViewGroup.LayoutParams.MATCH_PARENT, container.layoutParams.width)
+            assertEquals(ViewGroup.LayoutParams.MATCH_PARENT, container.layoutParams.height)
+            assertTrue(container.clipToOutline)
+            assertNotNull(container.outlineProvider)
         } finally {
             mp4File.delete()
         }

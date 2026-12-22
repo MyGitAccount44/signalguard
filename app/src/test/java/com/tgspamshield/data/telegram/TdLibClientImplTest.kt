@@ -4729,4 +4729,107 @@ class TdLibClientImplTest {
         assertNull(client.resolveChatByUsername("@nonexistent"))
         assertNull(client.resolveChatByUsername("   "))
     }
+
+    @Test
+    fun openChatCloseChatAndViewMessagesSendExpectedTdApiFunctionsAndSkipEmptyViewMessages() = runTest {
+        val fakeRaw = FakeTdRawClient()
+        val client = createClient(fakeRaw = fakeRaw)
+        bringClientToReady(client = client, fakeRaw = fakeRaw)
+
+        fakeRaw.registerHandler<TdApi.OpenChat> { TdApi.Ok() }
+        fakeRaw.registerHandler<TdApi.CloseChat> { TdApi.Ok() }
+        fakeRaw.registerHandler<TdApi.ViewMessages> { TdApi.Ok() }
+
+        val chatId = -100777L
+        client.openChat(chatId)
+        val openQueries = fakeRaw.queriesOfType<TdApi.OpenChat>()
+        assertEquals(1, openQueries.size)
+        assertEquals(chatId, openQueries.single().chatId)
+
+        // Empty messageIds list must be a no-op
+        client.viewMessages(chatId, emptyList())
+        assertTrue(fakeRaw.queriesOfType<TdApi.ViewMessages>().isEmpty())
+
+        client.viewMessages(chatId, listOf(101L, 102L, 103L))
+        val viewQueries = fakeRaw.queriesOfType<TdApi.ViewMessages>()
+        assertEquals(1, viewQueries.size)
+        val viewQuery = viewQueries.single()
+        assertEquals(chatId, viewQuery.chatId)
+        assertEquals(listOf(101L, 102L, 103L), viewQuery.messageIds.toList())
+        assertTrue(viewQuery.source is TdApi.MessageSourceChatHistory)
+        assertFalse(viewQuery.forceRead)
+
+        client.closeChat(chatId)
+        val closeQueries = fakeRaw.queriesOfType<TdApi.CloseChat>()
+        assertEquals(1, closeQueries.size)
+        assertEquals(chatId, closeQueries.single().chatId)
+    }
+
+    @Test
+    fun updateMessageInteractionInfoEmitsMultiEmojiReactionsAndClearsOnNullInteractionInfo() = runTest {
+        val fakeRaw = FakeTdRawClient()
+        val alice = tdUser(id = 301L, firstName = "Alice")
+        val bob = tdUser(id = 302L, firstName = "Bob")
+        val client = createClient(fakeRaw = fakeRaw)
+        bringClientToReady(client = client, fakeRaw = fakeRaw, contacts = listOf(alice, bob))
+
+        val updates = mutableListOf<TelegramReactionUpdate>()
+        val collectJob = backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) {
+            client.reactionUpdates.toList(updates)
+        }
+
+        val chatId = -100888L
+        val messageId = 42L
+        fakeRaw.pushUpdate(
+            TdApi.UpdateMessageInteractionInfo(
+                /* chatId = */ chatId,
+                /* messageId = */ messageId,
+                /* interactionInfo = */ TdApi.MessageInteractionInfo().apply {
+                    reactions = TdApi.MessageReactions().apply {
+                        reactions = arrayOf(
+                            TdApi.MessageReaction().apply {
+                                type = TdApi.ReactionTypeEmoji("🌭")
+                                totalCount = 1
+                                isChosen = false
+                                recentSenderIds = arrayOf(TdApi.MessageSenderUser(301L))
+                            },
+                            TdApi.MessageReaction().apply {
+                                type = TdApi.ReactionTypeEmoji("🤣")
+                                totalCount = 2
+                                isChosen = true
+                                recentSenderIds = arrayOf(
+                                    TdApi.MessageSenderUser(301L),
+                                    TdApi.MessageSenderUser(302L),
+                                )
+                            },
+                        )
+                    }
+                },
+            ),
+        )
+        advanceUntilIdle()
+
+        assertEquals(1, updates.size)
+        assertEquals(chatId, updates[0].chatId)
+        assertEquals(messageId, updates[0].messageId)
+        assertEquals(listOf("🌭", "🤣"), updates[0].reactions.map { it.emoji })
+        assertEquals(listOf(1, 2), updates[0].reactions.map { it.count })
+        assertEquals(listOf(false, true), updates[0].reactions.map { it.isChosen })
+
+        fakeRaw.pushUpdate(
+            TdApi.UpdateMessageInteractionInfo(
+                /* chatId = */ chatId,
+                /* messageId = */ messageId,
+                /* interactionInfo = */ null,
+            ),
+        )
+        advanceUntilIdle()
+
+        assertEquals(2, updates.size)
+        assertEquals(chatId, updates[1].chatId)
+        assertEquals(messageId, updates[1].messageId)
+        assertEquals(emptyList<TelegramReactionCount>(), updates[1].reactions)
+
+        collectJob.cancel()
+    }
 }
