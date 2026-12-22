@@ -517,11 +517,11 @@ class TelegramChatViewModel(
                             }
                             if (result.type == "animation") {
                                 val mediaFileId = result.mediaFileId
-                                val shouldDownloadMedia = (thumbFileId == null || !result.thumbnailIsMpeg4) &&
+                                if ((thumbFileId == null || !result.thumbnailIsMpeg4) &&
                                     result.mediaLocalPath.isNullOrBlank() &&
                                     mediaFileId != null &&
                                     mediaFileId > 0
-                                if (shouldDownloadMedia && mediaFileId != null) {
+                                ) {
                                     requestMediaDownload(mediaFileId)
                                 }
                             }

@@ -5,10 +5,12 @@ import android.content.Intent
 import android.content.IntentFilter
 import android.content.pm.ActivityInfo
 import androidx.test.core.app.ApplicationProvider
+import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
+import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
@@ -18,6 +20,25 @@ import java.io.File
 
 @RunWith(RobolectricTestRunner::class)
 class DocumentOpenerTest {
+
+    @Before
+    fun setUp() {
+        clearFileProviderCache()
+    }
+
+    @After
+    fun tearDown() {
+        clearFileProviderCache()
+    }
+
+    private fun clearFileProviderCache() {
+        val field = androidx.core.content.FileProvider::class.java.getDeclaredField("sCache")
+        field.isAccessible = true
+        val cache = field.get(null) as? MutableMap<*, *>
+        synchronized(cache ?: return) {
+            cache.clear()
+        }
+    }
 
     @Test
     fun openDownloadedDocumentShowsToastAndReturnsFalseWhenFileMissing() {

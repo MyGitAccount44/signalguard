@@ -85,10 +85,11 @@ class TelegramChatScreenTest {
     }
 
     private fun clearFileProviderCache() {
-        runCatching {
-            val field = androidx.core.content.FileProvider::class.java.getDeclaredField("sCache")
-            field.isAccessible = true
-            (field.get(null) as? MutableMap<*, *>)?.clear()
+        val field = androidx.core.content.FileProvider::class.java.getDeclaredField("sCache")
+        field.isAccessible = true
+        val cache = field.get(null) as? MutableMap<*, *>
+        synchronized(cache ?: return) {
+            cache.clear()
         }
     }
 
