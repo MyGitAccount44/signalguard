@@ -114,6 +114,7 @@ data class TelegramMediaInfo(
     val thumbnailLocalPath: String? = null,
     val stickerFormat: TelegramStickerFormat? = null,
     val stickerEmoji: String? = null,
+    val fileSizeBytes: Long? = null,
 )
 
 data class TelegramReplyPreview(

@@ -175,6 +175,7 @@ fun TdApi.MessageContent?.extractMediaInfo(): TelegramMediaInfo? = when (this) {
         if (videoData == null || file == null) {
             null
         } else {
+            val thumbFile = videoData.thumbnail?.file?.takeIf { it.id > 0 }
             TelegramMediaInfo(
                 kind = TelegramMediaKind.VIDEO,
                 fileId = file.id,
@@ -185,6 +186,9 @@ fun TdApi.MessageContent?.extractMediaInfo(): TelegramMediaInfo? = when (this) {
                 durationSec = videoData.duration.takeIf { it > 0 },
                 width = videoData.width.takeIf { it > 0 },
                 height = videoData.height.takeIf { it > 0 },
+                thumbnailFileId = thumbFile?.id,
+                thumbnailLocalPath = thumbFile?.toLocalPathOrNull(),
+                fileSizeBytes = file.size.takeIf { it > 0L } ?: file.expectedSize.takeIf { it > 0L },
             )
         }
     }

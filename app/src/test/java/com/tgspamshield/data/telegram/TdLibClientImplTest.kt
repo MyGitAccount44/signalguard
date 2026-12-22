@@ -4106,4 +4106,119 @@ class TdLibClientImplTest {
         assertTrue(client.getChatSummary(302L)!!.isOnline)
         assertFalse(client.getChatSummary(301L)!!.isOnline)
     }
+
+    @Test
+    fun messageVideoMapsThumbnailDimensionsDurationFileSizeAndCaption() = runTest {
+        val fakeRaw = FakeTdRawClient()
+        val alice = tdUser(id = 301L, firstName = "Alice")
+        val client = createClient(fakeRaw = fakeRaw)
+        bringClientToReady(client = client, fakeRaw = fakeRaw, contacts = listOf(alice))
+
+        val chatId = 609L
+        fakeRaw.pushUpdate(TdApi.UpdateNewChat(tdChat(id = chatId, type = TdApi.ChatTypePrivate(chatId), title = "Alice")))
+
+        val downloadedVideoMsg = tdMessage(
+            id = 1L,
+            chatId = chatId,
+            senderUserId = 301L,
+            date = 1_700_000_100,
+            content = TdApi.MessageVideo().apply {
+                video = TdApi.Video().apply {
+                    width = 1280
+                    height = 720
+                    duration = 10
+                    mimeType = "video/mp4"
+                    fileName = "demo_clip.mp4"
+                    video = tdFile(
+                        id = 5001,
+                        localPath = "/cache/demo_clip.mp4",
+                        isDownloadingCompleted = true,
+                    ).apply {
+                        size = 1_234_567L
+                    }
+                    thumbnail = TdApi.Thumbnail().apply {
+                        format = TdApi.ThumbnailFormatJpeg()
+                        width = 320
+                        height = 180
+                        file = tdFile(
+                            id = 5002,
+                            localPath = "/cache/demo_clip_thumb.jpg",
+                            isDownloadingCompleted = true,
+                        )
+                    }
+                }
+                caption = TdApi.FormattedText("Check out this video", emptyArray())
+            },
+        )
+        val pendingVideoMsg = tdMessage(
+            id = 2L,
+            chatId = chatId,
+            senderUserId = 301L,
+            date = 1_700_000_200,
+            content = TdApi.MessageVideo().apply {
+                video = TdApi.Video().apply {
+                    width = 720
+                    height = 1280
+                    duration = 45
+                    mimeType = "video/mp4"
+                    fileName = "portrait.mp4"
+                    video = tdFile(
+                        id = 5003,
+                        localPath = "/cache/partial.mp4",
+                        isDownloadingCompleted = false,
+                    ).apply {
+                        size = 0L
+                        expectedSize = 9_876_543L
+                    }
+                    thumbnail = TdApi.Thumbnail().apply {
+                        file = tdFile(
+                            id = 5004,
+                            localPath = "",
+                            isDownloadingCompleted = false,
+                        )
+                    }
+                }
+                caption = null
+            },
+        )
+
+        fakeRaw.registerHandler<TdApi.GetChatHistory> { query ->
+            if (query.fromMessageId == 0L) {
+                TdApi.Messages(2, arrayOf(pendingVideoMsg, downloadedVideoMsg))
+            } else {
+                TdApi.Messages(0, emptyArray())
+            }
+        }
+
+        val messages = client.getChatMessages(chatId = chatId, limit = 20)
+        assertEquals(2, messages.size)
+
+        val first = messages[0]
+        assertEquals("Check out this video", first.text)
+        val firstMedia = first.media!!
+        assertEquals(TelegramMediaKind.VIDEO, firstMedia.kind)
+        assertEquals(5001, firstMedia.fileId)
+        assertEquals("/cache/demo_clip.mp4", firstMedia.localPath)
+        assertEquals(5002, firstMedia.thumbnailFileId)
+        assertEquals("/cache/demo_clip_thumb.jpg", firstMedia.thumbnailLocalPath)
+        assertEquals(1280, firstMedia.width)
+        assertEquals(720, firstMedia.height)
+        assertEquals(10, firstMedia.durationSec)
+        assertEquals("video/mp4", firstMedia.mimeType)
+        assertEquals("demo_clip.mp4", firstMedia.fileName)
+        assertEquals(1_234_567L, firstMedia.fileSizeBytes)
+
+        val second = messages[1]
+        assertEquals("[Media]", second.text)
+        val secondMedia = second.media!!
+        assertEquals(TelegramMediaKind.VIDEO, secondMedia.kind)
+        assertEquals(5003, secondMedia.fileId)
+        assertNull(secondMedia.localPath)
+        assertEquals(5004, secondMedia.thumbnailFileId)
+        assertNull(secondMedia.thumbnailLocalPath)
+        assertEquals(720, secondMedia.width)
+        assertEquals(1280, secondMedia.height)
+        assertEquals(45, secondMedia.durationSec)
+        assertEquals(9_876_543L, secondMedia.fileSizeBytes)
+    }
 }
