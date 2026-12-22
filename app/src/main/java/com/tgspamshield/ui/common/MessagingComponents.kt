@@ -887,16 +887,20 @@ fun CompactMessageTextWithMeta(
         }
     } else {
         Column(
-            modifier = modifier,
+            modifier = modifier.width(IntrinsicSize.Max),
             verticalArrangement = Arrangement.spacedBy(2.dp),
         ) {
             LinkifiedMessageText(
                 text = text,
                 color = textColor,
                 style = textStyle,
+                modifier = Modifier.fillMaxWidth(),
             )
             if (showMeta) {
-                Box(modifier = Modifier.align(Alignment.End)) {
+                Box(
+                    modifier = Modifier.fillMaxWidth(),
+                    contentAlignment = Alignment.CenterEnd,
+                ) {
                     metaContent()
                 }
             }

@@ -14,6 +14,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -765,7 +766,9 @@ private fun SmsMessageBubble(
                 CompositionLocalProvider(LocalContentColor provides contentColor) {
                     val showMeta = message.dateEpochMs > 0L || !message.isIncoming
                     Column(
-                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                        modifier = Modifier
+                            .width(IntrinsicSize.Max)
+                            .padding(horizontal = 10.dp, vertical = 6.dp),
                         verticalArrangement = Arrangement.spacedBy(2.dp),
                     ) {
                         CompactMessageTextWithMeta(
@@ -773,6 +776,7 @@ private fun SmsMessageBubble(
                             textColor = contentColor,
                             textStyle = messageBodyStyle,
                             showMeta = showMeta,
+                            modifier = Modifier.fillMaxWidth(),
                         ) {
                             Row(
                                 verticalAlignment = Alignment.CenterVertically,
