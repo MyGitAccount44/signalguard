@@ -48,6 +48,7 @@
 | M29: Phase 8B — Telegram Polish, Compact Bubbles, Auto-Scroll/Jump & Reactor Avatars (`v1.0.0`, `versionCode = 14`) | `milestone-29-p8-telegram-polish` | PR Open | Pending Lead (`403/403` tests, `0` lint errors) | Pending |
 | M30: Phase 9A — GIF Clipping Fix, Video Playback, Downloadable Documents & Reaction Sync/Avatars | `milestone-30-p9-media-reactions-docs` | Completed | PASS (`422/422` tests, `0` lint errors) | `local/git` |
 | M31: Phase 9B Final — Edited Message Indicator, Clickable `@username` Mentions, Bubble Wrapping/Timestamp Alignment & Rich Media Inbox/Notification Previews (`SignalGuard v1.1.0`, `versionCode = 15`) | `milestone-31-p9-bubbles-edited-previews` | Completed | PASS (`449/449` tests, `0` lint errors) | `local/git` |
+| M32: Reactions Server Sync, Strict Bounded GIF/Video Sizing & Inline Video Playback (`SignalGuard v1.1.1`, `versionCode = 16`) | `milestone-32-reactions-media-fixes` | Completed | PASS (`457/457` tests, `0` lint errors) | `local/git` |
 
 ## Ticket Board
 | ID | GH Issue / PR | Milestone | Tier | Role | Summary | Status |
@@ -152,6 +153,10 @@
 | `T-3102` | `local/git` | M31 | `flash` | `dev_worker` | Fix quoted-reply bubble width wrapping (`IntrinsicSize.Max`) and bottom-right timestamp alignment | DONE (Merged `7b29915` into `milestone-31-p9-bubbles-edited-previews`) |
 | `T-3103` | `local/git` | M31 | `flash` | `dev_worker` | Rich media thumbnails & descriptive labels in inbox previews and notifications + `v1.1.0` (`versionCode = 15`) bump | DONE (Merged `72ce268` into `milestone-31-p9-bubbles-edited-previews`) |
 | `T-3104` | `local/git` | M31 | `flash` | `qa_worker` | Mandatory QA & Audit: `BUG-3101` fixed, `TICKETS.md` updated, invariant audit (all PASS) & Gradle QA (`449/449` tests, `0` lint errors, `assembleDebug`/`lintDebug` PASS) | DONE |
+| `T-3201` | `local/git` | M32 | `flash` | `dev_worker` | TDLib `OpenChat`/`CloseChat`/`ViewMessages` lifecycle for server reaction sync (`gh` CLI unauthenticated; tracked in `docs/TICKETS.md`) | DONE (Merged `1afc9ff` via `--no-ff` into `milestone-32-reactions-media-fixes`) |
+| `T-3202` | `local/git` | M32 | `flash` | `dev_worker` | Strict bounded sizing for GIFs and videos (`gh` CLI unauthenticated; tracked in `docs/TICKETS.md`) | DONE (Merged `c660126` via `--no-ff` into `milestone-32-reactions-media-fixes`) |
+| `T-3203` | `local/git` | M32 | `flash` | `dev_worker` | Inline video playback with fullscreen toggle and `v1.1.1` (`versionCode = 16`) bump (`gh` CLI unauthenticated; tracked in `docs/TICKETS.md`) | DONE (Merged `693ba08` via `--no-ff` into `milestone-32-reactions-media-fixes`) |
+| `T-3204` | `local/git` | M32 | `flash` | `qa_worker` | Mandatory QA & Audit: `BUG-3201` fixed, `TICKETS.md` updated, invariant audit (all PASS) & Gradle QA (`457/457` tests, `0` lint errors, `assembleDebug`/`lintDebug` PASS) | DONE |
 
 ## Bug Tracker (`BUG-*` synced with GitHub Issues)
 | Bug ID | GH Issue | Milestone | Found By | Summary | Status |
@@ -182,3 +187,4 @@
 | `BUG-2903` | `#308` | M29 | `qa_worker` (`T-2904`) | `pendingJumpMessageId` `LaunchedEffect` self-cancellation on jump, bubble semantics, and `50`-message `refresh()` cap in scroll tests | Closed (`PR #309`) |
 | `BUG-3001` | `N/A` | M30 | `qa_worker` (`T-3004`) | `DocumentOpenerTest.openDownloadedDocumentShowsFriendlyToastWhenNoViewerInstalled` fails at `DocumentOpenerTest.kt:105` when run after `openDownloadedDocumentLaunchesActionViewWithFileProviderUriAndReadGrant` due to static `FileProvider.sCache` holding the prior test's Robolectric temp root | Fixed (`281d484`, verified in `T-3004`) |
 | `BUG-3101` | `N/A` | M31 | `qa_worker` (`T-3104`) | `AndroidAllowedMessageNotifierTest.notifyAllowedMessageFallsBackToBigTextStyleWhenMediaThumbnailPathIsMissingOrInvalid` failed (`BigPictureStyle` instead of `BigTextStyle`) because Robolectric legacy `ShadowBitmapFactory` decodes arbitrary non-image bytes unless `ShadowBitmapFactory.setAllowInvalidImageData(false)` is enabled | Fixed in `T-3104` |
+| `BUG-3201` | `N/A` | M32 | `qa_worker` (`T-3204`) | `TdLibClientImplTest.openChatCloseChatAndViewMessagesSendExpectedTdApiFunctionsAndSkipEmptyViewMessages` failed with `TdLibException (404): No fake handler for OpenChat` due to missing `OpenChat`/`CloseChat`/`ViewMessages` handlers on `FakeTdRawClient` | Fixed in `T-3204` |

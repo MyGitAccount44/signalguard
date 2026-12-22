@@ -4736,6 +4736,10 @@ class TdLibClientImplTest {
         val client = createClient(fakeRaw = fakeRaw)
         bringClientToReady(client = client, fakeRaw = fakeRaw)
 
+        fakeRaw.registerHandler<TdApi.OpenChat> { TdApi.Ok() }
+        fakeRaw.registerHandler<TdApi.CloseChat> { TdApi.Ok() }
+        fakeRaw.registerHandler<TdApi.ViewMessages> { TdApi.Ok() }
+
         val chatId = -100777L
         client.openChat(chatId)
         val openQueries = fakeRaw.queriesOfType<TdApi.OpenChat>()
