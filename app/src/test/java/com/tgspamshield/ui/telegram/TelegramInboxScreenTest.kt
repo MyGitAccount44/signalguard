@@ -523,6 +523,10 @@ class TelegramInboxScreenTest {
             composeRule.onAllNodesWithTag("online_indicator", useUnmergedTree = true)
                 .fetchSemanticsNodes().size,
         )
+        composeRule.onNodeWithTag("online_indicator", useUnmergedTree = true)
+            .assertIsDisplayed()
+            .assertWidthIsEqualTo(46.dp)
+            .assertHeightIsEqualTo(46.dp)
 
         fakeClient.setUserOnline(5001L, false)
         composeRule.waitUntil(timeoutMillis = 5_000) {

@@ -554,6 +554,10 @@ class UnifiedInboxScreenTest {
         }
 
         composeRule.onAllNodesWithTag("online_indicator", useUnmergedTree = true).assertCountEquals(1)
+        composeRule.onNodeWithTag("online_indicator", useUnmergedTree = true)
+            .assertIsDisplayed()
+            .assertWidthIsEqualTo(46.dp)
+            .assertHeightIsEqualTo(46.dp)
 
         fakeClient.setUserOnline(9001L, false)
         composeRule.waitUntil(timeoutMillis = 5_000) {
