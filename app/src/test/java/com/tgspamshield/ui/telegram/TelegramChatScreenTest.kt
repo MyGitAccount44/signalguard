@@ -1,16 +1,20 @@
 package com.tgspamshield.ui.telegram
 
 import android.graphics.Bitmap
+import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.text.AnnotatedString
 import androidx.activity.OnBackPressedDispatcher
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.LocalOnBackPressedDispatcherOwner
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.compose.ui.test.click
 import androidx.compose.ui.test.doubleClick
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.longClick
@@ -44,6 +48,7 @@ import com.tgspamshield.domain.model.AppColorTheme
 import com.tgspamshield.domain.model.ShieldSettings
 import com.tgspamshield.domain.model.TelegramInlineResult
 import com.tgspamshield.domain.model.TelegramMentionSuggestion
+import com.tgspamshield.domain.model.UserProfile
 import com.tgspamshield.domain.notifier.AllowedMessageNotification
 import com.tgspamshield.domain.notifier.AllowedMessageNotifier
 import com.tgspamshield.fakes.FakeTelegramClient
@@ -63,6 +68,8 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 import org.robolectric.shadows.ShadowLooper
 import java.io.File
+import java.time.Instant
+import java.util.TimeZone
 import java.util.concurrent.TimeUnit
 
 @RunWith(RobolectricTestRunner::class)
@@ -816,6 +823,7 @@ class TelegramChatScreenTest {
         )
         assertEquals(0, composeRule.onAllNodesWithTag("edit_composer_banner").fetchSemanticsNodes().size)
         composeRule.onNodeWithText(updatedText).assertIsDisplayed()
+        composeRule.onNodeWithText("edited ", substring = true, useUnmergedTree = true).assertIsDisplayed()
     }
 
     @Test
@@ -2540,7 +2548,8 @@ class TelegramChatScreenTest {
         assertEquals(0, composeRule.onAllNodesWithTag("message_action_dialog").fetchSemanticsNodes().size)
 
         // Message with reactions shows "Reactions" action item and opens inspector on tap
-        composeRule.onNodeWithText("Has reactions").performClick()
+        composeRule.onNodeWithText("Has reactions")
+            .performTouchInput { click(Offset(centerX, 20f)) }
         composeRule.mainClock.advanceTimeBy(400L)
         composeRule.onNodeWithTag("btn_inspect_reactions").assertIsDisplayed().performClick()
 
@@ -4778,5 +4787,735 @@ class TelegramChatScreenTest {
         assertEquals("🔥", viewModel.uiState.value.messages.first { it.id == 5L }.reactions.single().emoji)
         assertEquals(liveReactionForMsg6, viewModel.uiState.value.messages.first { it.id == 6L }.reactions)
         assertEquals(liveReactionForMsg55, viewModel.uiState.value.messages.first { it.id == 55L }.reactions)
+    }
+
+    @Test
+    fun quotedReplyBubblesUseFullWidthAndAlignTimestampToBottomRightCorner() {
+        val chatId = 701L
+        val fakeClient = FakeTelegramClient().apply {
+            lastReadOutboxMessageIds[chatId] = 10L
+            messagesByChat[chatId] = mutableListOf(
+                TelegramChatMessage(
+                    id = 1L,
+                    chatId = chatId,
+                    senderName = "Me",
+                    senderUserId = 1001L,
+                    text = "Got em",
+                    timestampEpochMs = 1_735_000_100_000L,
+                    isOutgoing = true,
+                ),
+                TelegramChatMessage(
+                    id = 2L,
+                    chatId = chatId,
+                    senderName = "Me",
+                    senderUserId = 1001L,
+                    text = "Ok",
+                    timestampEpochMs = 1_735_000_200_000L,
+                    isOutgoing = true,
+                    replyToMessageId = 1L,
+                    replyPreview = TelegramReplyPreview(
+                        messageId = 1L,
+                        senderName = "Alice TG",
+                        snippet = "I bought two echo shows for the kitchen and living room",
+                    ),
+                ),
+                TelegramChatMessage(
+                    id = 3L,
+                    chatId = chatId,
+                    senderName = "Alice TG",
+                    senderUserId = 9001L,
+                    text = "Only one way to find out for sure",
+                    timestampEpochMs = 1_735_000_300_000L,
+                    isOutgoing = false,
+                    replyToMessageId = 2L,
+                    replyPreview = TelegramReplyPreview(
+                        messageId = 2L,
+                        senderName = "Me",
+                        snippet = "I bought two echo shows for the kitchen and living room",
+                    ),
+                ),
+                TelegramChatMessage(
+                    id = 4L,
+                    chatId = chatId,
+                    senderName = "Me",
+                    senderUserId = 1001L,
+                    text = "Only one way to find out for sure",
+                    timestampEpochMs = 1_735_000_400_000L,
+                    isOutgoing = true,
+                    replyToMessageId = 3L,
+                    replyPreview = TelegramReplyPreview(
+                        messageId = 3L,
+                        senderName = "Alice TG",
+                        snippet = "Hi",
+                    ),
+                ),
+            )
+        }
+        val viewModel = TelegramChatViewModel(
+            telegramClient = fakeClient,
+            chatId = chatId,
+            title = "Alice TG",
+            kind = TelegramChatKind.PRIVATE,
+            peerUserId = 9001L,
+        )
+
+        composeRule.setContent {
+            TgSpamShieldTheme {
+                TelegramChatRoute(
+                    viewModel = viewModel,
+                    onBack = {},
+                )
+            }
+        }
+
+        // Message 1: plain short text without quoted reply stays compact inline
+        val shortTextBounds = composeRule
+            .onNodeWithText("Got em", useUnmergedTree = true)
+            .fetchSemanticsNode()
+            .boundsInRoot
+        val shortMetaBounds = composeRule
+            .onNodeWithTag("tg_message_meta_1", useUnmergedTree = true)
+            .fetchSemanticsNode()
+            .boundsInRoot
+        assertTrue(shortMetaBounds.left >= shortTextBounds.right)
+        assertTrue(shortMetaBounds.top < shortTextBounds.bottom)
+
+        // Message 2: wide quoted reply + short text ("Ok") -> stacked meta snapped to reply right edge
+        val reply2Bounds = composeRule
+            .onNodeWithTag("reply_preview_2", useUnmergedTree = true)
+            .fetchSemanticsNode()
+            .boundsInRoot
+        val body2Bounds = composeRule
+            .onNodeWithText("Ok", useUnmergedTree = true)
+            .fetchSemanticsNode()
+            .boundsInRoot
+        val meta2Bounds = composeRule
+            .onNodeWithTag("tg_message_meta_2", useUnmergedTree = true)
+            .fetchSemanticsNode()
+            .boundsInRoot
+        assertTrue(meta2Bounds.top >= body2Bounds.bottom)
+        assertEquals(reply2Bounds.left, body2Bounds.left, 2f)
+        assertEquals(reply2Bounds.right, body2Bounds.right, 2f)
+        assertEquals(reply2Bounds.right, meta2Bounds.right, 2f)
+
+        // Message 3: incoming wide quoted reply + body text -> text uses full inner bubble width & meta aligns right
+        val reply3Bounds = composeRule
+            .onNodeWithTag("reply_preview_3", useUnmergedTree = true)
+            .fetchSemanticsNode()
+            .boundsInRoot
+        val body3Bounds = composeRule
+            .onAllNodesWithText("Only one way to find out for sure", useUnmergedTree = true)[0]
+            .fetchSemanticsNode()
+            .boundsInRoot
+        val meta3Bounds = composeRule
+            .onNodeWithTag("tg_message_meta_3", useUnmergedTree = true)
+            .fetchSemanticsNode()
+            .boundsInRoot
+        assertTrue(meta3Bounds.top >= body3Bounds.bottom)
+        assertEquals(reply3Bounds.left, body3Bounds.left, 2f)
+        assertEquals(reply3Bounds.right, body3Bounds.right, 2f)
+        assertEquals(reply3Bounds.right, meta3Bounds.right, 2f)
+
+        // Message 4: short quoted reply ("Hi") stretches to match wider body & meta aligns right
+        val reply4Bounds = composeRule
+            .onNodeWithTag("reply_preview_4", useUnmergedTree = true)
+            .fetchSemanticsNode()
+            .boundsInRoot
+        val body4Bounds = composeRule
+            .onAllNodesWithText("Only one way to find out for sure", useUnmergedTree = true)[1]
+            .fetchSemanticsNode()
+            .boundsInRoot
+        val meta4Bounds = composeRule
+            .onNodeWithTag("tg_message_meta_4", useUnmergedTree = true)
+            .fetchSemanticsNode()
+            .boundsInRoot
+        assertEquals(body4Bounds.left, reply4Bounds.left, 2f)
+        assertEquals(body4Bounds.right, reply4Bounds.right, 2f)
+        assertEquals(body4Bounds.right, meta4Bounds.right, 2f)
+    }
+
+    @Test
+    fun quotedReplyWithReactionsUsesSpaceBetweenAndBottomRightTimestampAlignment() {
+        val chatId = 701L
+        val messages = listOf(
+            TelegramChatMessage(
+                id = 1L,
+                chatId = chatId,
+                senderName = "Me",
+                senderUserId = 1001L,
+                text = "Sounds good!",
+                timestampEpochMs = 1_735_000_100_000L,
+                isOutgoing = true,
+                replyToMessageId = 100L,
+                replyPreview = TelegramReplyPreview(
+                    messageId = 100L,
+                    senderName = "Alice TG",
+                    snippet = "I bought two echo shows for the kitchen and living room",
+                ),
+                reactions = listOf(
+                    TelegramReactionCount(emoji = "👍", count = 1, isChosen = true),
+                ),
+            ),
+            TelegramChatMessage(
+                id = 2L,
+                chatId = chatId,
+                senderName = "Alice TG",
+                senderUserId = 9001L,
+                text = "Only one way to find out for sure",
+                timestampEpochMs = 1_735_000_200_000L,
+                isOutgoing = false,
+                replyToMessageId = 1L,
+                replyPreview = TelegramReplyPreview(
+                    messageId = 1L,
+                    senderName = "Me",
+                    snippet = "Sounds good!",
+                ),
+                reactions = listOf(
+                    TelegramReactionCount(emoji = "👍", count = 2, isChosen = true),
+                    TelegramReactionCount(emoji = "🔥", count = 3, isChosen = false),
+                    TelegramReactionCount(emoji = "❤", count = 4, isChosen = false),
+                    TelegramReactionCount(emoji = "🎉", count = 1, isChosen = false),
+                    TelegramReactionCount(emoji = "🤣", count = 5, isChosen = false),
+                ),
+            ),
+        )
+        val uiState = TelegramChatUiState(
+            chatId = chatId,
+            title = "Alice TG",
+            kind = TelegramChatKind.PRIVATE,
+            peerUserId = 9001L,
+            messages = messages,
+            lastReadOutboxMessageId = 1L,
+        )
+
+        composeRule.setContent {
+            TgSpamShieldTheme {
+                TelegramChatContent(
+                    uiState = uiState,
+                    onBack = {},
+                    onOpenInTelegram = {},
+                    onDraftChange = {},
+                    onSend = {},
+                    onDismissError = {},
+                )
+            }
+        }
+
+        // Message 1: single reaction pill on bottom-left, timestamp/receipt on bottom-right
+        val reply1Bounds = composeRule
+            .onNodeWithTag("reply_preview_1", useUnmergedTree = true)
+            .fetchSemanticsNode()
+            .boundsInRoot
+        val pill1Bounds = composeRule
+            .onNodeWithTag("reaction_pill_1_👍", useUnmergedTree = true)
+            .fetchSemanticsNode()
+            .boundsInRoot
+        val meta1Bounds = composeRule
+            .onNodeWithTag("tg_message_meta_1", useUnmergedTree = true)
+            .fetchSemanticsNode()
+            .boundsInRoot
+        assertEquals(reply1Bounds.left, pill1Bounds.left, 2f)
+        assertTrue(pill1Bounds.right <= meta1Bounds.left)
+        assertEquals(reply1Bounds.right, meta1Bounds.right, 2f)
+
+        // Message 2: wrapped FlowRow of 5 reactions + bottom-right timestamp inside bubble
+        val bubble2Bounds = composeRule
+            .onNodeWithTag("tg_bubble_2", useUnmergedTree = true)
+            .fetchSemanticsNode()
+            .boundsInRoot
+        val reply2Bounds = composeRule
+            .onNodeWithTag("reply_preview_2", useUnmergedTree = true)
+            .fetchSemanticsNode()
+            .boundsInRoot
+        val meta2Bounds = composeRule
+            .onNodeWithTag("tg_message_meta_2", useUnmergedTree = true)
+            .fetchSemanticsNode()
+            .boundsInRoot
+        val lastPillBounds = composeRule
+            .onNodeWithTag("reaction_pill_2_🤣", useUnmergedTree = true)
+            .fetchSemanticsNode()
+            .boundsInRoot
+        assertEquals(reply2Bounds.right, meta2Bounds.right, 2f)
+        assertTrue(lastPillBounds.left >= bubble2Bounds.left)
+        assertTrue(lastPillBounds.right <= bubble2Bounds.right)
+        assertTrue(lastPillBounds.bottom <= bubble2Bounds.bottom)
+    }
+
+    @Test
+    fun intrinsicSizeMaxSafetyAcrossAllQuotedReplyAndMediaBubbleContentTypes() {
+        val photoFile = createTempPngFile()
+        val thumbFile = createTempPngFile()
+        val mp4File = File.createTempFile("tg_intrinsic_gif_", ".mp4").apply {
+            deleteOnExit()
+            writeBytes(byteArrayOf(0, 0, 0, 24))
+        }
+        try {
+            val chatId = 701L
+            val longMultilineText =
+                "First line of a much longer quoted reply response that spans across lines\n" +
+                    "Second line with https://example.com/docs?q=1 linkified"
+            val messages = listOf(
+                TelegramChatMessage(
+                    id = 1L,
+                    chatId = chatId,
+                    senderName = "Me",
+                    senderUserId = 1001L,
+                    text = "Plain short",
+                    timestampEpochMs = 1_735_000_100_000L,
+                    isOutgoing = true,
+                ),
+                TelegramChatMessage(
+                    id = 2L,
+                    chatId = chatId,
+                    senderName = "Me",
+                    senderUserId = 1001L,
+                    text = "Ok",
+                    timestampEpochMs = 1_735_000_200_000L,
+                    isOutgoing = true,
+                    replyToMessageId = 1L,
+                    replyPreview = TelegramReplyPreview(
+                        messageId = 1L,
+                        senderName = "Alice TG",
+                        snippet = "Quoted message with short response",
+                    ),
+                ),
+                TelegramChatMessage(
+                    id = 3L,
+                    chatId = chatId,
+                    senderName = "Alice TG",
+                    senderUserId = 9001L,
+                    text = longMultilineText,
+                    timestampEpochMs = 1_735_000_300_000L,
+                    isOutgoing = false,
+                    replyToMessageId = 2L,
+                    replyPreview = TelegramReplyPreview(
+                        messageId = 2L,
+                        senderName = "Me",
+                        snippet = "Ok",
+                    ),
+                ),
+                TelegramChatMessage(
+                    id = 4L,
+                    chatId = chatId,
+                    senderName = "Alice TG",
+                    senderUserId = 9001L,
+                    text = "Quoted with reactions",
+                    timestampEpochMs = 1_735_000_400_000L,
+                    isOutgoing = false,
+                    replyToMessageId = 3L,
+                    replyPreview = TelegramReplyPreview(
+                        messageId = 3L,
+                        senderName = "Me",
+                        snippet = "Parent text",
+                    ),
+                    reactions = listOf(
+                        TelegramReactionCount(emoji = "👍", count = 2, isChosen = true),
+                        TelegramReactionCount(emoji = "🔥", count = 1, isChosen = false),
+                    ),
+                ),
+                TelegramChatMessage(
+                    id = 5L,
+                    chatId = chatId,
+                    senderName = "Me",
+                    senderUserId = 1001L,
+                    text = "Quoted photo caption",
+                    timestampEpochMs = 1_735_000_500_000L,
+                    isOutgoing = true,
+                    isMediaPlaceholder = true,
+                    media = TelegramMediaInfo(
+                        kind = TelegramMediaKind.PHOTO,
+                        fileId = 501,
+                        localPath = photoFile.absolutePath,
+                    ),
+                    replyToMessageId = 4L,
+                    replyPreview = TelegramReplyPreview(
+                        messageId = 4L,
+                        senderName = "Alice TG",
+                        snippet = "Send photo",
+                    ),
+                ),
+                TelegramChatMessage(
+                    id = 6L,
+                    chatId = chatId,
+                    senderName = "Alice TG",
+                    senderUserId = 9001L,
+                    text = "Quoted GIF caption",
+                    timestampEpochMs = 1_735_000_600_000L,
+                    isOutgoing = false,
+                    isMediaPlaceholder = true,
+                    media = TelegramMediaInfo(
+                        kind = TelegramMediaKind.ANIMATION,
+                        fileId = 502,
+                        localPath = mp4File.absolutePath,
+                        width = 320,
+                        height = 240,
+                        thumbnailFileId = 503,
+                        thumbnailLocalPath = thumbFile.absolutePath,
+                    ),
+                    replyToMessageId = 5L,
+                    replyPreview = TelegramReplyPreview(
+                        messageId = 5L,
+                        senderName = "Me",
+                        snippet = "Send GIF",
+                    ),
+                ),
+                TelegramChatMessage(
+                    id = 7L,
+                    chatId = chatId,
+                    senderName = "Alice TG",
+                    senderUserId = 9001L,
+                    text = "Quoted video caption",
+                    timestampEpochMs = 1_735_000_700_000L,
+                    isOutgoing = false,
+                    isMediaPlaceholder = true,
+                    media = TelegramMediaInfo(
+                        kind = TelegramMediaKind.VIDEO,
+                        fileId = 504,
+                        localPath = mp4File.absolutePath,
+                        width = 1280,
+                        height = 720,
+                        durationSec = 15,
+                        thumbnailFileId = 505,
+                        thumbnailLocalPath = thumbFile.absolutePath,
+                    ),
+                    replyToMessageId = 6L,
+                    replyPreview = TelegramReplyPreview(
+                        messageId = 6L,
+                        senderName = "Me",
+                        snippet = "Watch video",
+                    ),
+                ),
+                TelegramChatMessage(
+                    id = 8L,
+                    chatId = chatId,
+                    senderName = "Me",
+                    senderUserId = 1001L,
+                    text = "Quoted document caption",
+                    timestampEpochMs = 1_735_000_800_000L,
+                    isOutgoing = true,
+                    isMediaPlaceholder = true,
+                    media = TelegramMediaInfo(
+                        kind = TelegramMediaKind.DOCUMENT,
+                        fileId = 506,
+                        fileName = "specs.pdf",
+                        mimeType = "application/pdf",
+                        fileSizeBytes = 1024L,
+                    ),
+                    replyToMessageId = 7L,
+                    replyPreview = TelegramReplyPreview(
+                        messageId = 7L,
+                        senderName = "Alice TG",
+                        snippet = "Send specs",
+                    ),
+                ),
+                TelegramChatMessage(
+                    id = 9L,
+                    chatId = chatId,
+                    senderName = "Alice TG",
+                    senderUserId = 9001L,
+                    text = "Check https://example.com/article",
+                    timestampEpochMs = 1_735_000_900_000L,
+                    isOutgoing = false,
+                    linkPreview = TelegramLinkPreview(
+                        url = "https://example.com/article",
+                        siteName = "Example",
+                        title = "Quoted Link Preview",
+                        description = "Detailed link preview description",
+                        thumbnailLocalPath = thumbFile.absolutePath,
+                    ),
+                    replyToMessageId = 8L,
+                    replyPreview = TelegramReplyPreview(
+                        messageId = 8L,
+                        senderName = "Me",
+                        snippet = "Got a link?",
+                    ),
+                ),
+                TelegramChatMessage(
+                    id = 10L,
+                    chatId = chatId,
+                    senderName = "Alice TG",
+                    senderUserId = 9001L,
+                    text = "[Voice note]",
+                    timestampEpochMs = 1_735_001_000_000L,
+                    isOutgoing = false,
+                    isMediaPlaceholder = true,
+                    media = TelegramMediaInfo(
+                        kind = TelegramMediaKind.VOICE_NOTE,
+                        fileId = 507,
+                        durationSec = 8,
+                    ),
+                    replyToMessageId = 9L,
+                    replyPreview = TelegramReplyPreview(
+                        messageId = 9L,
+                        senderName = "Me",
+                        snippet = "Voice reply",
+                    ),
+                ),
+                TelegramChatMessage(
+                    id = 11L,
+                    chatId = chatId,
+                    senderName = "Me",
+                    senderUserId = 1001L,
+                    text = "[Sticker]",
+                    timestampEpochMs = 1_735_001_100_000L,
+                    isOutgoing = true,
+                    isMediaPlaceholder = true,
+                    media = TelegramMediaInfo(
+                        kind = TelegramMediaKind.STICKER,
+                        fileId = 508,
+                        localPath = thumbFile.absolutePath,
+                        width = 512,
+                        height = 512,
+                        stickerFormat = TelegramStickerFormat.WEBP,
+                        stickerEmoji = "🎉",
+                    ),
+                    replyToMessageId = 10L,
+                    replyPreview = TelegramReplyPreview(
+                        messageId = 10L,
+                        senderName = "Alice TG",
+                        snippet = "Quoted sticker",
+                    ),
+                ),
+                TelegramChatMessage(
+                    id = 12L,
+                    chatId = chatId,
+                    senderName = "Alice TG",
+                    senderUserId = 9001L,
+                    text = "🔥",
+                    timestampEpochMs = 1_735_001_200_000L,
+                    isOutgoing = false,
+                    isLargeEmoji = true,
+                ),
+            )
+            val uiState = TelegramChatUiState(
+                chatId = chatId,
+                title = "Alice TG",
+                kind = TelegramChatKind.PRIVATE,
+                peerUserId = 9001L,
+                messages = messages,
+                lastReadOutboxMessageId = 12L,
+            )
+
+            composeRule.setContent {
+                TgSpamShieldTheme {
+                    TelegramChatContent(
+                        uiState = uiState,
+                        onBack = {},
+                        onOpenInTelegram = {},
+                        onDraftChange = {},
+                        onSend = {},
+                        onDismissError = {},
+                    )
+                }
+            }
+
+            // Scroll through every message to ensure all bubble types measure/draw under IntrinsicSize.Max
+            for (index in messages.indices) {
+                val msg = messages[index]
+                composeRule.onNodeWithTag("tg_chat_message_list").performScrollToIndex(index)
+                composeRule.waitForIdle()
+                composeRule.onNodeWithTag("tg_message_${msg.id}").assertIsDisplayed()
+                composeRule.onNodeWithTag("tg_message_meta_${msg.id}", useUnmergedTree = true).assertIsDisplayed()
+                if (msg.replyPreview != null) {
+                    val replyBounds = composeRule
+                        .onNodeWithTag("reply_preview_${msg.id}", useUnmergedTree = true)
+                        .fetchSemanticsNode()
+                        .boundsInRoot
+                    val metaBounds = composeRule
+                        .onNodeWithTag("tg_message_meta_${msg.id}", useUnmergedTree = true)
+                        .fetchSemanticsNode()
+                        .boundsInRoot
+                    assertEquals(replyBounds.right, metaBounds.right, 2f)
+                }
+            }
+
+            // Verify photo, GIF, and video did not collapse to tiny widths under IntrinsicSize.Max
+            composeRule.onNodeWithTag("tg_chat_message_list").performScrollToIndex(4)
+            val photoBounds = composeRule.onNodeWithTag("media_photo_5", useUnmergedTree = true).fetchSemanticsNode().boundsInRoot
+            assertTrue(photoBounds.width > 150f)
+
+            composeRule.onNodeWithTag("tg_chat_message_list").performScrollToIndex(5)
+            val gifBounds = composeRule.onNodeWithTag("media_animation_6", useUnmergedTree = true).fetchSemanticsNode().boundsInRoot
+            assertTrue(gifBounds.width > 150f)
+
+            composeRule.onNodeWithTag("tg_chat_message_list").performScrollToIndex(6)
+            val videoBounds = composeRule.onNodeWithTag("media_video_7", useUnmergedTree = true).fetchSemanticsNode().boundsInRoot
+            assertTrue(videoBounds.width > 150f)
+        } finally {
+            photoFile.delete()
+            thumbFile.delete()
+            mp4File.delete()
+        }
+    }
+
+    @Test
+    fun editedMessagesRenderEditedTimestampInInlineAndBottomMetaWhileUneditedOmitEdited() {
+        val originalTz = TimeZone.getDefault()
+        TimeZone.setDefault(TimeZone.getTimeZone("UTC"))
+        try {
+            val chatId = 701L
+            val editedInlineMs = Instant.parse("2026-12-20T13:18:00Z").toEpochMilli()
+            val uneditedMs = Instant.parse("2026-12-20T13:19:00Z").toEpochMilli()
+            val editedReplyMs = Instant.parse("2026-12-20T13:20:00Z").toEpochMilli()
+
+            val uiState = TelegramChatUiState(
+                chatId = chatId,
+                title = "Alice TG",
+                kind = TelegramChatKind.PRIVATE,
+                peerUserId = 9001L,
+                lastReadOutboxMessageId = 3L,
+                messages = listOf(
+                    TelegramChatMessage(
+                        id = 1L,
+                        chatId = chatId,
+                        senderName = "Me",
+                        senderUserId = 1001L,
+                        text = "Short edit",
+                        timestampEpochMs = editedInlineMs,
+                        isOutgoing = true,
+                        isEdited = true,
+                    ),
+                    TelegramChatMessage(
+                        id = 2L,
+                        chatId = chatId,
+                        senderName = "Alice TG",
+                        senderUserId = 9001L,
+                        text = "Unedited message",
+                        timestampEpochMs = uneditedMs,
+                        isOutgoing = false,
+                        isEdited = false,
+                    ),
+                    TelegramChatMessage(
+                        id = 3L,
+                        chatId = chatId,
+                        senderName = "Me",
+                        senderUserId = 1001L,
+                        text = "Edited quoted reply with longer content to use bottom metadata row",
+                        timestampEpochMs = editedReplyMs,
+                        isOutgoing = true,
+                        isEdited = true,
+                        replyToMessageId = 2L,
+                        replyPreview = TelegramReplyPreview(
+                            messageId = 2L,
+                            senderName = "Alice TG",
+                            snippet = "Unedited message",
+                        ),
+                    ),
+                ),
+            )
+
+            composeRule.setContent {
+                TgSpamShieldTheme {
+                    TelegramChatContent(
+                        uiState = uiState,
+                        onBack = {},
+                        onOpenInTelegram = {},
+                        onDraftChange = {},
+                        onSend = {},
+                        onDismissError = {},
+                    )
+                }
+            }
+
+            composeRule.onNodeWithText("edited 13:18", useUnmergedTree = true).assertIsDisplayed()
+            composeRule.onNodeWithTag("receipt_read_1", useUnmergedTree = true).assertIsDisplayed()
+
+            composeRule.onNodeWithText("13:19", useUnmergedTree = true).assertIsDisplayed()
+            assertEquals(
+                0,
+                composeRule.onAllNodesWithText("edited 13:19", useUnmergedTree = true)
+                    .fetchSemanticsNodes().size,
+            )
+
+            composeRule.onNodeWithText("edited 13:20", useUnmergedTree = true).assertIsDisplayed()
+            composeRule.onNodeWithTag("receipt_read_3", useUnmergedTree = true).assertIsDisplayed()
+
+            // Verify quoted-reply bottom-right alignment is preserved for edited messages
+            val reply3Bounds = composeRule
+                .onNodeWithTag("reply_preview_3", useUnmergedTree = true)
+                .fetchSemanticsNode()
+                .boundsInRoot
+            val meta3Bounds = composeRule
+                .onNodeWithTag("tg_message_meta_3", useUnmergedTree = true)
+                .fetchSemanticsNode()
+                .boundsInRoot
+            assertEquals(reply3Bounds.right, meta3Bounds.right, 2f)
+        } finally {
+            TimeZone.setDefault(originalTz)
+        }
+    }
+
+    @Test
+    fun tappingMentionOpensResolvableDmOrCopiesUnresolvableMentionWithSnackbar() {
+        val groupChatId = -100200L
+        val fakeClient = FakeTelegramClient(
+            users = mutableMapOf(
+                9002L to UserProfile(
+                    id = 9002L,
+                    firstName = "Alice",
+                    lastName = "Smith",
+                    username = "alice",
+                ),
+            ),
+        ).apply {
+            messagesByChat[groupChatId] = mutableListOf(
+                TelegramChatMessage(
+                    id = 1L,
+                    chatId = groupChatId,
+                    senderName = "Bob",
+                    senderUserId = 9003L,
+                    text = "@alice",
+                    timestampEpochMs = 1_735_000_100_000L,
+                    isOutgoing = false,
+                ),
+                TelegramChatMessage(
+                    id = 2L,
+                    chatId = groupChatId,
+                    senderName = "Bob",
+                    senderUserId = 9003L,
+                    text = "@ghost_user",
+                    timestampEpochMs = 1_735_000_200_000L,
+                    isOutgoing = false,
+                ),
+            )
+        }
+        val viewModel = TelegramChatViewModel(
+            telegramClient = fakeClient,
+            chatId = groupChatId,
+            title = "Team Chat",
+            kind = TelegramChatKind.BASIC_GROUP,
+            peerUserId = null,
+        )
+        val openedChats = mutableListOf<TelegramChatSummary>()
+        lateinit var clipboardManager: androidx.compose.ui.platform.ClipboardManager
+
+        composeRule.setContent {
+            clipboardManager = LocalClipboardManager.current
+            TgSpamShieldTheme {
+                TelegramChatRoute(
+                    viewModel = viewModel,
+                    onBack = {},
+                    onOpenChat = { summary -> openedChats.add(summary) },
+                )
+            }
+        }
+
+        // Tapping @alice resolves her private DM and invokes onOpenChat
+        composeRule.onNodeWithText("@alice", useUnmergedTree = true).performClick()
+        composeRule.waitUntil(timeoutMillis = 5_000) {
+            openedChats.isNotEmpty()
+        }
+        assertEquals(9002L, openedChats.single().chatId)
+        assertEquals("Alice Smith", openedChats.single().title)
+        assertEquals(TelegramChatKind.PRIVATE, openedChats.single().kind)
+
+        // Tapping @ghost_user cannot resolve a DM, copies @ghost_user, and shows snackbar
+        composeRule.onNodeWithText("@ghost_user", useUnmergedTree = true).performClick()
+        composeRule.waitUntil(timeoutMillis = 5_000) {
+            composeRule.onAllNodesWithText("Copied @ghost_user")
+                .fetchSemanticsNodes().isNotEmpty()
+        }
+        val clipText = composeRule.runOnIdle { clipboardManager.getText()?.text }
+        assertEquals("@ghost_user", clipText)
     }
 }

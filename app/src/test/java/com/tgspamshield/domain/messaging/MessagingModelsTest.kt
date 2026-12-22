@@ -1,6 +1,8 @@
 package com.tgspamshield.domain.messaging
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class MessagingModelsTest {
@@ -63,5 +65,52 @@ class MessagingModelsTest {
                 lastReadOutboxMessageId = 0L,
             ),
         )
+    }
+
+    @Test
+    fun formatInboxMediaLabelFormatsAllMediaKindsWithAndWithoutCaptions() {
+        assertEquals("Photo", formatInboxMediaLabel(TelegramMediaKind.PHOTO))
+        assertEquals("Photo · Sunset", formatInboxMediaLabel(TelegramMediaKind.PHOTO, caption = "  Sunset  "))
+        assertEquals("GIF", formatInboxMediaLabel(TelegramMediaKind.ANIMATION))
+        assertEquals("GIF · LOL", formatInboxMediaLabel(TelegramMediaKind.ANIMATION, caption = "LOL"))
+        assertEquals("Video", formatInboxMediaLabel(TelegramMediaKind.VIDEO))
+        assertEquals("Video · Demo clip", formatInboxMediaLabel(TelegramMediaKind.VIDEO, caption = "Demo clip"))
+        assertEquals("Sticker 👍", formatInboxMediaLabel(TelegramMediaKind.STICKER, stickerEmoji = "👍"))
+        assertEquals("Sticker", formatInboxMediaLabel(TelegramMediaKind.STICKER, stickerEmoji = "  "))
+        assertEquals("invoice.pdf", formatInboxMediaLabel(TelegramMediaKind.DOCUMENT, fileName = "invoice.pdf"))
+        assertEquals("Document", formatInboxMediaLabel(TelegramMediaKind.DOCUMENT, fileName = "  "))
+        assertEquals("Voice message", formatInboxMediaLabel(TelegramMediaKind.VOICE_NOTE))
+        assertEquals("Audio", formatInboxMediaLabel(TelegramMediaKind.AUDIO))
+    }
+
+    @Test
+    fun formatNotificationMediaTextIncludesEmojiAndOptionalCaption() {
+        assertEquals("📷 Photo", formatNotificationMediaText(TelegramMediaKind.PHOTO))
+        assertEquals("📷 Photo · Look!", formatNotificationMediaText(TelegramMediaKind.PHOTO, caption = "Look!"))
+        assertEquals("🎬 GIF", formatNotificationMediaText(TelegramMediaKind.ANIMATION))
+        assertEquals("🎬 GIF · Reaction", formatNotificationMediaText(TelegramMediaKind.ANIMATION, caption = "Reaction"))
+        assertEquals("🎥 Video", formatNotificationMediaText(TelegramMediaKind.VIDEO))
+        assertEquals("🎥 Video · Tour", formatNotificationMediaText(TelegramMediaKind.VIDEO, caption = "Tour"))
+        assertEquals("✨ Sticker 🎉", formatNotificationMediaText(TelegramMediaKind.STICKER, stickerEmoji = "🎉"))
+        assertEquals("📄 report.pdf", formatNotificationMediaText(TelegramMediaKind.DOCUMENT, fileName = "report.pdf"))
+        assertEquals("📄 Document · Sign me", formatNotificationMediaText(TelegramMediaKind.DOCUMENT, caption = "Sign me"))
+        assertEquals("🎤 Voice message", formatNotificationMediaText(TelegramMediaKind.VOICE_NOTE))
+        assertEquals("🎵 Audio", formatNotificationMediaText(TelegramMediaKind.AUDIO))
+    }
+
+    @Test
+    fun isMediaPreviewLabelDistinguishesMediaFromPlainText() {
+        assertTrue(isMediaPreviewLabel("Photo"))
+        assertTrue(isMediaPreviewLabel("Photo · Vacation"))
+        assertTrue(isMediaPreviewLabel("GIF"))
+        assertTrue(isMediaPreviewLabel("Video · Clip"))
+        assertTrue(isMediaPreviewLabel("Sticker 👍"))
+        assertTrue(isMediaPreviewLabel("Voice message"))
+        assertTrue(isMediaPreviewLabel("Audio"))
+        assertTrue(isMediaPreviewLabel("Document"))
+        assertTrue(isMediaPreviewLabel("budget.xlsx", isMediaFlag = true))
+        assertTrue(isMediaPreviewLabel("custom", hasThumbnail = true))
+        assertFalse(isMediaPreviewLabel("Hey, how are you?"))
+        assertFalse(isMediaPreviewLabel(""))
     }
 }

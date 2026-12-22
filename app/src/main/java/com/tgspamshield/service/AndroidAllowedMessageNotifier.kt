@@ -20,6 +20,7 @@ import com.tgspamshield.ShieldApplication
 import com.tgspamshield.domain.messaging.TelegramChatKind
 import com.tgspamshield.domain.notifier.AllowedMessageNotification
 import com.tgspamshield.domain.notifier.AllowedMessageNotifier
+import java.io.File
 
 class AndroidAllowedMessageNotifier(context: Context) : AllowedMessageNotifier {
 
@@ -113,16 +114,29 @@ class AndroidAllowedMessageNotifier(context: Context) : AllowedMessageNotifier {
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
         )
 
+        val mediaBitmap = decodeNotificationThumbnail(notification.mediaThumbnailPath)
         val builtNotification = NotificationCompat.Builder(
             appContext,
             ShieldApplication.ALLOWED_DM_CHANNEL_ID,
         )
             .setSmallIcon(R.drawable.ic_shield_notification)
             .setColor(TELEGRAM_SHIELD_BLUE)
-            .apply { largeIconBitmap?.let { setLargeIcon(it) } }
             .setContentTitle(contentTitle)
             .setContentText(contentText)
-            .setStyle(NotificationCompat.BigTextStyle().bigText(contentText))
+            .apply {
+                if (mediaBitmap != null) {
+                    setLargeIcon(mediaBitmap)
+                    setStyle(
+                        NotificationCompat.BigPictureStyle()
+                            .bigPicture(mediaBitmap)
+                            .bigLargeIcon(null as Bitmap?)
+                            .setSummaryText(contentText),
+                    )
+                } else {
+                    largeIconBitmap?.let { setLargeIcon(it) }
+                    setStyle(NotificationCompat.BigTextStyle().bigText(contentText))
+                }
+            }
             .setCategory(NotificationCompat.CATEGORY_MESSAGE)
             .setPriority(NotificationCompat.PRIORITY_HIGH)
             .setAutoCancel(true)
@@ -147,5 +161,37 @@ class AndroidAllowedMessageNotifier(context: Context) : AllowedMessageNotifier {
 
         fun notificationIdForChat(chatId: Long): Int =
             NOTIFICATION_ID_BASE + ((chatId xor (chatId ushr 32)).toInt() and 0x7FFF)
+
+        internal fun decodeNotificationThumbnail(
+            path: String?,
+            maxDimensionPx: Int = 512,
+        ): Bitmap? {
+            if (path.isNullOrBlank()) return null
+            return try {
+                val file = File(path)
+                if (!file.exists() || !file.isFile || file.length() <= 0L) {
+                    return null
+                }
+                val bounds = BitmapFactory.Options().apply {
+                    inJustDecodeBounds = true
+                }
+                BitmapFactory.decodeFile(path, bounds)
+                val outW = bounds.outWidth
+                val outH = bounds.outHeight
+                if (outW <= 0 || outH <= 0) {
+                    return null
+                }
+                var sampleSize = 1
+                while (outW / sampleSize > maxDimensionPx || outH / sampleSize > maxDimensionPx) {
+                    sampleSize *= 2
+                }
+                val decodeOptions = BitmapFactory.Options().apply {
+                    inSampleSize = sampleSize
+                }
+                BitmapFactory.decodeFile(path, decodeOptions)
+            } catch (_: Throwable) {
+                null
+            }
+        }
     }
 }

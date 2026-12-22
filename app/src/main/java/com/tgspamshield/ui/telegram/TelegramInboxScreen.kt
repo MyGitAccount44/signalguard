@@ -67,6 +67,7 @@ import com.tgspamshield.domain.messaging.TelegramChatKind
 import com.tgspamshield.domain.messaging.TelegramChatSummary
 import com.tgspamshield.domain.model.UserProfile
 import com.tgspamshield.ui.common.ConversationAvatar
+import com.tgspamshield.ui.common.InboxMediaPreview
 import com.tgspamshield.ui.common.InboxSearchBar
 import com.tgspamshield.ui.common.formatRelativeTimestamp
 
@@ -137,7 +138,8 @@ fun TelegramInboxContent(
         } else {
             uiState.filteredChats.filter { chat ->
                 chat.title.contains(trimmedQuery, ignoreCase = true) ||
-                    chat.lastMessageText.contains(trimmedQuery, ignoreCase = true)
+                    chat.lastMessageText.contains(trimmedQuery, ignoreCase = true) ||
+                    (chat.lastMessageSenderName?.contains(trimmedQuery, ignoreCase = true) == true)
             }
         }
     }
@@ -316,12 +318,15 @@ fun TelegramInboxContent(
                         ) { index, chat ->
                             val avatarLocalPath = chat.avatarLocalPath?.takeIf { it.isNotBlank() }
                                 ?: chat.avatarFileId?.let { uiState.downloadedAvatarPaths[it] }
+                            val thumbnailLocalPath = chat.lastMessageThumbnailPath?.takeIf { it.isNotBlank() }
+                                ?: chat.lastMessageThumbnailFileId?.let { uiState.downloadedThumbnailPaths[it] }
                             val isSelected = chat.chatId in uiState.selectedChatIds
                             val isOnline = chat.kind == TelegramChatKind.PRIVATE &&
                                 (chat.isOnline || (chat.peerUserId != null && chat.peerUserId in uiState.onlineUserIds))
                             TelegramChatRow(
                                 chat = chat,
                                 avatarLocalPath = avatarLocalPath,
+                                thumbnailLocalPath = thumbnailLocalPath,
                                 isOnline = isOnline,
                                 isSelected = isSelected,
                                 onClick = {
@@ -393,6 +398,7 @@ fun TelegramInboxContent(
 private fun TelegramChatRow(
     chat: TelegramChatSummary,
     avatarLocalPath: String?,
+    thumbnailLocalPath: String?,
     isOnline: Boolean,
     isSelected: Boolean,
     onClick: () -> Unit,
@@ -473,17 +479,13 @@ private fun TelegramChatRow(
                 }
             }
 
-            Text(
-                text = chat.lastMessageText,
-                style = MaterialTheme.typography.bodyMedium,
-                fontWeight = if (hasUnread) FontWeight.SemiBold else FontWeight.Normal,
-                color = if (hasUnread) {
-                    MaterialTheme.colorScheme.onSurface
-                } else {
-                    MaterialTheme.colorScheme.onSurfaceVariant
-                },
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
+            InboxMediaPreview(
+                previewText = chat.lastMessageText,
+                senderName = chat.lastMessageSenderName,
+                thumbnailPath = thumbnailLocalPath,
+                isMediaFlag = chat.lastMessageIsMedia,
+                hasUnread = hasUnread,
+                thumbnailTestTag = "inbox_media_thumb_${chat.chatId}",
             )
         }
 

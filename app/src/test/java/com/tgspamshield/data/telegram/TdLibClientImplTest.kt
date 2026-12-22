@@ -546,8 +546,8 @@ class TdLibClientImplTest {
         assertEquals("Plain text", ev1.messageText)
         assertFalse(ev1.hasReadOutboxHistory)
 
-        assertEquals("Check this photo", ev2.messageText)
-        assertEquals("[Media]", ev3.messageText)
+        assertEquals("📷 Photo · Check this photo", ev2.messageText)
+        assertEquals("📷 Photo", ev3.messageText)
 
         assertTrue(ev4.hasReadOutboxHistory)
         assertTrue(ev5.hasReadOutboxHistory)
@@ -1503,7 +1503,7 @@ class TdLibClientImplTest {
         val superSummary = summaries[1]
         assertEquals(TelegramChatKind.SUPERGROUP, superSummary.kind)
         assertNull(superSummary.peerUserId)
-        assertEquals("[Media]", superSummary.lastMessageText)
+        assertEquals("Photo", superSummary.lastMessageText)
         assertEquals(5, superSummary.unreadCount)
 
         val dmSummary = summaries[2]
@@ -4462,5 +4462,271 @@ class TdLibClientImplTest {
         assertEquals(1280, secondMedia.height)
         assertEquals(45, secondMedia.durationSec)
         assertEquals(9_876_543L, secondMedia.fileSizeBytes)
+    }
+
+    @Test
+    fun getChatsPopulatesGroupSenderNameMediaLabelAndTriggersBackgroundThumbnailDownload() = runTest {
+        val fakeRaw = FakeTdRawClient()
+        val client = createClient(fakeRaw = fakeRaw)
+        bringClientToReady(client = client, fakeRaw = fakeRaw)
+
+        val victorUser = tdUser(id = 6001L, firstName = "Victor", lastName = "Lee")
+        fakeRaw.registerHandler<TdApi.GetUser> { query ->
+            if (query.userId == 6001L) victorUser else TdApi.Error(404, "Not found")
+        }
+        fakeRaw.registerHandler<TdApi.DownloadFile> { query ->
+            if (query.fileId == 8801) {
+                tdFile(id = 8801, localPath = "/cache/gif_thumb_8801.jpg", isDownloadingCompleted = true)
+            } else {
+                TdApi.Error(404, "Not found")
+            }
+        }
+
+        val groupChatWithRemoteThumb = tdChat(
+            id = -100900L,
+            type = TdApi.ChatTypeSupergroup(900L, false),
+            title = "Memes Group",
+            lastMessage = tdMessage(
+                id = 10L,
+                chatId = -100900L,
+                senderUserId = 6001L,
+                date = 1_700_000_500,
+                content = TdApi.MessageAnimation().apply {
+                    caption = TdApi.FormattedText("Friday mood", emptyArray())
+                    animation = TdApi.Animation().apply {
+                        thumbnail = TdApi.Thumbnail().apply {
+                            file = tdFile(id = 8801, localPath = "", isDownloadingCompleted = false)
+                        }
+                    }
+                },
+            ),
+        )
+        val dmWithLocalPhotoThumb = tdChat(
+            id = 505L,
+            type = TdApi.ChatTypePrivate(505L),
+            title = "Alice",
+            lastMessage = tdMessage(
+                id = 11L,
+                chatId = 505L,
+                senderUserId = 505L,
+                date = 1_700_000_400,
+                content = TdApi.MessagePhoto().apply {
+                    photo = TdApi.Photo().apply {
+                        sizes = arrayOf(
+                            TdApi.PhotoSize().apply {
+                                type = "m"
+                                width = 320
+                                height = 240
+                                photo = tdFile(
+                                    id = 8802,
+                                    localPath = "/cache/photo_8802.jpg",
+                                    isDownloadingCompleted = true,
+                                )
+                            },
+                        )
+                    }
+                },
+            ),
+        )
+
+        val chatsById = mapOf(-100900L to groupChatWithRemoteThumb, 505L to dmWithLocalPhotoThumb)
+        fakeRaw.registerHandler<TdApi.GetChats> {
+            TdApi.Chats(2, longArrayOf(-100900L, 505L))
+        }
+        fakeRaw.registerHandler<TdApi.GetChat> { query ->
+            chatsById[query.chatId] ?: TdApi.Error(404, "Chat not found")
+        }
+
+        val initialSummaries = client.getChats(limit = 20)
+        assertEquals(2, initialSummaries.size)
+
+        val groupSummary = initialSummaries[0]
+        assertEquals("Victor", groupSummary.lastMessageSenderName)
+        assertEquals("GIF · Friday mood", groupSummary.lastMessageText)
+        assertEquals(8801, groupSummary.lastMessageThumbnailFileId)
+        assertNull(groupSummary.lastMessageThumbnailPath)
+        assertTrue(groupSummary.lastMessageIsMedia)
+
+        val dmSummary = initialSummaries[1]
+        assertNull(dmSummary.lastMessageSenderName)
+        assertEquals("Photo", dmSummary.lastMessageText)
+        assertEquals(8802, dmSummary.lastMessageThumbnailFileId)
+        assertEquals("/cache/photo_8802.jpg", dmSummary.lastMessageThumbnailPath)
+
+        // Wait for lightweight background download of missing inbox thumbnail 8801
+        advanceUntilIdle()
+
+        val downloadQueries = fakeRaw.queriesOfType<TdApi.DownloadFile>().map { it.fileId }
+        assertEquals(listOf(8801), downloadQueries)
+
+        val updatedGroupSummary = client.cachedChats.value.first { it.chatId == -100900L }
+        assertEquals("/cache/gif_thumb_8801.jpg", updatedGroupSummary.lastMessageThumbnailPath)
+    }
+
+    @Test
+    fun updateNewMessagePopulatesRichMediaTextAndLocalThumbnailPathOnIncomingEvents() = runTest {
+        val fakeRaw = FakeTdRawClient()
+        val client = createClient(fakeRaw = fakeRaw)
+        bringClientToReady(client = client, fakeRaw = fakeRaw)
+
+        val events = mutableListOf<IncomingEvent>()
+        val collectJob = backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) {
+            client.incomingEvents.toList(events)
+        }
+
+        val dmChat = tdChat(id = 700L, type = TdApi.ChatTypePrivate(700L), title = "Bob")
+        val groupChat = tdChat(id = -100700L, type = TdApi.ChatTypeSupergroup(700L, false), title = "Team")
+        fakeRaw.registerHandler<TdApi.GetChat> { query ->
+            when (query.chatId) {
+                700L -> dmChat
+                -100700L -> groupChat
+                else -> TdApi.Error(404, "Not found")
+            }
+        }
+
+        val photoContent = TdApi.MessagePhoto().apply {
+            caption = TdApi.FormattedText("Sunset", emptyArray())
+            photo = TdApi.Photo().apply {
+                sizes = arrayOf(
+                    TdApi.PhotoSize().apply {
+                        type = "m"
+                        width = 320
+                        height = 240
+                        photo = tdFile(
+                            id = 9101,
+                            localPath = "/cache/dm_photo.jpg",
+                            isDownloadingCompleted = true,
+                        )
+                    },
+                )
+            }
+        }
+        val videoContent = TdApi.MessageVideo().apply {
+            video = TdApi.Video().apply {
+                thumbnail = TdApi.Thumbnail().apply {
+                    file = tdFile(
+                        id = 9102,
+                        localPath = "/cache/group_video_thumb.jpg",
+                        isDownloadingCompleted = true,
+                    )
+                }
+            }
+        }
+
+        fakeRaw.pushUpdate(
+            TdApi.UpdateNewMessage(
+                tdMessage(id = 1L, chatId = 700L, senderUserId = 700L, content = photoContent),
+            ),
+        )
+        fakeRaw.pushUpdate(
+            TdApi.UpdateNewMessage(
+                tdMessage(id = 2L, chatId = -100700L, senderUserId = 701L, content = videoContent),
+            ),
+        )
+        advanceUntilIdle()
+
+        assertEquals(2, events.size)
+        val dmEvent = events[0] as PrivateMessageEvent
+        assertEquals("📷 Photo · Sunset", dmEvent.messageText)
+        assertEquals("/cache/dm_photo.jpg", dmEvent.mediaThumbnailPath)
+
+        val groupEvent = events[1] as GroupMessageEvent
+        assertEquals("🎥 Video", groupEvent.messageText)
+        assertEquals("/cache/group_video_thumb.jpg", groupEvent.mediaThumbnailPath)
+
+        collectJob.cancel()
+    }
+
+    @Test
+    fun getChatMessagesMapsIsEditedFromEditDateAndHandlesUpdateMessageEdited() = runTest {
+        val fakeRaw = FakeTdRawClient()
+        val alice = tdUser(id = 301L, firstName = "Alice")
+        val client = createClient(fakeRaw = fakeRaw)
+        bringClientToReady(client = client, fakeRaw = fakeRaw, contacts = listOf(alice))
+
+        val chatId = 711L
+        fakeRaw.pushUpdate(TdApi.UpdateNewChat(tdChat(id = chatId, type = TdApi.ChatTypePrivate(chatId), title = "Alice")))
+
+        val uneditedMsg = tdMessage(
+            id = 1L,
+            chatId = chatId,
+            senderUserId = 301L,
+            date = 1_700_000_100,
+            content = TdApi.MessageText(TdApi.FormattedText("Original", emptyArray()), null, null),
+        ).apply {
+            editDate = 0
+        }
+        val editedMsg = tdMessage(
+            id = 2L,
+            chatId = chatId,
+            senderUserId = 301L,
+            date = 1_700_000_200,
+            content = TdApi.MessageText(TdApi.FormattedText("Already edited", emptyArray()), null, null),
+        ).apply {
+            editDate = 1_700_000_250
+        }
+
+        fakeRaw.registerHandler<TdApi.GetChatHistory> { query ->
+            if (query.fromMessageId == 0L) {
+                TdApi.Messages(2, arrayOf(editedMsg, uneditedMsg))
+            } else {
+                TdApi.Messages(0, emptyArray())
+            }
+        }
+
+        val initial = client.getChatMessages(chatId = chatId, limit = 20)
+        assertEquals(2, initial.size)
+        assertFalse(initial[0].isEdited)
+        assertTrue(initial[1].isEdited)
+
+        val emittedChatIds = mutableListOf<Long>()
+        val collectJob = backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) {
+            client.chatUpdates.toList(emittedChatIds)
+        }
+
+        // Push UpdateMessageEdited for message 1L
+        fakeRaw.pushUpdate(
+            TdApi.UpdateMessageEdited(
+                /* chatId = */ chatId,
+                /* messageId = */ 1L,
+                /* editDate = */ 1_700_000_300,
+                /* replyMarkup = */ null,
+            ),
+        )
+        advanceUntilIdle()
+
+        assertTrue(chatId in emittedChatIds)
+
+        // Even if GetChatHistory still returns stale editDate = 0, UpdateMessageEdited sets isEdited immediately
+        val afterUpdate = client.getChatMessages(chatId = chatId, limit = 20)
+        assertTrue(afterUpdate[0].isEdited)
+        assertTrue(afterUpdate[1].isEdited)
+
+        collectJob.cancel()
+    }
+
+    @Test
+    fun resolveChatByUsernameSearchesPublicChatAndHandlesErrors() = runTest {
+        val fakeRaw = FakeTdRawClient()
+        val client = createClient(fakeRaw = fakeRaw)
+        bringClientToReady(client = client, fakeRaw = fakeRaw)
+
+        val aliceChat = tdChat(id = 888L, type = TdApi.ChatTypePrivate(888L), title = "Alice Wonder")
+        fakeRaw.registerHandler<TdApi.SearchPublicChat> { query ->
+            if (query.username == "alice_w") {
+                aliceChat
+            } else {
+                TdApi.Error(400, "USERNAME_INVALID")
+            }
+        }
+
+        val resolved = client.resolveChatByUsername("@alice_w")
+        assertEquals(888L, resolved?.chatId)
+        assertEquals("Alice Wonder", resolved?.title)
+        assertEquals(TelegramChatKind.PRIVATE, resolved?.kind)
+        assertEquals(888L, resolved?.peerUserId)
+
+        assertNull(client.resolveChatByUsername("@nonexistent"))
+        assertNull(client.resolveChatByUsername("   "))
     }
 }

@@ -111,6 +111,8 @@ class FakeTelegramClient(
     val chatArchivedCalls: MutableList<Pair<Long, Boolean>> = mutableListOf()
     val createdPrivateChatUserIds: MutableList<Long> = mutableListOf()
     val createdBasicGroupChats: MutableList<Pair<List<Long>, String>> = mutableListOf()
+    val resolvableChatsByUsername: MutableMap<String, TelegramChatSummary> = mutableMapOf()
+    val resolvedUsernameCalls: MutableList<String> = mutableListOf()
 
     data class SentInlineResultRecord(
         val chatId: Long,
@@ -593,7 +595,7 @@ class FakeTelegramClient(
         val chatMessages = messagesByChat.getOrPut(chatId) { mutableListOf() }
         val index = chatMessages.indexOfFirst { it.id == messageId }
         val updated = if (index >= 0) {
-            chatMessages[index].copy(text = newText).also { chatMessages[index] = it }
+            chatMessages[index].copy(text = newText, isEdited = true).also { chatMessages[index] = it }
         } else {
             val fallback = TelegramChatMessage(
                 id = messageId,
@@ -719,6 +721,16 @@ class FakeTelegramClient(
         syncCachedChats()
         chatUpdatesFlow.tryEmit(created.chatId)
         return created
+    }
+
+    override suspend fun resolveChatByUsername(username: String): TelegramChatSummary? {
+        val clean = username.trim().removePrefix("@")
+        record("resolveChatByUsername")
+        resolvedUsernameCalls.add(clean)
+        if (clean.isEmpty()) return null
+        resolvableChatsByUsername[clean.lowercase()]?.let { return it }
+        val user = users.values.firstOrNull { it.username.equals(clean, ignoreCase = true) } ?: return null
+        return createPrivateChat(user.id)
     }
 
     override suspend fun searchChatMembersForMention(

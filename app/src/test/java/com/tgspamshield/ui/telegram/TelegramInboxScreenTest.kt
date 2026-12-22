@@ -1,17 +1,21 @@
 package com.tgspamshield.ui.telegram
 
 import android.graphics.Bitmap
+import androidx.compose.ui.test.assertHeightIsEqualTo
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsSelected
+import androidx.compose.ui.test.assertWidthIsEqualTo
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.longClick
 import androidx.compose.ui.test.onAllNodesWithTag
+import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.unit.dp
 import com.tgspamshield.domain.messaging.TelegramChatKind
 import com.tgspamshield.domain.messaging.TelegramChatSummary
 import com.tgspamshield.domain.model.UserProfile
@@ -529,5 +533,118 @@ class TelegramInboxScreenTest {
             composeRule.onAllNodesWithTag("online_indicator", useUnmergedTree = true)
                 .fetchSemanticsNodes().size,
         )
+    }
+
+    @Test
+    fun groupMediaRowRendersSenderPrefixMiniThumbnailAndAvoidsDoublePrefixing() {
+        val thumbFile = createTempPngFile()
+        try {
+            val fakeClient = FakeTelegramClient().apply {
+                chats.addAll(
+                    listOf(
+                        TelegramChatSummary(
+                            chatId = -301L,
+                            title = "Memes Group",
+                            kind = TelegramChatKind.SUPERGROUP,
+                            lastMessageText = "GIF · Look",
+                            lastMessageEpochMs = 1_735_000_500_000L,
+                            lastMessageSenderName = "Victor",
+                            lastMessageThumbnailPath = thumbFile.absolutePath,
+                            lastMessageIsMedia = true,
+                        ),
+                        TelegramChatSummary(
+                            chatId = -302L,
+                            title = "Already Prefixed Group",
+                            kind = TelegramChatKind.BASIC_GROUP,
+                            lastMessageText = "Victor: Already formatted",
+                            lastMessageEpochMs = 1_735_000_400_000L,
+                            lastMessageSenderName = "Victor",
+                        ),
+                    ),
+                )
+            }
+            val viewModel = TelegramInboxViewModel(telegramClient = fakeClient)
+
+            composeRule.setContent {
+                TgSpamShieldTheme {
+                    TelegramInboxRoute(
+                        viewModel = viewModel,
+                        onOpenChat = {},
+                    )
+                }
+            }
+
+            composeRule.waitUntil(timeoutMillis = 5_000) {
+                composeRule.onAllNodesWithTag("inbox_media_thumb_-301", useUnmergedTree = true)
+                    .fetchSemanticsNodes().isNotEmpty()
+            }
+
+            composeRule.onNodeWithText("Victor:", useUnmergedTree = true).assertIsDisplayed()
+            composeRule.onNodeWithText("GIF · Look", useUnmergedTree = true).assertIsDisplayed()
+            composeRule.onNodeWithTag("inbox_media_thumb_-301", useUnmergedTree = true)
+                .assertIsDisplayed()
+                .assertWidthIsEqualTo(18.dp)
+                .assertHeightIsEqualTo(18.dp)
+
+            composeRule.onNodeWithText("Victor: Already formatted", useUnmergedTree = true)
+                .assertIsDisplayed()
+            // Exactly 1 standalone "Victor:" (from -301) and 1 "Victor: Already formatted" (from -302)
+            assertEquals(
+                1,
+                composeRule.onAllNodesWithText("Victor:", useUnmergedTree = true)
+                    .fetchSemanticsNodes().size,
+            )
+        } finally {
+            thumbFile.delete()
+        }
+    }
+
+    @Test
+    fun missingInboxThumbnailDownloadsInBackgroundAndDisplays18DpThumbnail() {
+        val thumbFile = createTempPngFile()
+        try {
+            val thumbFileId = 919
+            val fakeClient = FakeTelegramClient().apply {
+                downloadableFiles[thumbFileId] = thumbFile.absolutePath
+                chats.add(
+                    TelegramChatSummary(
+                        chatId = 101L,
+                        title = "Alice DM",
+                        kind = TelegramChatKind.PRIVATE,
+                        peerUserId = 5001L,
+                        lastMessageText = "Photo",
+                        lastMessageEpochMs = 1_735_000_400_000L,
+                        lastMessageThumbnailFileId = thumbFileId,
+                        lastMessageThumbnailPath = null,
+                        lastMessageIsMedia = true,
+                    ),
+                )
+            }
+            val viewModel = TelegramInboxViewModel(telegramClient = fakeClient)
+
+            composeRule.setContent {
+                TgSpamShieldTheme {
+                    TelegramInboxRoute(
+                        viewModel = viewModel,
+                        onOpenChat = {},
+                    )
+                }
+            }
+
+            composeRule.waitUntil(timeoutMillis = 5_000) {
+                viewModel.uiState.value.downloadedThumbnailPaths[thumbFileId] == thumbFile.absolutePath &&
+                    composeRule.onAllNodesWithTag("inbox_media_thumb_101", useUnmergedTree = true)
+                        .fetchSemanticsNodes().isNotEmpty()
+            }
+
+            assertTrue(fakeClient.downloadedFileIds.contains(thumbFileId))
+            composeRule.onNodeWithTag("inbox_media_thumb_101", useUnmergedTree = true)
+                .assertIsDisplayed()
+                .assertWidthIsEqualTo(18.dp)
+                .assertHeightIsEqualTo(18.dp)
+            composeRule.onNodeWithText("Photo", useUnmergedTree = true).assertIsDisplayed()
+        } finally {
+            thumbFile.delete()
+        }
     }
 }

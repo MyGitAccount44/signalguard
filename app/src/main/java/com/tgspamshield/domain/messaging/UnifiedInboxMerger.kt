@@ -38,6 +38,10 @@ object UnifiedInboxMerger {
                             avatarFileId = chat.avatarFileId,
                             avatarLocalPath = chat.avatarLocalPath,
                             isOnline = isOnline,
+                            lastMessageSenderName = chat.lastMessageSenderName,
+                            lastMessageThumbnailPath = chat.lastMessageThumbnailPath,
+                            lastMessageThumbnailFileId = chat.lastMessageThumbnailFileId,
+                            lastMessageIsMedia = chat.lastMessageIsMedia,
                         )
                     )
                 }

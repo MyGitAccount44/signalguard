@@ -69,6 +69,7 @@ interface TelegramClient {
     suspend fun setChatArchived(chatId: Long, archived: Boolean)
     suspend fun createPrivateChat(userId: Long): TelegramChatSummary
     suspend fun createBasicGroupChat(userIds: List<Long>, title: String): TelegramChatSummary
+    suspend fun resolveChatByUsername(username: String): TelegramChatSummary? = null
 
     suspend fun searchChatMembersForMention(chatId: Long, query: String): List<TelegramMentionSuggestion> =
         emptyList()

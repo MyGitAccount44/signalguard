@@ -494,6 +494,18 @@ private fun MainShell(
                 TelegramChatRoute(
                     viewModel = telegramChatViewModel,
                     onBack = { navController.popBackStack() },
+                    onOpenChat = { summary ->
+                        navController.navigate(
+                            telegramChatRoute(
+                                chatId = summary.chatId,
+                                title = summary.title,
+                                kind = summary.kind,
+                                peerUserId = summary.peerUserId,
+                            ),
+                        ) {
+                            launchSingleTop = true
+                        }
+                    },
                 )
             }
 

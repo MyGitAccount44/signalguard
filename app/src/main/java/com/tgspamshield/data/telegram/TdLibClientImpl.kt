@@ -77,7 +77,10 @@ class TdLibClientImpl(
     private val reactionUpdateSeq = AtomicLong(0L)
     private val latestReactionSeq = ConcurrentHashMap<Pair<Long, Long>, Long>()
     private val latestInteractionInfo = ConcurrentHashMap<Pair<Long, Long>, CachedInteractionInfo>()
+    private val editedMessageDates = ConcurrentHashMap<Pair<Long, Long>, Int>()
     private val inFlightAvatarDownloads = ConcurrentHashMap<Int, Deferred<String?>>()
+    private val downloadedFilePathCache = ConcurrentHashMap<Int, String>()
+    private val inFlightInboxThumbnailDownloads = ConcurrentHashMap.newKeySet<Int>()
 
     private var authGeneration: Long = 0L
     private var isReadyAndWarmed: Boolean = false
@@ -190,7 +193,10 @@ class TdLibClientImpl(
             chatCache.clear()
             latestReactionSeq.clear()
             latestInteractionInfo.clear()
+            editedMessageDates.clear()
             inFlightAvatarDownloads.clear()
+            downloadedFilePathCache.clear()
+            inFlightInboxThumbnailDownloads.clear()
             _onlineUserIds.value = emptySet()
             _cachedChats.value = emptyList()
             rawClient = null
@@ -297,20 +303,62 @@ class TdLibClientImpl(
                 async { getOrFetchChat(chatId) }
             }.awaitAll()
         }
+        val validChats = fetchedChats.filterNotNull()
+        val missingGroupSenderIds = validChats
+            .asSequence()
+            .filter { chat ->
+                chat.type is TdApi.ChatTypeBasicGroup ||
+                    (chat.type as? TdApi.ChatTypeSupergroup)?.isChannel == false
+            }
+            .mapNotNull { (it.lastMessage?.senderId as? TdApi.MessageSenderUser)?.userId }
+            .filter { it > 0L && !userCache.containsKey(it) }
+            .distinct()
+            .toList()
+        if (missingGroupSenderIds.isNotEmpty()) {
+            coroutineScope {
+                missingGroupSenderIds.map { uid ->
+                    async {
+                        try {
+                            getUser(uid)
+                        } catch (e: CancellationException) {
+                            throw e
+                        } catch (_: Throwable) {
+                            null
+                        }
+                    }
+                }.awaitAll()
+            }
+        }
         val onlineIds = _onlineUserIds.value
-        val result = fetchedChats
-            .filterNotNull()
-            .map { it.toTelegramChatSummary(onlineIds) }
+        val result = validChats
+            .map { chat -> mapChatSummary(chat, onlineIds) }
             .sortedWith(
                 compareByDescending<TelegramChatSummary> { it.lastMessageEpochMs }
                     .thenBy { it.chatId },
             )
         _cachedChats.value = result
+        enqueueMissingInboxThumbnails(result)
         return result
     }
 
-    override suspend fun getChatSummary(chatId: Long): TelegramChatSummary? =
-        getOrFetchChat(chatId)?.toTelegramChatSummary(_onlineUserIds.value)
+    override suspend fun getChatSummary(chatId: Long): TelegramChatSummary? {
+        val chat = getOrFetchChat(chatId) ?: return null
+        val isGroup = chat.type is TdApi.ChatTypeBasicGroup ||
+            (chat.type as? TdApi.ChatTypeSupergroup)?.isChannel == false
+        if (isGroup) {
+            val senderUserId = (chat.lastMessage?.senderId as? TdApi.MessageSenderUser)?.userId
+            if (senderUserId != null && senderUserId > 0L && !userCache.containsKey(senderUserId)) {
+                try {
+                    getUser(senderUserId)
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (_: Throwable) {
+                    // best-effort sender resolution
+                }
+            }
+        }
+        return mapChatSummary(chat, _onlineUserIds.value)
+    }
 
     override suspend fun getChatLastReadOutboxMessageId(chatId: Long): Long =
         getOrFetchChat(chatId)?.lastReadOutboxMessageId ?: 0L
@@ -370,6 +418,9 @@ class TdLibClientImpl(
             if (existing == null || freshMsg.interactionInfo != null) {
                 collectedById[freshMsg.id] = freshMsg
                 refreshedByGetMessages.add(freshMsg.id)
+            } else if (freshMsg.editDate > existing.editDate) {
+                freshMsg.interactionInfo = existing.interactionInfo
+                collectedById[freshMsg.id] = freshMsg
             }
         }
 
@@ -521,7 +572,11 @@ class TdLibClientImpl(
                 throw e
             }
         }
-        return result.local?.path?.takeIf { it.isNotBlank() }
+        val path = result.local?.path?.takeIf { it.isNotBlank() }
+        if (path != null) {
+            downloadedFilePathCache[fileId] = path
+        }
+        return path
     }
 
     override suspend fun toggleReaction(
@@ -825,6 +880,20 @@ class TdLibClientImpl(
         )
     }
 
+    override suspend fun resolveChatByUsername(username: String): TelegramChatSummary? {
+        val cleanUsername = username.trim().removePrefix("@")
+        if (cleanUsername.isEmpty()) return null
+        val chat = try {
+            sendQuery<TdApi.Chat>(TdApi.SearchPublicChat(cleanUsername))
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Throwable) {
+            null
+        } ?: return null
+        chatCache[chat.id] = chat
+        return mapChatSummary(chat, _onlineUserIds.value)
+    }
+
     override suspend fun searchChatMembersForMention(
         chatId: Long,
         query: String,
@@ -1053,6 +1122,7 @@ class TdLibClientImpl(
             is TdApi.UpdateFile -> {
                 val file = update.file ?: return
                 val completedPath = file.toLocalPathOrNull() ?: return
+                downloadedFilePathCache[file.id] = completedPath
                 updateAvatarCacheForFile(file.id, completedPath)
             }
             is TdApi.UpdateNewChat -> {
@@ -1101,6 +1171,25 @@ class TdLibClientImpl(
             is TdApi.UpdateNewMessage -> {
                 update.message?.let { _chatUpdates.tryEmit(it.chatId) }
                 handleUpdateNewMessage(update)
+            }
+            is TdApi.UpdateMessageEdited -> {
+                if (update.editDate > 0) {
+                    editedMessageDates[update.chatId to update.messageId] = update.editDate
+                    chatCache[update.chatId]?.lastMessage?.let { lastMsg ->
+                        if (lastMsg.id == update.messageId) {
+                            lastMsg.editDate = update.editDate
+                        }
+                    }
+                }
+                _chatUpdates.tryEmit(update.chatId)
+            }
+            is TdApi.UpdateMessageContent -> {
+                chatCache[update.chatId]?.lastMessage?.let { lastMsg ->
+                    if (lastMsg.id == update.messageId && update.newContent != null) {
+                        lastMsg.content = update.newContent
+                    }
+                }
+                _chatUpdates.tryEmit(update.chatId)
             }
             is TdApi.UpdateMessageInteractionInfo -> {
                 _chatUpdates.tryEmit(update.chatId)
@@ -1188,7 +1277,10 @@ class TdLibClientImpl(
                     chatCache.clear()
                     latestReactionSeq.clear()
                     latestInteractionInfo.clear()
+                    editedMessageDates.clear()
                     inFlightAvatarDownloads.clear()
+                    downloadedFilePathCache.clear()
+                    inFlightInboxThumbnailDownloads.clear()
                     _onlineUserIds.value = emptySet()
                     _cachedChats.value = emptyList()
                     rawClient = null
@@ -1359,15 +1451,19 @@ class TdLibClientImpl(
         when (val chatType = chat.type) {
             is TdApi.ChatTypePrivate -> {
                 val senderUserId = (message.senderId as? TdApi.MessageSenderUser)?.userId ?: return
+                val (thumbFileId, directThumbPath) = message.content.extractPreviewThumbnail()
+                val resolvedThumbPath = directThumbPath
+                    ?: thumbFileId?.let { downloadedFilePathCache[it] }
                 val event = PrivateMessageEvent(
                     chatId = message.chatId,
                     messageId = message.id,
                     senderUserId = senderUserId,
                     messageEpochSec = message.date.toLong(),
                     isOutgoing = message.isOutgoing,
-                    messageText = message.content.extractMessageSnippet(),
+                    messageText = message.content.extractNotificationMessageText(),
                     hasReadOutboxHistory = chat.lastReadOutboxMessageId > 0L,
                     isMuted = isChatMuted,
+                    mediaThumbnailPath = resolvedThumbPath,
                 )
                 _incomingEvents.emit(event)
             }
@@ -1432,6 +1528,9 @@ class TdLibClientImpl(
             is TdApi.MessageSenderChat -> 0L to chatCache[sender.chatId]?.title?.takeIf { it.isNotBlank() }
             else -> 0L to null
         }
+        val (thumbFileId, directThumbPath) = message.content.extractPreviewThumbnail()
+        val resolvedThumbPath = directThumbPath
+            ?: thumbFileId?.let { downloadedFilePathCache[it] }
         val event = GroupMessageEvent(
             chatId = message.chatId,
             messageId = message.id,
@@ -1439,10 +1538,11 @@ class TdLibClientImpl(
             chatTitle = chat.title.orEmpty(),
             messageEpochSec = message.date.toLong(),
             isOutgoing = message.isOutgoing,
-            messageText = message.content.extractMessageSnippet(),
+            messageText = message.content.extractNotificationMessageText(),
             isMuted = isMuted,
             isSupergroup = isSupergroup,
             senderName = senderName,
+            mediaThumbnailPath = resolvedThumbPath,
         )
         _incomingEvents.emit(event)
     }
@@ -1799,6 +1899,7 @@ class TdLibClientImpl(
             canBeEdited = message.isOutgoing && content is TdApi.MessageText,
             canBeDeletedForAll = message.isOutgoing,
             isPending = message.isSendingPending(),
+            isEdited = message.isEditedMessage() || (editedMessageDates[message.chatId to message.id] ?: 0) > 0,
             isAnimatedEmoji = isAnimatedEmoji,
             isLargeEmoji = isLargeEmoji,
         )
@@ -1814,6 +1915,98 @@ class TdLibClientImpl(
             if (e.code == 400 || e.code == 404) {
                 null
             } else {
+                throw e
+            }
+        }
+    }
+
+    private fun mapChatSummary(
+        chat: TdApi.Chat,
+        onlineIds: Set<Long>,
+    ): TelegramChatSummary = chat.toTelegramChatSummary(
+        onlineUserIds = onlineIds,
+        resolveSenderName = { msg -> resolveChatLastMessageSenderName(chat, msg) },
+        resolveDownloadedFilePath = { fileId -> downloadedFilePathCache[fileId] },
+    )
+
+    private fun resolveChatLastMessageSenderName(
+        chat: TdApi.Chat,
+        message: TdApi.Message,
+    ): String? = when (val sender = message.senderId) {
+        is TdApi.MessageSenderUser -> {
+            val user = userCache[sender.userId] ?: return null
+            user.firstName.trim()
+                .ifBlank { user.lastName.trim() }
+                .ifBlank { user.username?.trim()?.let { "@$it" }.orEmpty() }
+                .takeIf { it.isNotBlank() }
+        }
+        is TdApi.MessageSenderChat -> {
+            if (sender.chatId == chat.id) {
+                null
+            } else {
+                chatCache[sender.chatId]?.title?.trim()?.takeIf { it.isNotBlank() }
+            }
+        }
+        else -> null
+    }
+
+    private fun enqueueMissingInboxThumbnails(summaries: List<TelegramChatSummary>) {
+        val missingFileIds = summaries
+            .mapNotNull { summary ->
+                val fileId = summary.lastMessageThumbnailFileId
+                if (fileId != null && fileId > 0 && summary.lastMessageThumbnailPath.isNullOrBlank()) {
+                    fileId
+                } else {
+                    null
+                }
+            }
+            .distinct()
+            .filter { fileId ->
+                !downloadedFilePathCache.containsKey(fileId) &&
+                    inFlightInboxThumbnailDownloads.add(fileId)
+            }
+        if (missingFileIds.isEmpty()) return
+
+        externalScope.launch {
+            var anyDownloaded = false
+            try {
+                coroutineScope {
+                    missingFileIds.map { fileId ->
+                        async {
+                            try {
+                                val path = downloadFile(fileId)
+                                if (!path.isNullOrBlank()) {
+                                    downloadedFilePathCache[fileId] = path
+                                    anyDownloaded = true
+                                }
+                            } catch (e: CancellationException) {
+                                throw e
+                            } catch (_: Throwable) {
+                                // Best-effort lightweight background thumbnail download
+                            } finally {
+                                inFlightInboxThumbnailDownloads.remove(fileId)
+                            }
+                        }
+                    }.awaitAll()
+                }
+                if (anyDownloaded) {
+                    val updatedChatIds = mutableListOf<Long>()
+                    _cachedChats.update { current ->
+                        current.map { summary ->
+                            val fileId = summary.lastMessageThumbnailFileId
+                            val cachedPath = if (fileId != null) downloadedFilePathCache[fileId] else null
+                            if (!cachedPath.isNullOrBlank() && summary.lastMessageThumbnailPath != cachedPath) {
+                                updatedChatIds += summary.chatId
+                                summary.copy(lastMessageThumbnailPath = cachedPath)
+                            } else {
+                                summary
+                            }
+                        }
+                    }
+                    updatedChatIds.forEach { _chatUpdates.tryEmit(it) }
+                }
+            } catch (e: CancellationException) {
+                missingFileIds.forEach { inFlightInboxThumbnailDownloads.remove(it) }
                 throw e
             }
         }
