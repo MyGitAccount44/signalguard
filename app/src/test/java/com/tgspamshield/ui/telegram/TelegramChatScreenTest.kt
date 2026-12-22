@@ -408,7 +408,9 @@ class TelegramChatScreenTest {
         composeRule.onNodeWithTag("media_card_21", useUnmergedTree = true).assertIsDisplayed()
         composeRule.onNodeWithText("Voice note • 0:12").assertIsDisplayed()
         composeRule.onNodeWithTag("media_card_22", useUnmergedTree = true).assertIsDisplayed()
-        composeRule.onNodeWithText("Document • report.pdf").assertIsDisplayed()
+        composeRule.onNodeWithText("report.pdf", useUnmergedTree = true).assertIsDisplayed()
+        composeRule.onNodeWithText("PDF", useUnmergedTree = true).assertIsDisplayed()
+        composeRule.onNodeWithTag("document_download_icon_22", useUnmergedTree = true).assertIsDisplayed()
     }
 
     @Test
@@ -4100,5 +4102,201 @@ class TelegramChatScreenTest {
             .fetchSemanticsNode()
             .boundsInRoot
         assertTrue(multiReceiptBounds.top >= multiTextBounds.bottom)
+    }
+
+    @Test
+    fun documentCardRendersDownloadDownloadingAndOpenStatesAndTriggersDownloadOnTap() {
+        val context = androidx.test.core.app.ApplicationProvider.getApplicationContext<android.app.Application>()
+        val cacheDocsDir = File(context.cacheDir, "tdlib_files").apply { mkdirs() }
+        val downloadedInspection = File(cacheDocsDir, "inspection.pdf").apply {
+            writeBytes(byteArrayOf(0x25, 0x50, 0x44, 0x46))
+        }
+        val localManual = File(cacheDocsDir, "manual.pdf").apply {
+            writeBytes(byteArrayOf(0x25, 0x50, 0x44, 0x46))
+        }
+        try {
+            val chatId = 701L
+            val fakeClient = FakeTelegramClient().apply {
+                downloadableFiles[301] = downloadedInspection.absolutePath
+                messagesByChat[chatId] = mutableListOf(
+                    TelegramChatMessage(
+                        id = 31L,
+                        chatId = chatId,
+                        senderName = "Alice TG",
+                        senderUserId = 9001L,
+                        text = "[Media]",
+                        timestampEpochMs = 1_735_000_100_000L,
+                        isOutgoing = false,
+                        isMediaPlaceholder = true,
+                        media = TelegramMediaInfo(
+                            kind = TelegramMediaKind.DOCUMENT,
+                            fileId = 301,
+                            fileName = "inspection.pdf",
+                            mimeType = "application/pdf",
+                            fileSizeBytes = 2_516_582L,
+                        ),
+                    ),
+                    TelegramChatMessage(
+                        id = 32L,
+                        chatId = chatId,
+                        senderName = "Alice TG",
+                        senderUserId = 9001L,
+                        text = "[Media]",
+                        timestampEpochMs = 1_735_000_200_000L,
+                        isOutgoing = false,
+                        isMediaPlaceholder = true,
+                        media = TelegramMediaInfo(
+                            kind = TelegramMediaKind.DOCUMENT,
+                            fileId = 302,
+                            fileName = "notes.docx",
+                            mimeType = "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+                            fileSizeBytes = 1024L,
+                            isDownloading = true,
+                        ),
+                    ),
+                    TelegramChatMessage(
+                        id = 33L,
+                        chatId = chatId,
+                        senderName = "Alice TG",
+                        senderUserId = 9001L,
+                        text = "[Media]",
+                        timestampEpochMs = 1_735_000_300_000L,
+                        isOutgoing = false,
+                        isMediaPlaceholder = true,
+                        media = TelegramMediaInfo(
+                            kind = TelegramMediaKind.DOCUMENT,
+                            fileId = 303,
+                            fileName = "manual.pdf",
+                            mimeType = "application/pdf",
+                            fileSizeBytes = 512L,
+                            localPath = localManual.absolutePath,
+                        ),
+                    ),
+                )
+            }
+            val viewModel = TelegramChatViewModel(
+                telegramClient = fakeClient,
+                chatId = chatId,
+                title = "Alice TG",
+                kind = TelegramChatKind.PRIVATE,
+                peerUserId = 9001L,
+            )
+
+            composeRule.setContent {
+                TgSpamShieldTheme {
+                    TelegramChatRoute(
+                        viewModel = viewModel,
+                        onBack = {},
+                    )
+                }
+            }
+
+            composeRule.onNodeWithTag("media_card_31").assertIsDisplayed()
+            composeRule.onNodeWithText("inspection.pdf", useUnmergedTree = true).assertIsDisplayed()
+            composeRule.onNodeWithText("2.4 MB • PDF", useUnmergedTree = true).assertIsDisplayed()
+            composeRule.onNodeWithTag("document_download_icon_31", useUnmergedTree = true).assertIsDisplayed()
+
+            composeRule.onNodeWithText("notes.docx", useUnmergedTree = true).assertIsDisplayed()
+            composeRule.onNodeWithText("1.0 KB • DOCX", useUnmergedTree = true).assertIsDisplayed()
+            composeRule.onNodeWithTag("document_downloading_32", useUnmergedTree = true).assertIsDisplayed()
+
+            composeRule.onNodeWithText("manual.pdf", useUnmergedTree = true).assertIsDisplayed()
+            composeRule.onNodeWithText("512 B • PDF", useUnmergedTree = true).assertIsDisplayed()
+            composeRule.onNodeWithTag("document_open_icon_33", useUnmergedTree = true).assertIsDisplayed()
+
+            // Document should NOT auto-download before user tap
+            assertFalse(301 in fakeClient.downloadedFileIds)
+
+            composeRule.onNodeWithTag("media_card_31").performClick()
+
+            composeRule.waitUntil(timeoutMillis = 5_000) {
+                301 in fakeClient.downloadedFileIds &&
+                    composeRule.onAllNodesWithTag("document_open_icon_31", useUnmergedTree = true)
+                        .fetchSemanticsNodes().isNotEmpty()
+            }
+            composeRule.onNodeWithTag("document_open_icon_31", useUnmergedTree = true).assertIsDisplayed()
+        } finally {
+            downloadedInspection.delete()
+            localManual.delete()
+        }
+    }
+
+    @Test
+    fun tappingLocalDocumentCardOpensFileViaFileProviderChooserIntent() {
+        val context = androidx.test.core.app.ApplicationProvider.getApplicationContext<android.app.Application>()
+        val cacheDocsDir = File(context.cacheDir, "tdlib_files").apply { mkdirs() }
+        val pdfFile = File(cacheDocsDir, "inspection.pdf").apply {
+            writeBytes(byteArrayOf(0x25, 0x50, 0x44, 0x46))
+        }
+        try {
+            val shadowPm = org.robolectric.Shadows.shadowOf(context.packageManager)
+            val component = android.content.ComponentName("com.example.pdf", "com.example.pdf.ViewerActivity")
+            val activityInfo = android.content.pm.ActivityInfo().apply {
+                packageName = component.packageName
+                name = component.className
+                exported = true
+            }
+            @Suppress("DEPRECATION")
+            shadowPm.addOrUpdateActivity(activityInfo)
+            val filter = android.content.IntentFilter(android.content.Intent.ACTION_VIEW).apply {
+                addCategory(android.content.Intent.CATEGORY_DEFAULT)
+                addDataScheme("content")
+                addDataType("application/pdf")
+            }
+            shadowPm.addIntentFilterForActivity(component, filter)
+
+            val chatId = 701L
+            val fakeClient = FakeTelegramClient().apply {
+                messagesByChat[chatId] = mutableListOf(
+                    TelegramChatMessage(
+                        id = 41L,
+                        chatId = chatId,
+                        senderName = "Alice TG",
+                        senderUserId = 9001L,
+                        text = "[Media]",
+                        timestampEpochMs = 1_735_000_100_000L,
+                        isOutgoing = false,
+                        isMediaPlaceholder = true,
+                        media = TelegramMediaInfo(
+                            kind = TelegramMediaKind.DOCUMENT,
+                            fileId = 401,
+                            localPath = pdfFile.absolutePath,
+                            fileName = "inspection.pdf",
+                            mimeType = "application/pdf",
+                            fileSizeBytes = 2_516_582L,
+                        ),
+                    ),
+                )
+            }
+            val viewModel = TelegramChatViewModel(
+                telegramClient = fakeClient,
+                chatId = chatId,
+                title = "Alice TG",
+                kind = TelegramChatKind.PRIVATE,
+                peerUserId = 9001L,
+            )
+
+            composeRule.setContent {
+                TgSpamShieldTheme {
+                    TelegramChatRoute(
+                        viewModel = viewModel,
+                        onBack = {},
+                    )
+                }
+            }
+
+            composeRule.onNodeWithTag("media_card_41").assertIsDisplayed().performClick()
+
+            val startedIntent = org.robolectric.Shadows.shadowOf(context).nextStartedActivity
+            assertEquals(android.content.Intent.ACTION_CHOOSER, startedIntent?.action)
+            @Suppress("DEPRECATION")
+            val targetIntent = startedIntent?.getParcelableExtra<android.content.Intent>(android.content.Intent.EXTRA_INTENT)
+            assertEquals(android.content.Intent.ACTION_VIEW, targetIntent?.action)
+            assertEquals("application/pdf", targetIntent?.type)
+            assertEquals("${context.packageName}.fileprovider", targetIntent?.data?.authority)
+            assertTrue((targetIntent?.flags ?: 0) and android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION != 0)
+        } finally {
+            pdfFile.delete()
+        }
     }
 }

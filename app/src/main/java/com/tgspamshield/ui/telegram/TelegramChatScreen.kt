@@ -88,6 +88,10 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.PathFillType
+import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.graphics.vector.path
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
@@ -266,6 +270,7 @@ fun TelegramChatContent(
     val listState = rememberLazyListState()
     val snackbarHostState = remember { SnackbarHostState() }
     val clipboardManager = LocalClipboardManager.current
+    val context = LocalContext.current
     val appearance = LocalChatAppearance.current
     val isMultiSelectMode = uiState.selectedMessageIds.isNotEmpty()
     val selectedMessages = remember(uiState.messages, uiState.selectedMessageIds) {
@@ -306,6 +311,8 @@ fun TelegramChatContent(
     var highlightedMessageId by remember { mutableStateOf<Long?>(null) }
     var pendingJumpMessageId by remember { mutableStateOf<Long?>(null) }
     var lastLoadedOldestIdForJump by remember { mutableStateOf<Long?>(null) }
+    var pendingOpenDocumentFileId by remember { mutableStateOf<Int?>(null) }
+    var sawPendingDocumentDownloading by remember(pendingOpenDocumentFileId) { mutableStateOf(false) }
     val currentUiState by rememberUpdatedState(uiState)
     val currentOnLoadOlderMessages by rememberUpdatedState(onLoadOlderMessages)
 
@@ -437,6 +444,32 @@ fun TelegramChatContent(
                     currentOnLoadOlderMessages()
                 }
             }
+        }
+    }
+
+    LaunchedEffect(
+        pendingOpenDocumentFileId,
+        uiState.downloadedPaths,
+        uiState.downloadingFileIds,
+        uiState.messages,
+    ) {
+        val targetFileId = pendingOpenDocumentFileId ?: return@LaunchedEffect
+        val resolvedMedia = uiState.messages.asSequence()
+            .mapNotNull { it.media }
+            .firstOrNull { it.fileId == targetFileId }
+        val resolvedPath = uiState.downloadedPaths[targetFileId]?.takeIf { it.isNotBlank() }
+            ?: resolvedMedia?.localPath?.takeIf { it.isNotBlank() }
+        if (resolvedPath != null) {
+            pendingOpenDocumentFileId = null
+            openDownloadedDocument(
+                context = context,
+                filePath = resolvedPath,
+                mimeType = resolvedMedia?.mimeType,
+            )
+        } else if (targetFileId in uiState.downloadingFileIds) {
+            sawPendingDocumentDownloading = true
+        } else if (sawPendingDocumentDownloading) {
+            pendingOpenDocumentFileId = null
         }
     }
 
@@ -776,10 +809,22 @@ fun TelegramChatContent(
                                         showSenderAvatarColumn = showSenderNameInBubbles && !message.isOutgoing,
                                         showSenderAvatar = showSenderNameInBubbles && !message.isOutgoing && !isGroupedWithPrevious,
                                         downloadedPaths = uiState.downloadedPaths,
+                                        downloadingFileIds = uiState.downloadingFileIds,
                                         isMultiSelectMode = isMultiSelectMode,
                                         isSelected = message.id in uiState.selectedMessageIds,
                                         isHighlighted = highlightedMessageId == message.id,
                                         onRequestMediaDownload = onRequestMediaDownload,
+                                        onDownloadAndOpenDocument = { fileId, _ ->
+                                            pendingOpenDocumentFileId = fileId
+                                            onRequestMediaDownload(fileId)
+                                        },
+                                        onOpenDocument = { filePath, mimeType ->
+                                            openDownloadedDocument(
+                                                context = context,
+                                                filePath = filePath,
+                                                mimeType = mimeType,
+                                            )
+                                        },
                                         onOpenLightbox = onOpenLightbox,
                                         onOpenAnimationLightbox = onOpenAnimationLightbox,
                                         onOpenMessageActions = onOpenMessageActions,
@@ -1087,10 +1132,13 @@ private fun TelegramMessageBubble(
     showSenderAvatarColumn: Boolean,
     showSenderAvatar: Boolean,
     downloadedPaths: Map<Int, String>,
+    downloadingFileIds: Set<Int> = emptySet(),
     isMultiSelectMode: Boolean,
     isSelected: Boolean,
     isHighlighted: Boolean = false,
     onRequestMediaDownload: (Int) -> Unit,
+    onDownloadAndOpenDocument: (Int, String?) -> Unit = { fileId, _ -> onRequestMediaDownload(fileId) },
+    onOpenDocument: (String, String?) -> Unit = { _, _ -> },
     onOpenLightbox: (String) -> Unit,
     onOpenAnimationLightbox: (String) -> Unit,
     onOpenMessageActions: (TelegramChatMessage) -> Unit,
@@ -1622,6 +1670,115 @@ private fun TelegramMessageBubble(
                                 .padding(horizontal = 4.dp, vertical = 2.dp)
                                 .testTag("animated_emoji_fallback_${message.id}"),
                         )
+                    }
+
+                    media != null && media.kind == TelegramMediaKind.DOCUMENT -> {
+                        val effectiveLocalPath = media.localPath?.takeIf { it.isNotBlank() }
+                            ?: downloadedPaths[media.fileId]?.takeIf { it.isNotBlank() }
+                        val isDownloading = media.isDownloading || media.fileId in downloadingFileIds
+                        val displayName = media.fileName?.trim()?.takeIf { it.isNotEmpty() } ?: "Document"
+                        val subtitleText = formatDocumentSubtitle(
+                            fileSizeBytes = media.fileSizeBytes,
+                            fileName = media.fileName,
+                            mimeType = media.mimeType,
+                        )
+
+                        Surface(
+                            color = contentColor.copy(alpha = 0.10f),
+                            contentColor = contentColor,
+                            shape = RoundedCornerShape(12.dp),
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(12.dp))
+                                .clickable {
+                                    if (isMultiSelectMode) {
+                                        onToggleSelection(message.id)
+                                    } else if (effectiveLocalPath != null) {
+                                        onOpenDocument(effectiveLocalPath, media.mimeType)
+                                    } else if (media.fileId > 0) {
+                                        onDownloadAndOpenDocument(media.fileId, media.mimeType)
+                                    }
+                                }
+                                .testTag("media_card_${message.id}"),
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(40.dp)
+                                        .clip(CircleShape)
+                                        .background(MaterialTheme.colorScheme.primary)
+                                        .testTag("document_action_button_${message.id}"),
+                                    contentAlignment = Alignment.Center,
+                                ) {
+                                    when {
+                                        isDownloading -> {
+                                            CircularProgressIndicator(
+                                                color = MaterialTheme.colorScheme.onPrimary,
+                                                strokeWidth = 2.dp,
+                                                modifier = Modifier
+                                                    .size(20.dp)
+                                                    .testTag("document_downloading_${message.id}"),
+                                            )
+                                        }
+                                        effectiveLocalPath != null -> {
+                                            Icon(
+                                                imageVector = DocumentDescriptionIcon,
+                                                contentDescription = "Open document",
+                                                tint = MaterialTheme.colorScheme.onPrimary,
+                                                modifier = Modifier
+                                                    .size(22.dp)
+                                                    .testTag("document_open_icon_${message.id}"),
+                                            )
+                                        }
+                                        else -> {
+                                            Icon(
+                                                imageVector = DocumentDownloadIcon,
+                                                contentDescription = "Download document",
+                                                tint = MaterialTheme.colorScheme.onPrimary,
+                                                modifier = Modifier
+                                                    .size(22.dp)
+                                                    .testTag("document_download_icon_${message.id}"),
+                                            )
+                                        }
+                                    }
+                                }
+
+                                Column(
+                                    modifier = Modifier.weight(1f, fill = false),
+                                    verticalArrangement = Arrangement.spacedBy(2.dp),
+                                ) {
+                                    Text(
+                                        text = displayName,
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        fontWeight = FontWeight.SemiBold,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                        modifier = Modifier.testTag("document_filename_${message.id}"),
+                                    )
+                                    Text(
+                                        text = subtitleText,
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = contentColor.copy(alpha = 0.78f),
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                        modifier = Modifier.testTag("document_meta_${message.id}"),
+                                    )
+                                }
+                            }
+                        }
+
+                        val caption = message.text.trim()
+                        val isBracketedLabel = caption.startsWith("[") && caption.endsWith("]")
+                        if (caption.isNotEmpty() && !isBracketedLabel) {
+                            LinkifiedMessageText(
+                                text = caption,
+                                color = contentColor,
+                                style = messageBodyStyle,
+                            )
+                        }
                     }
 
                     media != null && media.kind != TelegramMediaKind.NONE -> {
@@ -3161,4 +3318,89 @@ private fun InlineArticleResultRow(
             }
         }
     }
+}
+
+private val DocumentDownloadIcon: ImageVector by lazy {
+    ImageVector.Builder(
+        name = "DocumentDownload",
+        defaultWidth = 24.dp,
+        defaultHeight = 24.dp,
+        viewportWidth = 24f,
+        viewportHeight = 24f,
+    ).apply {
+        path(fill = SolidColor(Color.Black)) {
+            moveTo(16.59f, 9.0f)
+            horizontalLineTo(15.0f)
+            verticalLineTo(4.0f)
+            curveToRelative(0.0f, -0.55f, -0.45f, -1.0f, -1.0f, -1.0f)
+            horizontalLineToRelative(-4.0f)
+            curveToRelative(-0.55f, 0.0f, -1.0f, 0.45f, -1.0f, 1.0f)
+            verticalLineToRelative(5.0f)
+            horizontalLineTo(7.41f)
+            curveToRelative(-0.89f, 0.0f, -1.34f, 1.08f, -0.71f, 1.71f)
+            lineToRelative(4.59f, 4.59f)
+            curveToRelative(0.39f, 0.39f, 1.02f, 0.39f, 1.41f, 0.0f)
+            lineToRelative(4.59f, -4.59f)
+            curveToRelative(0.63f, -0.63f, 0.19f, -1.71f, -0.7f, -1.71f)
+            close()
+            moveTo(5.0f, 19.0f)
+            curveToRelative(0.0f, 0.55f, 0.45f, 1.0f, 1.0f, 1.0f)
+            horizontalLineToRelative(12.0f)
+            curveToRelative(0.55f, 0.0f, 1.0f, -0.45f, 1.0f, -1.0f)
+            reflectiveCurveToRelative(-0.45f, -1.0f, -1.0f, -1.0f)
+            horizontalLineTo(6.0f)
+            curveToRelative(-0.55f, 0.0f, -1.0f, 0.45f, -1.0f, 1.0f)
+            close()
+        }
+    }.build()
+}
+
+private val DocumentDescriptionIcon: ImageVector by lazy {
+    ImageVector.Builder(
+        name = "DocumentDescription",
+        defaultWidth = 24.dp,
+        defaultHeight = 24.dp,
+        viewportWidth = 24f,
+        viewportHeight = 24f,
+    ).apply {
+        path(
+            fill = SolidColor(Color.Black),
+            pathFillType = PathFillType.EvenOdd,
+        ) {
+            moveTo(14.17f, 2.0f)
+            horizontalLineTo(6.0f)
+            curveToRelative(-1.1f, 0.0f, -2.0f, 0.9f, -2.0f, 2.0f)
+            verticalLineToRelative(16.0f)
+            curveToRelative(0.0f, 1.1f, 0.9f, 2.0f, 2.0f, 2.0f)
+            horizontalLineToRelative(12.0f)
+            curveToRelative(1.1f, 0.0f, 2.0f, -0.9f, 2.0f, -2.0f)
+            verticalLineTo(7.83f)
+            curveToRelative(0.0f, -0.53f, -0.21f, -1.04f, -0.59f, -1.41f)
+            lineToRelative(-3.83f, -3.83f)
+            curveTo(15.21f, 2.21f, 14.7f, 2.0f, 14.17f, 2.0f)
+            close()
+            moveTo(9.0f, 16.0f)
+            horizontalLineToRelative(6.0f)
+            curveToRelative(0.55f, 0.0f, 1.0f, 0.45f, 1.0f, 1.0f)
+            reflectiveCurveToRelative(-0.45f, 1.0f, -1.0f, 1.0f)
+            horizontalLineTo(9.0f)
+            curveToRelative(-0.55f, 0.0f, -1.0f, -0.45f, -1.0f, -1.0f)
+            reflectiveCurveToRelative(0.45f, -1.0f, 1.0f, -1.0f)
+            close()
+            moveTo(9.0f, 12.0f)
+            horizontalLineToRelative(6.0f)
+            curveToRelative(0.55f, 0.0f, 1.0f, 0.45f, 1.0f, 1.0f)
+            reflectiveCurveToRelative(-0.45f, 1.0f, -1.0f, 1.0f)
+            horizontalLineTo(9.0f)
+            curveToRelative(-0.55f, 0.0f, -1.0f, -0.45f, -1.0f, -1.0f)
+            reflectiveCurveToRelative(0.45f, -1.0f, 1.0f, -1.0f)
+            close()
+            moveTo(13.0f, 8.0f)
+            verticalLineTo(3.5f)
+            lineTo(18.5f, 9.0f)
+            horizontalLineTo(14.0f)
+            curveToRelative(-0.55f, 0.0f, -1.0f, -0.45f, -1.0f, -1.0f)
+            close()
+        }
+    }.build()
 }
