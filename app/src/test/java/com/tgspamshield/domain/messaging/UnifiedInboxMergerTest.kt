@@ -357,4 +357,33 @@ class UnifiedInboxMergerTest {
         val smsZeroId = merged[4]
         assertEquals(false, smsZeroId.isMuted)
     }
+
+    @Test
+    fun richMediaThumbnailAndSenderNamePassThroughForTelegramChats() {
+        val telegramChats = listOf(
+            TelegramChatSummary(
+                chatId = 99L,
+                title = "Design Group",
+                kind = TelegramChatKind.SUPERGROUP,
+                lastMessageText = "GIF · Look!",
+                lastMessageEpochMs = 8_000L,
+                lastMessageSenderName = "Victor",
+                lastMessageThumbnailPath = "/cache/gif_thumb.jpg",
+                lastMessageThumbnailFileId = 404,
+                lastMessageIsMedia = true,
+            ),
+        )
+        val merged = UnifiedInboxMerger.merge(
+            telegramChats = telegramChats,
+            smsThreads = emptyList(),
+        )
+
+        assertEquals(1, merged.size)
+        val item = merged.single()
+        assertEquals("Victor", item.lastMessageSenderName)
+        assertEquals("/cache/gif_thumb.jpg", item.lastMessageThumbnailPath)
+        assertEquals(404, item.lastMessageThumbnailFileId)
+        assertEquals(true, item.lastMessageIsMedia)
+        assertEquals("GIF · Look!", item.snippet)
+    }
 }

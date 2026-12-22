@@ -58,6 +58,10 @@ data class TelegramChatSummary(
     val avatarLocalPath: String? = null,
     val lastReadOutboxMessageId: Long = 0L,
     val isOnline: Boolean = false,
+    val lastMessageSenderName: String? = null,
+    val lastMessageThumbnailPath: String? = null,
+    val lastMessageThumbnailFileId: Int? = null,
+    val lastMessageIsMedia: Boolean = false,
 )
 
 data class TelegramChatMessage(
@@ -170,5 +174,95 @@ data class UnifiedConversation(
     val avatarFileId: Int? = null,
     val avatarLocalPath: String? = null,
     val isOnline: Boolean = false,
+    val lastMessageSenderName: String? = null,
+    val lastMessageThumbnailPath: String? = null,
+    val lastMessageThumbnailFileId: Int? = null,
+    val lastMessageIsMedia: Boolean = false,
 )
+
+fun formatInboxMediaLabel(
+    kind: TelegramMediaKind,
+    caption: String? = null,
+    fileName: String? = null,
+    stickerEmoji: String? = null,
+): String {
+    val cleanCaption = caption?.trim()?.takeIf { it.isNotEmpty() }
+    val base = when (kind) {
+        TelegramMediaKind.PHOTO -> "Photo"
+        TelegramMediaKind.ANIMATION -> "GIF"
+        TelegramMediaKind.VIDEO -> "Video"
+        TelegramMediaKind.STICKER -> {
+            val emoji = stickerEmoji?.trim().orEmpty()
+            if (emoji.isNotEmpty()) "Sticker $emoji" else "Sticker"
+        }
+        TelegramMediaKind.DOCUMENT -> fileName?.trim()?.takeIf { it.isNotEmpty() } ?: "Document"
+        TelegramMediaKind.VOICE_NOTE -> "Voice message"
+        TelegramMediaKind.AUDIO -> "Audio"
+        TelegramMediaKind.NONE -> ""
+    }
+    return when {
+        base.isEmpty() -> cleanCaption.orEmpty()
+        cleanCaption != null &&
+            (kind == TelegramMediaKind.PHOTO ||
+                kind == TelegramMediaKind.ANIMATION ||
+                kind == TelegramMediaKind.VIDEO) -> "$base · $cleanCaption"
+        else -> base
+    }
+}
+
+fun formatNotificationMediaText(
+    kind: TelegramMediaKind,
+    caption: String? = null,
+    fileName: String? = null,
+    stickerEmoji: String? = null,
+): String {
+    val cleanCaption = caption?.trim()?.takeIf { it.isNotEmpty() }
+    val base = when (kind) {
+        TelegramMediaKind.PHOTO -> "📷 Photo"
+        TelegramMediaKind.ANIMATION -> "🎬 GIF"
+        TelegramMediaKind.VIDEO -> "🎥 Video"
+        TelegramMediaKind.STICKER -> {
+            val emoji = stickerEmoji?.trim().orEmpty()
+            if (emoji.isNotEmpty()) "✨ Sticker $emoji" else "✨ Sticker"
+        }
+        TelegramMediaKind.DOCUMENT -> {
+            val name = fileName?.trim()?.takeIf { it.isNotEmpty() } ?: "Document"
+            "📄 $name"
+        }
+        TelegramMediaKind.VOICE_NOTE -> "🎤 Voice message"
+        TelegramMediaKind.AUDIO -> "🎵 Audio"
+        TelegramMediaKind.NONE -> ""
+    }
+    return when {
+        base.isEmpty() -> cleanCaption.orEmpty()
+        cleanCaption != null && kind != TelegramMediaKind.STICKER -> "$base · $cleanCaption"
+        else -> base
+    }
+}
+
+fun isMediaPreviewLabel(
+    text: String,
+    isMediaFlag: Boolean = false,
+    hasThumbnail: Boolean = false,
+): Boolean {
+    if (isMediaFlag || hasThumbnail) return true
+    val trimmed = text.trim()
+    if (trimmed.isEmpty()) return false
+    return trimmed == "Photo" ||
+        trimmed.startsWith("Photo · ") ||
+        trimmed == "GIF" ||
+        trimmed.startsWith("GIF · ") ||
+        trimmed == "Video" ||
+        trimmed.startsWith("Video · ") ||
+        trimmed == "Sticker" ||
+        trimmed.startsWith("Sticker ") ||
+        trimmed == "Document" ||
+        trimmed == "Voice message" ||
+        trimmed == "Audio" ||
+        trimmed == "Video message" ||
+        trimmed == "Location" ||
+        trimmed == "Contact" ||
+        trimmed == "Poll" ||
+        trimmed.startsWith("Poll · ")
+}
 

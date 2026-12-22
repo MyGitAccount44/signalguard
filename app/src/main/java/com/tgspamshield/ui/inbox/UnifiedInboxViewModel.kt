@@ -30,6 +30,7 @@ data class UnifiedInboxUiState(
     val selectedFilter: InboxSourceFilter = InboxSourceFilter.ALL,
     val selectedKeys: Set<String> = emptySet(),
     val downloadedAvatarPaths: Map<Int, String> = emptyMap(),
+    val downloadedThumbnailPaths: Map<Int, String> = emptyMap(),
     val onlineUserIds: Set<Long> = emptySet(),
     val isLoading: Boolean = false,
     val errorMessage: String? = null,
@@ -64,9 +65,12 @@ class UnifiedInboxViewModel(
     private var refreshJob: Job? = null
     private val inFlightAvatarFileIds = mutableSetOf<Int>()
     private val failedAvatarFileIds = mutableSetOf<Int>()
+    private val inFlightThumbnailFileIds = mutableSetOf<Int>()
+    private val failedThumbnailFileIds = mutableSetOf<Int>()
 
     init {
         enqueueMissingAvatarDownloads(cachedTelegramChats)
+        enqueueMissingThumbnailDownloads(cachedTelegramChats)
         if (settingsRepository != null) {
             viewModelScope.launch {
                 settingsRepository.settings.collect { settings ->
@@ -153,6 +157,7 @@ class UnifiedInboxViewModel(
             if (telegramResult.isSuccess) {
                 cachedTelegramChats = telegramResult.getOrThrow()
                 enqueueMissingAvatarDownloads(cachedTelegramChats)
+                enqueueMissingThumbnailDownloads(cachedTelegramChats)
             }
             if (smsResult.isSuccess) {
                 cachedSmsThreads = smsResult.getOrThrow()
@@ -219,6 +224,42 @@ class UnifiedInboxViewModel(
                     failedAvatarFileIds.add(fileId)
                 } finally {
                     inFlightAvatarFileIds.remove(fileId)
+                }
+            }
+        }
+    }
+
+    private fun enqueueMissingThumbnailDownloads(chats: List<TelegramChatSummary>) {
+        val existingPaths = _uiState.value.downloadedThumbnailPaths
+        for (chat in chats) {
+            val fileId = chat.lastMessageThumbnailFileId ?: continue
+            if (fileId <= 0 ||
+                !chat.lastMessageThumbnailPath.isNullOrBlank() ||
+                fileId in existingPaths ||
+                fileId in inFlightThumbnailFileIds ||
+                fileId in failedThumbnailFileIds
+            ) {
+                continue
+            }
+            inFlightThumbnailFileIds.add(fileId)
+            viewModelScope.launch {
+                try {
+                    val path = telegramClient.downloadFile(fileId)
+                    if (!path.isNullOrBlank()) {
+                        _uiState.update { state ->
+                            state.copy(
+                                downloadedThumbnailPaths = state.downloadedThumbnailPaths + (fileId to path),
+                            )
+                        }
+                    } else {
+                        failedThumbnailFileIds.add(fileId)
+                    }
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (_: Throwable) {
+                    failedThumbnailFileIds.add(fileId)
+                } finally {
+                    inFlightThumbnailFileIds.remove(fileId)
                 }
             }
         }

@@ -84,6 +84,7 @@ import com.tgspamshield.domain.model.UserProfile
 import com.tgspamshield.sms.DefaultSmsRoleHelper
 import com.tgspamshield.ui.common.ChannelIconBadge
 import com.tgspamshield.ui.common.ConversationAvatar
+import com.tgspamshield.ui.common.InboxMediaPreview
 import com.tgspamshield.ui.common.InboxSearchBar
 import com.tgspamshield.ui.common.formatRelativeTimestamp
 import com.tgspamshield.ui.telegram.NewTelegramChatDialog
@@ -196,7 +197,8 @@ fun UnifiedInboxContent(
             uiState.items.filter { item ->
                 item.title.contains(trimmedQuery, ignoreCase = true) ||
                     (item.smsAddress?.contains(trimmedQuery, ignoreCase = true) == true) ||
-                    item.snippet.contains(trimmedQuery, ignoreCase = true)
+                    item.snippet.contains(trimmedQuery, ignoreCase = true) ||
+                    (item.lastMessageSenderName?.contains(trimmedQuery, ignoreCase = true) == true)
             }
         }
     }
@@ -443,12 +445,15 @@ fun UnifiedInboxContent(
                             val isSelected = item.key in uiState.selectedKeys
                             val resolvedAvatarPath = item.avatarLocalPath?.takeIf { it.isNotBlank() }
                                 ?: item.avatarFileId?.let { uiState.downloadedAvatarPaths[it] }
+                            val resolvedThumbnailPath = item.lastMessageThumbnailPath?.takeIf { it.isNotBlank() }
+                                ?: item.lastMessageThumbnailFileId?.let { uiState.downloadedThumbnailPaths[it] }
                             val isOnline = item.source == MessageSource.TELEGRAM &&
                                 item.telegramChatKind == TelegramChatKind.PRIVATE &&
                                 (item.isOnline || (item.peerUserId != null && item.peerUserId in uiState.onlineUserIds))
                             UnifiedConversationRow(
                                 item = item,
                                 avatarLocalPath = resolvedAvatarPath,
+                                thumbnailLocalPath = resolvedThumbnailPath,
                                 isOnline = isOnline,
                                 isSelected = isSelected,
                                 onClick = {
@@ -673,6 +678,7 @@ private fun ComposePickerOptionRow(
 private fun UnifiedConversationRow(
     item: UnifiedConversation,
     avatarLocalPath: String?,
+    thumbnailLocalPath: String?,
     isOnline: Boolean,
     isSelected: Boolean,
     onClick: () -> Unit,
@@ -737,17 +743,13 @@ private fun UnifiedConversationRow(
                 }
             }
 
-            Text(
-                text = item.snippet,
-                style = MaterialTheme.typography.bodyMedium,
-                fontWeight = if (hasUnread) FontWeight.SemiBold else FontWeight.Normal,
-                color = if (hasUnread) {
-                    MaterialTheme.colorScheme.onSurface
-                } else {
-                    MaterialTheme.colorScheme.onSurfaceVariant
-                },
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
+            InboxMediaPreview(
+                previewText = item.snippet,
+                senderName = item.lastMessageSenderName,
+                thumbnailPath = thumbnailLocalPath,
+                isMediaFlag = item.lastMessageIsMedia,
+                hasUnread = hasUnread,
+                thumbnailTestTag = "unified_media_thumb_${item.key}",
             )
         }
 

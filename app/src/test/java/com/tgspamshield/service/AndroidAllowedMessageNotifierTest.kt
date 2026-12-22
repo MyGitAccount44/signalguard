@@ -18,10 +18,13 @@ import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
+import android.graphics.Bitmap
+import android.graphics.Color
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.Shadows
 import org.robolectric.annotation.Config
+import java.io.File
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [34])
@@ -311,12 +314,94 @@ class AndroidAllowedMessageNotifierTest {
         )
     }
 
+    @Test
+    fun notifyAllowedMessageAttachesBigPictureStyleAndLargeIconWhenMediaThumbnailIsValidImage() {
+        val thumbFile = File.createTempFile("notif_thumb_", ".png")
+        thumbFile.deleteOnExit()
+        val bitmap = Bitmap.createBitmap(32, 32, Bitmap.Config.ARGB_8888)
+        bitmap.eraseColor(Color.CYAN)
+        try {
+            thumbFile.outputStream().use { out ->
+                assertTrue(bitmap.compress(Bitmap.CompressFormat.PNG, 100, out))
+            }
+        } finally {
+            bitmap.recycle()
+        }
+
+        val message = sampleNotification(
+            chatId = 9001L,
+            senderUserId = 9001L,
+            senderDisplayName = "Alice",
+            messageSnippet = "📷 Photo · Beach",
+            mediaThumbnailPath = thumbFile.absolutePath,
+        )
+
+        try {
+            notifier.notifyAllowedMessage(message)
+
+            val expectedId = AndroidAllowedMessageNotifier.notificationIdForChat(9001L)
+            val posted = Shadows.shadowOf(notificationManager).getNotification(expectedId)
+            assertNotNull(posted)
+            assertEquals(
+                Notification.BigPictureStyle::class.java.name,
+                posted!!.extras.getString(Notification.EXTRA_TEMPLATE),
+            )
+            assertNotNull(posted.getLargeIcon())
+            @Suppress("DEPRECATION")
+            val bigPicture = posted.extras.getParcelable<Bitmap>(Notification.EXTRA_PICTURE)
+            assertNotNull(bigPicture)
+            assertEquals(32, bigPicture!!.width)
+            assertEquals(32, bigPicture.height)
+            assertEquals(
+                "📷 Photo · Beach",
+                posted.extras.getCharSequence(Notification.EXTRA_SUMMARY_TEXT)?.toString(),
+            )
+        } finally {
+            thumbFile.delete()
+        }
+    }
+
+    @Test
+    fun notifyAllowedMessageFallsBackToBigTextStyleWhenMediaThumbnailPathIsMissingOrInvalid() {
+        val badFile = File.createTempFile("bad_thumb_", ".bin")
+        badFile.deleteOnExit()
+        badFile.writeText("not a valid bitmap")
+
+        try {
+            val message = sampleNotification(
+                chatId = 9002L,
+                senderUserId = 9002L,
+                senderDisplayName = "Bob",
+                messageSnippet = "🎬 GIF",
+                mediaThumbnailPath = badFile.absolutePath,
+            )
+
+            notifier.notifyAllowedMessage(message)
+
+            val expectedId = AndroidAllowedMessageNotifier.notificationIdForChat(9002L)
+            val posted = Shadows.shadowOf(notificationManager).getNotification(expectedId)
+            assertNotNull(posted)
+            assertEquals(
+                Notification.BigTextStyle::class.java.name,
+                posted!!.extras.getString(Notification.EXTRA_TEMPLATE),
+            )
+            assertEquals(
+                "🎬 GIF",
+                posted.extras.getCharSequence(Notification.EXTRA_BIG_TEXT)?.toString(),
+            )
+            assertNotNull(posted.getLargeIcon())
+        } finally {
+            badFile.delete()
+        }
+    }
+
     private fun sampleNotification(
         chatId: Long,
         senderUserId: Long,
         senderDisplayName: String = "Contact",
         messageSnippet: String = "Hello there",
         timestampEpochSec: Long = 1_700_000_000L,
+        mediaThumbnailPath: String? = null,
     ): AllowedMessageNotification {
         return AllowedMessageNotification(
             chatId = chatId,
@@ -326,6 +411,7 @@ class AndroidAllowedMessageNotifierTest {
             messageSnippet = messageSnippet,
             allowReason = "contact",
             timestampEpochSec = timestampEpochSec,
+            mediaThumbnailPath = mediaThumbnailPath,
         )
     }
 }

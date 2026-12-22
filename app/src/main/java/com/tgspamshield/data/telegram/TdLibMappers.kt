@@ -8,6 +8,8 @@ import com.tgspamshield.domain.messaging.TelegramMediaKind
 import com.tgspamshield.domain.messaging.TelegramReactionCount
 import com.tgspamshield.domain.messaging.TelegramReactionSender
 import com.tgspamshield.domain.messaging.TelegramStickerFormat
+import com.tgspamshield.domain.messaging.formatInboxMediaLabel
+import com.tgspamshield.domain.messaging.formatNotificationMediaText
 import com.tgspamshield.domain.model.TelegramInlineResult
 import com.tgspamshield.domain.model.UserProfile
 import com.tgspamshield.domain.model.UserType
@@ -63,6 +65,136 @@ fun TdApi.MessageContent?.extractMessageSnippet(): String = when (this) {
     else -> "[Media]"
 }
 
+fun TdApi.MessageContent?.extractInboxPreviewLabel(): String = when (this) {
+    null -> ""
+    is TdApi.MessageText -> text?.text.orEmpty()
+    is TdApi.MessagePhoto -> formatInboxMediaLabel(
+        kind = TelegramMediaKind.PHOTO,
+        caption = caption?.text,
+    )
+    is TdApi.MessageAnimation -> formatInboxMediaLabel(
+        kind = TelegramMediaKind.ANIMATION,
+        caption = caption?.text,
+    )
+    is TdApi.MessageVideo -> formatInboxMediaLabel(
+        kind = TelegramMediaKind.VIDEO,
+        caption = caption?.text,
+    )
+    is TdApi.MessageSticker -> formatInboxMediaLabel(
+        kind = TelegramMediaKind.STICKER,
+        stickerEmoji = sticker?.emoji,
+    )
+    is TdApi.MessageAnimatedEmoji -> emoji?.takeIf { it.isNotBlank() }
+        ?: animatedEmoji?.sticker?.emoji?.takeIf { it.isNotBlank() }
+        ?: "👍"
+    is TdApi.MessageDocument -> formatInboxMediaLabel(
+        kind = TelegramMediaKind.DOCUMENT,
+        fileName = document?.fileName,
+    )
+    is TdApi.MessageVoiceNote -> formatInboxMediaLabel(kind = TelegramMediaKind.VOICE_NOTE)
+    is TdApi.MessageAudio -> formatInboxMediaLabel(kind = TelegramMediaKind.AUDIO)
+    is TdApi.MessageVideoNote -> "Video message"
+    is TdApi.MessageLocation, is TdApi.MessageVenue -> "Location"
+    is TdApi.MessageContact -> "Contact"
+    is TdApi.MessagePoll -> poll?.question?.text?.trim()?.takeIf { it.isNotEmpty() }
+        ?.let { "Poll · $it" }
+        ?: "Poll"
+    else -> "Message"
+}
+
+fun TdApi.MessageContent?.extractNotificationMessageText(): String = when (this) {
+    null -> ""
+    is TdApi.MessageText -> text?.text.orEmpty()
+    is TdApi.MessagePhoto -> formatNotificationMediaText(
+        kind = TelegramMediaKind.PHOTO,
+        caption = caption?.text,
+    )
+    is TdApi.MessageAnimation -> formatNotificationMediaText(
+        kind = TelegramMediaKind.ANIMATION,
+        caption = caption?.text,
+    )
+    is TdApi.MessageVideo -> formatNotificationMediaText(
+        kind = TelegramMediaKind.VIDEO,
+        caption = caption?.text,
+    )
+    is TdApi.MessageSticker -> formatNotificationMediaText(
+        kind = TelegramMediaKind.STICKER,
+        stickerEmoji = sticker?.emoji,
+    )
+    is TdApi.MessageAnimatedEmoji -> emoji?.takeIf { it.isNotBlank() }
+        ?: animatedEmoji?.sticker?.emoji?.takeIf { it.isNotBlank() }
+        ?: "👍"
+    is TdApi.MessageDocument -> formatNotificationMediaText(
+        kind = TelegramMediaKind.DOCUMENT,
+        caption = caption?.text,
+        fileName = document?.fileName,
+    )
+    is TdApi.MessageVoiceNote -> formatNotificationMediaText(
+        kind = TelegramMediaKind.VOICE_NOTE,
+        caption = caption?.text,
+    )
+    is TdApi.MessageAudio -> formatNotificationMediaText(
+        kind = TelegramMediaKind.AUDIO,
+        caption = caption?.text,
+    )
+    is TdApi.MessageVideoNote -> "🎥 Video message"
+    is TdApi.MessageLocation, is TdApi.MessageVenue -> "📍 Location"
+    is TdApi.MessageContact -> "👤 Contact"
+    is TdApi.MessagePoll -> poll?.question?.text?.trim()?.takeIf { it.isNotEmpty() }
+        ?.let { "📊 Poll · $it" }
+        ?: "📊 Poll"
+    else -> "📎 Attachment"
+}
+
+fun TdApi.MessageContent?.isInboxMediaContent(): Boolean = when (this) {
+    null,
+    is TdApi.MessageText,
+    is TdApi.MessageAnimatedEmoji,
+    -> false
+    else -> true
+}
+
+fun TdApi.MessageContent?.extractPreviewThumbnail(): Pair<Int?, String?> = when (this) {
+    is TdApi.MessagePhoto -> {
+        val validSizes = photo?.sizes
+            ?.filterNotNull()
+            ?.filter { it.photo != null && it.photo.id > 0 }
+            .orEmpty()
+        val localPreferred = validSizes
+            .filter { it.photo.toLocalPathOrNull() != null }
+            .let { locals ->
+                locals.filter { it.width.toLong() * it.height.toLong() <= 400L * 400L }
+                    .maxByOrNull { it.width.toLong() * it.height.toLong() }
+                    ?: locals.minByOrNull { it.width.toLong() * it.height.toLong() }
+            }
+        val chosenFile = localPreferred?.photo ?: photo.selectInlineThumbnailFile()
+        chosenFile?.id?.takeIf { it > 0 } to chosenFile?.toLocalPathOrNull()
+    }
+    is TdApi.MessageAnimation -> {
+        val thumbFile = animation?.thumbnail?.file?.takeIf { it.id > 0 }
+        thumbFile?.id to thumbFile?.toLocalPathOrNull()
+    }
+    is TdApi.MessageVideo -> {
+        val thumbFile = video?.thumbnail?.file?.takeIf { it.id > 0 }
+        thumbFile?.id to thumbFile?.toLocalPathOrNull()
+    }
+    is TdApi.MessageSticker -> {
+        val s = sticker
+        val thumbFile = s?.thumbnail?.file?.takeIf { it.id > 0 }
+            ?: s?.sticker?.takeIf {
+                it.id > 0 &&
+                    s.format !is TdApi.StickerFormatTgs &&
+                    s.format !is TdApi.StickerFormatWebm
+            }
+        thumbFile?.id to thumbFile?.toLocalPathOrNull()
+    }
+    is TdApi.MessageVideoNote -> {
+        val thumbFile = videoNote?.thumbnail?.file?.takeIf { it.id > 0 }
+        thumbFile?.id to thumbFile?.toLocalPathOrNull()
+    }
+    else -> null to null
+}
+
 fun TdApi.UserPrivacySettingRules.isContactsOnlyInvitePrivacy(): Boolean {
     val ruleArray = rules ?: return false
     val hasAllowContacts = ruleArray.any { it is TdApi.UserPrivacySettingRuleAllowContacts }
@@ -72,6 +204,8 @@ fun TdApi.UserPrivacySettingRules.isContactsOnlyInvitePrivacy(): Boolean {
 
 fun TdApi.Chat.toTelegramChatSummary(
     onlineUserIds: Set<Long> = emptySet(),
+    resolveSenderName: (TdApi.Message) -> String? = { null },
+    resolveDownloadedFilePath: (Int) -> String? = { null },
 ): TelegramChatSummary {
     val (kind, peerUserId) = when (val chatType = type) {
         is TdApi.ChatTypePrivate -> TelegramChatKind.PRIVATE to chatType.userId
@@ -89,14 +223,24 @@ fun TdApi.Chat.toTelegramChatSummary(
     val isOnline = kind == TelegramChatKind.PRIVATE &&
         peerUserId != null &&
         peerUserId in onlineUserIds
+    val lastMsg = lastMessage
+    val lastContent = lastMsg?.content
+    val (thumbFileId, directThumbPath) = lastContent.extractPreviewThumbnail()
+    val resolvedThumbPath = directThumbPath
+        ?: thumbFileId?.let(resolveDownloadedFilePath)?.takeIf { it.isNotBlank() }
+    val senderName = if (kind == TelegramChatKind.BASIC_GROUP || kind == TelegramChatKind.SUPERGROUP) {
+        lastMsg?.let(resolveSenderName)?.trim()?.takeIf { it.isNotEmpty() }
+    } else {
+        null
+    }
 
     return TelegramChatSummary(
         chatId = id,
         title = title.orEmpty(),
         kind = kind,
         peerUserId = peerUserId,
-        lastMessageText = lastMessage?.content?.extractMessageSnippet().orEmpty(),
-        lastMessageEpochMs = lastMessage?.date?.toLong()?.times(1000L) ?: 0L,
+        lastMessageText = lastContent.extractInboxPreviewLabel(),
+        lastMessageEpochMs = lastMsg?.date?.toLong()?.times(1000L) ?: 0L,
         unreadCount = unreadCount,
         isArchived = positions?.any { it?.list is TdApi.ChatListArchive } == true,
         isMuted = (notificationSettings?.muteFor ?: 0) > 0,
@@ -104,6 +248,10 @@ fun TdApi.Chat.toTelegramChatSummary(
         avatarLocalPath = photo?.small?.toLocalPathOrNull(),
         lastReadOutboxMessageId = lastReadOutboxMessageId,
         isOnline = isOnline,
+        lastMessageSenderName = senderName,
+        lastMessageThumbnailPath = resolvedThumbPath,
+        lastMessageThumbnailFileId = thumbFileId,
+        lastMessageIsMedia = lastContent.isInboxMediaContent(),
     )
 }
 
