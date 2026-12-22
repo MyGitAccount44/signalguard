@@ -8,6 +8,7 @@ import com.tgspamshield.data.telegram.normalizeTelegramReactionEmoji
 import com.tgspamshield.domain.messaging.TelegramChatKind
 import com.tgspamshield.domain.messaging.TelegramChatMessage
 import com.tgspamshield.domain.messaging.TelegramChatSummary
+import com.tgspamshield.domain.messaging.TelegramMediaInfo
 import com.tgspamshield.domain.messaging.TelegramMediaKind
 import com.tgspamshield.domain.messaging.TelegramMessageReactor
 import com.tgspamshield.domain.model.TelegramInlineResult
@@ -46,6 +47,8 @@ data class TelegramChatUiState(
     val pendingPhotoPath: String? = null,
     val lightboxPhotoPath: String? = null,
     val lightboxIsAnimation: Boolean = false,
+    val lightboxVideoPath: String? = null,
+    val pendingVideoFileId: Int? = null,
     val actionMenuMessage: TelegramChatMessage? = null,
     val defaultReactionEmoji: String = "❤️",
     val availableReactions: List<String> = TelegramClient.DEFAULT_TELEGRAM_REACTIONS,
@@ -328,13 +331,24 @@ class TelegramChatViewModel(
                 requestMediaDownload(thumbnailFileId)
             }
             val media = message.media
-            if (media != null && (media.kind == TelegramMediaKind.ANIMATION || media.kind == TelegramMediaKind.STICKER)) {
-                val mediaThumbFileId = media.thumbnailFileId
-                if (media.thumbnailLocalPath.isNullOrBlank() && mediaThumbFileId != null && mediaThumbFileId > 0) {
-                    requestMediaDownload(mediaThumbFileId)
-                }
-                if (media.localPath.isNullOrBlank() && media.fileId > 0) {
-                    requestMediaDownload(media.fileId)
+            if (media != null) {
+                when (media.kind) {
+                    TelegramMediaKind.ANIMATION, TelegramMediaKind.STICKER -> {
+                        val mediaThumbFileId = media.thumbnailFileId
+                        if (media.thumbnailLocalPath.isNullOrBlank() && mediaThumbFileId != null && mediaThumbFileId > 0) {
+                            requestMediaDownload(mediaThumbFileId)
+                        }
+                        if (media.localPath.isNullOrBlank() && media.fileId > 0) {
+                            requestMediaDownload(media.fileId)
+                        }
+                    }
+                    TelegramMediaKind.VIDEO -> {
+                        val mediaThumbFileId = media.thumbnailFileId
+                        if (media.thumbnailLocalPath.isNullOrBlank() && mediaThumbFileId != null && mediaThumbFileId > 0) {
+                            requestMediaDownload(mediaThumbFileId)
+                        }
+                    }
+                    else -> Unit
                 }
             }
         }
@@ -607,29 +621,45 @@ class TelegramChatViewModel(
                         } else {
                             state.chatAvatarLocalPath
                         }
+                        val shouldOpenVideo = state.pendingVideoFileId == fileId
                         state.copy(
                             downloadedPaths = state.downloadedPaths + (fileId to path),
                             downloadingFileIds = state.downloadingFileIds - fileId,
                             chatAvatarLocalPath = updatedChatAvatar,
                             messages = state.messages.map { it.withDownloadedFile(fileId, path) },
                             inlineResults = state.inlineResults.map { it.withDownloadedFile(fileId, path) },
+                            pendingVideoFileId = if (shouldOpenVideo) null else state.pendingVideoFileId,
+                            lightboxVideoPath = if (shouldOpenVideo) path else state.lightboxVideoPath,
                         )
                     }
                 } else {
                     failedDownloadFileIds.add(fileId)
                     _uiState.update { state ->
-                        state.copy(downloadingFileIds = state.downloadingFileIds - fileId)
+                        val wasPendingVideo = state.pendingVideoFileId == fileId
+                        state.copy(
+                            downloadingFileIds = state.downloadingFileIds - fileId,
+                            pendingVideoFileId = if (wasPendingVideo) null else state.pendingVideoFileId,
+                            statusMessage = if (wasPendingVideo) "Couldn't download video." else state.statusMessage,
+                        )
                     }
                 }
             } catch (e: CancellationException) {
                 _uiState.update { state ->
-                    state.copy(downloadingFileIds = state.downloadingFileIds - fileId)
+                    state.copy(
+                        downloadingFileIds = state.downloadingFileIds - fileId,
+                        pendingVideoFileId = if (state.pendingVideoFileId == fileId) null else state.pendingVideoFileId,
+                    )
                 }
                 throw e
             } catch (_: Exception) {
                 failedDownloadFileIds.add(fileId)
                 _uiState.update { state ->
-                    state.copy(downloadingFileIds = state.downloadingFileIds - fileId)
+                    val wasPendingVideo = state.pendingVideoFileId == fileId
+                    state.copy(
+                        downloadingFileIds = state.downloadingFileIds - fileId,
+                        pendingVideoFileId = if (wasPendingVideo) null else state.pendingVideoFileId,
+                        statusMessage = if (wasPendingVideo) "Couldn't download video." else state.statusMessage,
+                    )
                 }
             }
         }
@@ -850,6 +880,45 @@ class TelegramChatViewModel(
             it.copy(
                 lightboxPhotoPath = null,
                 lightboxIsAnimation = false,
+            )
+        }
+    }
+
+    fun playOrDownloadVideo(media: TelegramMediaInfo) {
+        val localPath = media.localPath?.takeIf { it.isNotBlank() }
+            ?: _uiState.value.downloadedPaths[media.fileId]?.takeIf { it.isNotBlank() }
+        if (localPath != null) {
+            _uiState.update {
+                it.copy(
+                    pendingVideoFileId = null,
+                    lightboxVideoPath = localPath,
+                )
+            }
+            return
+        }
+        val fileId = media.fileId
+        if (fileId <= 0) return
+        failedDownloadFileIds.remove(fileId)
+        _uiState.update { it.copy(pendingVideoFileId = fileId) }
+        requestMediaDownload(fileId)
+    }
+
+    fun openVideoLightbox(localPath: String) {
+        if (localPath.isNotBlank()) {
+            _uiState.update {
+                it.copy(
+                    pendingVideoFileId = null,
+                    lightboxVideoPath = localPath,
+                )
+            }
+        }
+    }
+
+    fun closeVideoLightbox() {
+        _uiState.update {
+            it.copy(
+                lightboxVideoPath = null,
+                pendingVideoFileId = null,
             )
         }
     }

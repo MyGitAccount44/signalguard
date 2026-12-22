@@ -4299,4 +4299,235 @@ class TelegramChatScreenTest {
             pdfFile.delete()
         }
     }
+
+    @Test
+    fun gifBubbleRemainsBelowSenderNameAndInsideBubbleBoundsInGroupChat() {
+        val thumbFile = createTempPngFile()
+        val mp4File = File.createTempFile("tg_group_gif_", ".mp4").apply {
+            deleteOnExit()
+            writeBytes(byteArrayOf(0, 0, 0, 24))
+        }
+        try {
+            val chatId = -100900L
+            val fakeClient = FakeTelegramClient().apply {
+                messagesByChat[chatId] = mutableListOf(
+                    TelegramChatMessage(
+                        id = 1L,
+                        chatId = chatId,
+                        senderName = "Alice TG",
+                        senderUserId = 9001L,
+                        text = "[Animation]",
+                        timestampEpochMs = 1_735_000_100_000L,
+                        isOutgoing = false,
+                        isMediaPlaceholder = true,
+                        media = TelegramMediaInfo(
+                            kind = TelegramMediaKind.ANIMATION,
+                            fileId = 801,
+                            localPath = mp4File.absolutePath,
+                            width = 320,
+                            height = 240,
+                            thumbnailFileId = 802,
+                            thumbnailLocalPath = thumbFile.absolutePath,
+                        ),
+                    ),
+                )
+            }
+            val viewModel = TelegramChatViewModel(
+                telegramClient = fakeClient,
+                chatId = chatId,
+                title = "GIF Group",
+                kind = TelegramChatKind.BASIC_GROUP,
+                peerUserId = null,
+            )
+
+            composeRule.setContent {
+                TgSpamShieldTheme {
+                    TelegramChatRoute(
+                        viewModel = viewModel,
+                        onBack = {},
+                    )
+                }
+            }
+
+            composeRule.onNodeWithTag("media_animation_1").assertIsDisplayed()
+            val senderBounds = composeRule
+                .onNodeWithText("Alice TG", useUnmergedTree = true)
+                .fetchSemanticsNode()
+                .boundsInRoot
+            val bubbleBounds = composeRule
+                .onNodeWithTag("tg_bubble_1", useUnmergedTree = true)
+                .fetchSemanticsNode()
+                .boundsInRoot
+            val gifBounds = composeRule
+                .onNodeWithTag("media_animation_1", useUnmergedTree = true)
+                .fetchSemanticsNode()
+                .boundsInRoot
+
+            assertTrue(gifBounds.top >= senderBounds.bottom)
+            assertTrue(gifBounds.top >= bubbleBounds.top)
+            assertTrue(gifBounds.bottom <= bubbleBounds.bottom)
+            assertTrue(gifBounds.left >= bubbleBounds.left)
+            assertTrue(gifBounds.right <= bubbleBounds.right)
+        } finally {
+            thumbFile.delete()
+            mp4File.delete()
+        }
+    }
+
+    @Test
+    fun videoMessageAutoDownloadsThumbnailOnlyRendersCardAndTapDownloadsAndOpensLightbox() {
+        val thumbFile = createTempPngFile()
+        val videoFile = File.createTempFile("tg_video_msg_", ".mp4").apply {
+            deleteOnExit()
+            writeBytes(byteArrayOf(0, 0, 0, 24))
+        }
+        try {
+            val chatId = 701L
+            val videoFileId = 910
+            val thumbFileId = 911
+            val fakeClient = FakeTelegramClient().apply {
+                downloadableFiles[videoFileId] = videoFile.absolutePath
+                downloadableFiles[thumbFileId] = thumbFile.absolutePath
+                messagesByChat[chatId] = mutableListOf(
+                    TelegramChatMessage(
+                        id = 1L,
+                        chatId = chatId,
+                        senderName = "Alice TG",
+                        senderUserId = 9001L,
+                        text = "Watch this clip",
+                        timestampEpochMs = 1_735_000_100_000L,
+                        isOutgoing = false,
+                        isMediaPlaceholder = true,
+                        media = TelegramMediaInfo(
+                            kind = TelegramMediaKind.VIDEO,
+                            fileId = videoFileId,
+                            localPath = null,
+                            width = 1280,
+                            height = 720,
+                            durationSec = 10,
+                            thumbnailFileId = thumbFileId,
+                            thumbnailLocalPath = null,
+                            fileSizeBytes = 2_500_000L,
+                        ),
+                    ),
+                )
+            }
+            val viewModel = TelegramChatViewModel(
+                telegramClient = fakeClient,
+                chatId = chatId,
+                title = "Alice TG",
+                kind = TelegramChatKind.PRIVATE,
+                peerUserId = 9001L,
+            )
+
+            var backDispatcher: OnBackPressedDispatcher? = null
+            var backCalls = 0
+            composeRule.setContent {
+                backDispatcher = LocalOnBackPressedDispatcherOwner.current?.onBackPressedDispatcher
+                TgSpamShieldTheme {
+                    BackHandler(enabled = true) {
+                        backCalls += 1
+                    }
+                    TelegramChatRoute(
+                        viewModel = viewModel,
+                        onBack = { backCalls += 1 },
+                    )
+                }
+            }
+
+            // Thumbnail is auto-downloaded; full video file is NOT auto-downloaded
+            composeRule.waitUntil(timeoutMillis = 5_000) {
+                composeRule.onAllNodesWithTag("media_video_thumbnail_1", useUnmergedTree = true)
+                    .fetchSemanticsNodes().isNotEmpty()
+            }
+            assertTrue(fakeClient.downloadedFileIds.contains(thumbFileId))
+            assertFalse(fakeClient.downloadedFileIds.contains(videoFileId))
+
+            composeRule.onNodeWithTag("media_video_1").assertIsDisplayed()
+            composeRule.onNodeWithTag("media_video_thumbnail_1", useUnmergedTree = true).assertIsDisplayed()
+            composeRule.onNodeWithTag("media_video_duration_1", useUnmergedTree = true).assertIsDisplayed()
+            composeRule.onNodeWithText("0:10", useUnmergedTree = true).assertIsDisplayed()
+            composeRule.onNodeWithTag("media_video_play_1", useUnmergedTree = true).assertIsDisplayed()
+            composeRule.onNodeWithText("Watch this clip").assertIsDisplayed()
+
+            // Tap video -> downloads video file and auto-opens VideoLightboxDialog
+            composeRule.onNodeWithTag("media_video_1").performClick()
+
+            composeRule.waitUntil(timeoutMillis = 5_000) {
+                composeRule.onAllNodesWithTag("video_lightbox_dialog")
+                    .fetchSemanticsNodes().isNotEmpty()
+            }
+            assertTrue(fakeClient.downloadedFileIds.contains(videoFileId))
+            composeRule.onNodeWithTag("video_lightbox_player").assertIsDisplayed()
+            composeRule.onNodeWithTag("btn_close_video_lightbox").assertIsDisplayed()
+
+            // Back button closes video lightbox without navigating away
+            composeRule.runOnIdle { backDispatcher!!.onBackPressed() }
+            composeRule.waitForIdle()
+            assertEquals(0, composeRule.onAllNodesWithTag("video_lightbox_dialog").fetchSemanticsNodes().size)
+            assertEquals(0, backCalls)
+
+            // Tapping again opens already-downloaded video immediately without re-downloading
+            val downloadCountBefore = fakeClient.downloadedFileIds.count { it == videoFileId }
+            composeRule.onNodeWithTag("media_video_1").performClick()
+            composeRule.onNodeWithTag("video_lightbox_dialog").assertIsDisplayed()
+            assertEquals(downloadCountBefore, fakeClient.downloadedFileIds.count { it == videoFileId })
+
+            // Close button dismisses video lightbox
+            composeRule.onNodeWithTag("btn_close_video_lightbox").performClick()
+            assertEquals(0, composeRule.onAllNodesWithTag("video_lightbox_dialog").fetchSemanticsNodes().size)
+        } finally {
+            thumbFile.delete()
+            videoFile.delete()
+        }
+    }
+
+    @Test
+    fun videoMessageShowsDownloadingSpinnerWhileVideoFileDownloads() {
+        val videoMessage = TelegramChatMessage(
+            id = 1L,
+            chatId = 701L,
+            senderName = "Alice TG",
+            senderUserId = 9001L,
+            text = "[Video]",
+            timestampEpochMs = 1_735_000_100_000L,
+            isOutgoing = false,
+            isMediaPlaceholder = true,
+            media = TelegramMediaInfo(
+                kind = TelegramMediaKind.VIDEO,
+                fileId = 910,
+                localPath = null,
+                width = 1280,
+                height = 720,
+                durationSec = 25,
+                isDownloading = true,
+            ),
+        )
+        val uiState = TelegramChatUiState(
+            chatId = 701L,
+            title = "Alice TG",
+            kind = TelegramChatKind.PRIVATE,
+            peerUserId = 9001L,
+            messages = listOf(videoMessage),
+            downloadingFileIds = setOf(910),
+        )
+
+        composeRule.setContent {
+            TgSpamShieldTheme {
+                TelegramChatContent(
+                    uiState = uiState,
+                    onBack = {},
+                    onOpenInTelegram = {},
+                    onDraftChange = {},
+                    onSend = {},
+                    onDismissError = {},
+                )
+            }
+        }
+
+        composeRule.onNodeWithTag("media_video_1").assertIsDisplayed()
+        composeRule.onNodeWithText("0:25", useUnmergedTree = true).assertIsDisplayed()
+        composeRule.onNodeWithTag("media_video_downloading_1", useUnmergedTree = true).assertIsDisplayed()
+        composeRule.onAllNodesWithTag("media_video_play_1", useUnmergedTree = true).assertCountEquals(0)
+    }
 }
