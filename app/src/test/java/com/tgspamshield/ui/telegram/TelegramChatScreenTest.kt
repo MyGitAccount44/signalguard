@@ -36,6 +36,7 @@ import com.tgspamshield.domain.messaging.TelegramMediaInfo
 import com.tgspamshield.domain.messaging.TelegramMediaKind
 import com.tgspamshield.domain.messaging.TelegramMessageReactor
 import com.tgspamshield.domain.messaging.TelegramReactionCount
+import com.tgspamshield.domain.messaging.TelegramReactionSender
 import com.tgspamshield.domain.messaging.TelegramReactionUpdate
 import com.tgspamshield.domain.messaging.TelegramReplyPreview
 import com.tgspamshield.domain.messaging.TelegramStickerFormat
@@ -74,11 +75,22 @@ class TelegramChatScreenTest {
     @Before
     fun setUp() {
         LocalBitmapCache.clear()
+        clearFileProviderCache()
     }
 
     @After
     fun tearDown() {
         LocalBitmapCache.clear()
+        clearFileProviderCache()
+    }
+
+    private fun clearFileProviderCache() {
+        val field = androidx.core.content.FileProvider::class.java.getDeclaredField("sCache")
+        field.isAccessible = true
+        val cache = field.get(null) as? MutableMap<*, *>
+        synchronized(cache ?: return) {
+            cache.clear()
+        }
     }
 
     private fun createTempPngFile(): File {
@@ -408,7 +420,9 @@ class TelegramChatScreenTest {
         composeRule.onNodeWithTag("media_card_21", useUnmergedTree = true).assertIsDisplayed()
         composeRule.onNodeWithText("Voice note • 0:12").assertIsDisplayed()
         composeRule.onNodeWithTag("media_card_22", useUnmergedTree = true).assertIsDisplayed()
-        composeRule.onNodeWithText("Document • report.pdf").assertIsDisplayed()
+        composeRule.onNodeWithText("report.pdf", useUnmergedTree = true).assertIsDisplayed()
+        composeRule.onNodeWithText("PDF", useUnmergedTree = true).assertIsDisplayed()
+        composeRule.onNodeWithTag("document_download_icon_22", useUnmergedTree = true).assertIsDisplayed()
     }
 
     @Test
@@ -4100,5 +4114,669 @@ class TelegramChatScreenTest {
             .fetchSemanticsNode()
             .boundsInRoot
         assertTrue(multiReceiptBounds.top >= multiTextBounds.bottom)
+    }
+
+    @Test
+    fun documentCardRendersDownloadDownloadingAndOpenStatesAndTriggersDownloadOnTap() {
+        val context = androidx.test.core.app.ApplicationProvider.getApplicationContext<android.app.Application>()
+        val cacheDocsDir = File(context.cacheDir, "tdlib_files").apply { mkdirs() }
+        val downloadedInspection = File(cacheDocsDir, "inspection.pdf").apply {
+            writeBytes(byteArrayOf(0x25, 0x50, 0x44, 0x46))
+        }
+        val localManual = File(cacheDocsDir, "manual.pdf").apply {
+            writeBytes(byteArrayOf(0x25, 0x50, 0x44, 0x46))
+        }
+        try {
+            val chatId = 701L
+            val fakeClient = FakeTelegramClient().apply {
+                downloadableFiles[301] = downloadedInspection.absolutePath
+                messagesByChat[chatId] = mutableListOf(
+                    TelegramChatMessage(
+                        id = 31L,
+                        chatId = chatId,
+                        senderName = "Alice TG",
+                        senderUserId = 9001L,
+                        text = "[Media]",
+                        timestampEpochMs = 1_735_000_100_000L,
+                        isOutgoing = false,
+                        isMediaPlaceholder = true,
+                        media = TelegramMediaInfo(
+                            kind = TelegramMediaKind.DOCUMENT,
+                            fileId = 301,
+                            fileName = "inspection.pdf",
+                            mimeType = "application/pdf",
+                            fileSizeBytes = 2_516_582L,
+                        ),
+                    ),
+                    TelegramChatMessage(
+                        id = 32L,
+                        chatId = chatId,
+                        senderName = "Alice TG",
+                        senderUserId = 9001L,
+                        text = "[Media]",
+                        timestampEpochMs = 1_735_000_200_000L,
+                        isOutgoing = false,
+                        isMediaPlaceholder = true,
+                        media = TelegramMediaInfo(
+                            kind = TelegramMediaKind.DOCUMENT,
+                            fileId = 302,
+                            fileName = "notes.docx",
+                            mimeType = "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+                            fileSizeBytes = 1024L,
+                            isDownloading = true,
+                        ),
+                    ),
+                    TelegramChatMessage(
+                        id = 33L,
+                        chatId = chatId,
+                        senderName = "Alice TG",
+                        senderUserId = 9001L,
+                        text = "[Media]",
+                        timestampEpochMs = 1_735_000_300_000L,
+                        isOutgoing = false,
+                        isMediaPlaceholder = true,
+                        media = TelegramMediaInfo(
+                            kind = TelegramMediaKind.DOCUMENT,
+                            fileId = 303,
+                            fileName = "manual.pdf",
+                            mimeType = "application/pdf",
+                            fileSizeBytes = 512L,
+                            localPath = localManual.absolutePath,
+                        ),
+                    ),
+                )
+            }
+            val viewModel = TelegramChatViewModel(
+                telegramClient = fakeClient,
+                chatId = chatId,
+                title = "Alice TG",
+                kind = TelegramChatKind.PRIVATE,
+                peerUserId = 9001L,
+            )
+
+            composeRule.setContent {
+                TgSpamShieldTheme {
+                    TelegramChatRoute(
+                        viewModel = viewModel,
+                        onBack = {},
+                    )
+                }
+            }
+
+            composeRule.onNodeWithTag("media_card_31").assertIsDisplayed()
+            composeRule.onNodeWithText("inspection.pdf", useUnmergedTree = true).assertIsDisplayed()
+            composeRule.onNodeWithText("2.4 MB • PDF", useUnmergedTree = true).assertIsDisplayed()
+            composeRule.onNodeWithTag("document_download_icon_31", useUnmergedTree = true).assertIsDisplayed()
+
+            composeRule.onNodeWithText("notes.docx", useUnmergedTree = true).assertIsDisplayed()
+            composeRule.onNodeWithText("1.0 KB • DOCX", useUnmergedTree = true).assertIsDisplayed()
+            composeRule.onNodeWithTag("document_downloading_32", useUnmergedTree = true).assertIsDisplayed()
+
+            composeRule.onNodeWithText("manual.pdf", useUnmergedTree = true).assertIsDisplayed()
+            composeRule.onNodeWithText("512 B • PDF", useUnmergedTree = true).assertIsDisplayed()
+            composeRule.onNodeWithTag("document_open_icon_33", useUnmergedTree = true).assertIsDisplayed()
+
+            // Document should NOT auto-download before user tap
+            assertFalse(301 in fakeClient.downloadedFileIds)
+
+            composeRule.onNodeWithTag("media_card_31").performClick()
+
+            composeRule.waitUntil(timeoutMillis = 5_000) {
+                301 in fakeClient.downloadedFileIds &&
+                    composeRule.onAllNodesWithTag("document_open_icon_31", useUnmergedTree = true)
+                        .fetchSemanticsNodes().isNotEmpty()
+            }
+            composeRule.onNodeWithTag("document_open_icon_31", useUnmergedTree = true).assertIsDisplayed()
+        } finally {
+            downloadedInspection.delete()
+            localManual.delete()
+        }
+    }
+
+    @Test
+    fun tappingLocalDocumentCardOpensFileViaFileProviderChooserIntent() {
+        val context = androidx.test.core.app.ApplicationProvider.getApplicationContext<android.app.Application>()
+        val cacheDocsDir = File(context.cacheDir, "tdlib_files").apply { mkdirs() }
+        val pdfFile = File(cacheDocsDir, "inspection.pdf").apply {
+            writeBytes(byteArrayOf(0x25, 0x50, 0x44, 0x46))
+        }
+        try {
+            val shadowPm = org.robolectric.Shadows.shadowOf(context.packageManager)
+            val component = android.content.ComponentName("com.example.pdf", "com.example.pdf.ViewerActivity")
+            val activityInfo = android.content.pm.ActivityInfo().apply {
+                packageName = component.packageName
+                name = component.className
+                exported = true
+            }
+            @Suppress("DEPRECATION")
+            shadowPm.addOrUpdateActivity(activityInfo)
+            val filter = android.content.IntentFilter(android.content.Intent.ACTION_VIEW).apply {
+                addCategory(android.content.Intent.CATEGORY_DEFAULT)
+                addDataScheme("content")
+                addDataType("application/pdf")
+            }
+            shadowPm.addIntentFilterForActivity(component, filter)
+
+            val chatId = 701L
+            val fakeClient = FakeTelegramClient().apply {
+                messagesByChat[chatId] = mutableListOf(
+                    TelegramChatMessage(
+                        id = 41L,
+                        chatId = chatId,
+                        senderName = "Alice TG",
+                        senderUserId = 9001L,
+                        text = "[Media]",
+                        timestampEpochMs = 1_735_000_100_000L,
+                        isOutgoing = false,
+                        isMediaPlaceholder = true,
+                        media = TelegramMediaInfo(
+                            kind = TelegramMediaKind.DOCUMENT,
+                            fileId = 401,
+                            localPath = pdfFile.absolutePath,
+                            fileName = "inspection.pdf",
+                            mimeType = "application/pdf",
+                            fileSizeBytes = 2_516_582L,
+                        ),
+                    ),
+                )
+            }
+            val viewModel = TelegramChatViewModel(
+                telegramClient = fakeClient,
+                chatId = chatId,
+                title = "Alice TG",
+                kind = TelegramChatKind.PRIVATE,
+                peerUserId = 9001L,
+            )
+
+            composeRule.setContent {
+                TgSpamShieldTheme {
+                    TelegramChatRoute(
+                        viewModel = viewModel,
+                        onBack = {},
+                    )
+                }
+            }
+
+            composeRule.onNodeWithTag("media_card_41").assertIsDisplayed().performClick()
+
+            val startedIntent = org.robolectric.Shadows.shadowOf(context).nextStartedActivity
+            assertEquals(android.content.Intent.ACTION_CHOOSER, startedIntent?.action)
+            @Suppress("DEPRECATION")
+            val targetIntent = startedIntent?.getParcelableExtra<android.content.Intent>(android.content.Intent.EXTRA_INTENT)
+            assertEquals(android.content.Intent.ACTION_VIEW, targetIntent?.action)
+            assertEquals("application/pdf", targetIntent?.type)
+            assertEquals("${context.packageName}.fileprovider", targetIntent?.data?.authority)
+            assertTrue((targetIntent?.flags ?: 0) and android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION != 0)
+        } finally {
+            pdfFile.delete()
+        }
+    }
+
+    @Test
+    fun gifBubbleRemainsBelowSenderNameAndInsideBubbleBoundsInGroupChat() {
+        val thumbFile = createTempPngFile()
+        val mp4File = File.createTempFile("tg_group_gif_", ".mp4").apply {
+            deleteOnExit()
+            writeBytes(byteArrayOf(0, 0, 0, 24))
+        }
+        try {
+            val chatId = -100900L
+            val fakeClient = FakeTelegramClient().apply {
+                messagesByChat[chatId] = mutableListOf(
+                    TelegramChatMessage(
+                        id = 1L,
+                        chatId = chatId,
+                        senderName = "Alice TG",
+                        senderUserId = 9001L,
+                        text = "[Animation]",
+                        timestampEpochMs = 1_735_000_100_000L,
+                        isOutgoing = false,
+                        isMediaPlaceholder = true,
+                        media = TelegramMediaInfo(
+                            kind = TelegramMediaKind.ANIMATION,
+                            fileId = 801,
+                            localPath = mp4File.absolutePath,
+                            width = 320,
+                            height = 240,
+                            thumbnailFileId = 802,
+                            thumbnailLocalPath = thumbFile.absolutePath,
+                        ),
+                    ),
+                )
+            }
+            val viewModel = TelegramChatViewModel(
+                telegramClient = fakeClient,
+                chatId = chatId,
+                title = "GIF Group",
+                kind = TelegramChatKind.BASIC_GROUP,
+                peerUserId = null,
+            )
+
+            composeRule.setContent {
+                TgSpamShieldTheme {
+                    TelegramChatRoute(
+                        viewModel = viewModel,
+                        onBack = {},
+                    )
+                }
+            }
+
+            composeRule.onNodeWithTag("media_animation_1").assertIsDisplayed()
+            val senderBounds = composeRule
+                .onNodeWithText("Alice TG", useUnmergedTree = true)
+                .fetchSemanticsNode()
+                .boundsInRoot
+            val bubbleBounds = composeRule
+                .onNodeWithTag("tg_bubble_1", useUnmergedTree = true)
+                .fetchSemanticsNode()
+                .boundsInRoot
+            val gifBounds = composeRule
+                .onNodeWithTag("media_animation_1", useUnmergedTree = true)
+                .fetchSemanticsNode()
+                .boundsInRoot
+
+            assertTrue(gifBounds.top >= senderBounds.bottom)
+            assertTrue(gifBounds.top >= bubbleBounds.top)
+            assertTrue(gifBounds.bottom <= bubbleBounds.bottom)
+            assertTrue(gifBounds.left >= bubbleBounds.left)
+            assertTrue(gifBounds.right <= bubbleBounds.right)
+        } finally {
+            thumbFile.delete()
+            mp4File.delete()
+        }
+    }
+
+    @Test
+    fun videoMessageAutoDownloadsThumbnailOnlyRendersCardAndTapDownloadsAndOpensLightbox() {
+        val thumbFile = createTempPngFile()
+        val videoFile = File.createTempFile("tg_video_msg_", ".mp4").apply {
+            deleteOnExit()
+            writeBytes(byteArrayOf(0, 0, 0, 24))
+        }
+        try {
+            val chatId = 701L
+            val videoFileId = 910
+            val thumbFileId = 911
+            val fakeClient = FakeTelegramClient().apply {
+                downloadableFiles[videoFileId] = videoFile.absolutePath
+                downloadableFiles[thumbFileId] = thumbFile.absolutePath
+                messagesByChat[chatId] = mutableListOf(
+                    TelegramChatMessage(
+                        id = 1L,
+                        chatId = chatId,
+                        senderName = "Alice TG",
+                        senderUserId = 9001L,
+                        text = "Watch this clip",
+                        timestampEpochMs = 1_735_000_100_000L,
+                        isOutgoing = false,
+                        isMediaPlaceholder = true,
+                        media = TelegramMediaInfo(
+                            kind = TelegramMediaKind.VIDEO,
+                            fileId = videoFileId,
+                            localPath = null,
+                            width = 1280,
+                            height = 720,
+                            durationSec = 10,
+                            thumbnailFileId = thumbFileId,
+                            thumbnailLocalPath = null,
+                            fileSizeBytes = 2_500_000L,
+                        ),
+                    ),
+                )
+            }
+            val viewModel = TelegramChatViewModel(
+                telegramClient = fakeClient,
+                chatId = chatId,
+                title = "Alice TG",
+                kind = TelegramChatKind.PRIVATE,
+                peerUserId = 9001L,
+            )
+
+            var backDispatcher: OnBackPressedDispatcher? = null
+            var backCalls = 0
+            composeRule.setContent {
+                backDispatcher = LocalOnBackPressedDispatcherOwner.current?.onBackPressedDispatcher
+                TgSpamShieldTheme {
+                    BackHandler(enabled = true) {
+                        backCalls += 1
+                    }
+                    TelegramChatRoute(
+                        viewModel = viewModel,
+                        onBack = { backCalls += 1 },
+                    )
+                }
+            }
+
+            // Thumbnail is auto-downloaded; full video file is NOT auto-downloaded
+            composeRule.waitUntil(timeoutMillis = 5_000) {
+                composeRule.onAllNodesWithTag("media_video_thumbnail_1", useUnmergedTree = true)
+                    .fetchSemanticsNodes().isNotEmpty()
+            }
+            assertTrue(fakeClient.downloadedFileIds.contains(thumbFileId))
+            assertFalse(fakeClient.downloadedFileIds.contains(videoFileId))
+
+            composeRule.onNodeWithTag("media_video_1").assertIsDisplayed()
+            composeRule.onNodeWithTag("media_video_thumbnail_1", useUnmergedTree = true).assertIsDisplayed()
+            composeRule.onNodeWithTag("media_video_duration_1", useUnmergedTree = true).assertIsDisplayed()
+            composeRule.onNodeWithText("0:10", useUnmergedTree = true).assertIsDisplayed()
+            composeRule.onNodeWithTag("media_video_play_1", useUnmergedTree = true).assertIsDisplayed()
+            composeRule.onNodeWithText("Watch this clip").assertIsDisplayed()
+
+            // Tap video -> downloads video file and auto-opens VideoLightboxDialog
+            composeRule.onNodeWithTag("media_video_1").performClick()
+
+            composeRule.waitUntil(timeoutMillis = 5_000) {
+                composeRule.onAllNodesWithTag("video_lightbox_dialog")
+                    .fetchSemanticsNodes().isNotEmpty()
+            }
+            assertTrue(fakeClient.downloadedFileIds.contains(videoFileId))
+            composeRule.onNodeWithTag("video_lightbox_player").assertIsDisplayed()
+            composeRule.onNodeWithTag("btn_close_video_lightbox").assertIsDisplayed()
+
+            // Back button closes video lightbox without navigating away
+            composeRule.runOnIdle { backDispatcher!!.onBackPressed() }
+            composeRule.waitForIdle()
+            assertEquals(0, composeRule.onAllNodesWithTag("video_lightbox_dialog").fetchSemanticsNodes().size)
+            assertEquals(0, backCalls)
+
+            // Tapping again opens already-downloaded video immediately without re-downloading
+            val downloadCountBefore = fakeClient.downloadedFileIds.count { it == videoFileId }
+            composeRule.onNodeWithTag("media_video_1").performClick()
+            composeRule.onNodeWithTag("video_lightbox_dialog").assertIsDisplayed()
+            assertEquals(downloadCountBefore, fakeClient.downloadedFileIds.count { it == videoFileId })
+
+            // Close button dismisses video lightbox
+            composeRule.onNodeWithTag("btn_close_video_lightbox").performClick()
+            assertEquals(0, composeRule.onAllNodesWithTag("video_lightbox_dialog").fetchSemanticsNodes().size)
+        } finally {
+            thumbFile.delete()
+            videoFile.delete()
+        }
+    }
+
+    @Test
+    fun videoMessageShowsDownloadingSpinnerWhileVideoFileDownloads() {
+        val videoMessage = TelegramChatMessage(
+            id = 1L,
+            chatId = 701L,
+            senderName = "Alice TG",
+            senderUserId = 9001L,
+            text = "[Video]",
+            timestampEpochMs = 1_735_000_100_000L,
+            isOutgoing = false,
+            isMediaPlaceholder = true,
+            media = TelegramMediaInfo(
+                kind = TelegramMediaKind.VIDEO,
+                fileId = 910,
+                localPath = null,
+                width = 1280,
+                height = 720,
+                durationSec = 25,
+                isDownloading = true,
+            ),
+        )
+        val uiState = TelegramChatUiState(
+            chatId = 701L,
+            title = "Alice TG",
+            kind = TelegramChatKind.PRIVATE,
+            peerUserId = 9001L,
+            messages = listOf(videoMessage),
+            downloadingFileIds = setOf(910),
+        )
+
+        composeRule.setContent {
+            TgSpamShieldTheme {
+                TelegramChatContent(
+                    uiState = uiState,
+                    onBack = {},
+                    onOpenInTelegram = {},
+                    onDraftChange = {},
+                    onSend = {},
+                    onDismissError = {},
+                )
+            }
+        }
+
+        composeRule.onNodeWithTag("media_video_1").assertIsDisplayed()
+        composeRule.onNodeWithText("0:25", useUnmergedTree = true).assertIsDisplayed()
+        composeRule.onNodeWithTag("media_video_downloading_1", useUnmergedTree = true).assertIsDisplayed()
+        composeRule.onAllNodesWithTag("media_video_play_1", useUnmergedTree = true).assertCountEquals(0)
+    }
+
+    @Test
+    fun reactionPillWithTwoReactorsAlwaysRendersTwoMiniAvatarsEvenWhenOneHasNoPhotoOrIsDownloading() {
+        val avatar1 = createTempPngFile()
+        val avatar2 = createTempPngFile()
+        try {
+            val chatId = -100750L
+            val msg1Id = 10L
+            val msg2Id = 11L
+            val gate = CompletableDeferred<Unit>()
+            val fakeClient = FakeTelegramClient().apply {
+                downloadFileGate = gate
+                downloadableFiles[802] = avatar2.absolutePath
+                messagesByChat[chatId] = mutableListOf(
+                    TelegramChatMessage(
+                        id = msg1Id,
+                        chatId = chatId,
+                        senderName = "Alice TG",
+                        senderUserId = 201L,
+                        text = "Funny meme",
+                        timestampEpochMs = 1_735_000_100_000L,
+                        isOutgoing = false,
+                        reactions = listOf(
+                            TelegramReactionCount(
+                                emoji = "🤣",
+                                count = 2,
+                                isChosen = false,
+                                recentReactorAvatarPaths = listOf(avatar1.absolutePath),
+                                recentReactorUserIds = listOf(201L, 202L),
+                                recentReactors = listOf(
+                                    TelegramReactionSender(
+                                        userId = 201L,
+                                        displayName = "Alice TG",
+                                        avatarLocalPath = avatar1.absolutePath,
+                                        avatarFileId = 801,
+                                    ),
+                                    TelegramReactionSender(
+                                        userId = 202L,
+                                        displayName = "Bob Smith",
+                                        avatarLocalPath = null,
+                                        avatarFileId = 802,
+                                    ),
+                                ),
+                            ),
+                        ),
+                    ),
+                    TelegramChatMessage(
+                        id = msg2Id,
+                        chatId = chatId,
+                        senderName = "Elena",
+                        senderUserId = 205L,
+                        text = "No photos at all",
+                        timestampEpochMs = 1_735_000_200_000L,
+                        isOutgoing = false,
+                        reactions = listOf(
+                            TelegramReactionCount(
+                                emoji = "👍",
+                                count = 2,
+                                isChosen = true,
+                                recentReactorAvatarPaths = emptyList(),
+                                recentReactorUserIds = listOf(203L, 204L),
+                                recentReactors = listOf(
+                                    TelegramReactionSender(
+                                        userId = 203L,
+                                        displayName = "Carol",
+                                        avatarLocalPath = null,
+                                        avatarFileId = null,
+                                    ),
+                                    TelegramReactionSender(
+                                        userId = 204L,
+                                        displayName = "Dave",
+                                        avatarLocalPath = null,
+                                        avatarFileId = null,
+                                    ),
+                                ),
+                            ),
+                        ),
+                    ),
+                )
+            }
+            val viewModel = TelegramChatViewModel(
+                telegramClient = fakeClient,
+                chatId = chatId,
+                title = "Team Chat",
+                kind = TelegramChatKind.SUPERGROUP,
+                peerUserId = null,
+            )
+
+            composeRule.setContent {
+                TgSpamShieldTheme {
+                    TelegramChatRoute(
+                        viewModel = viewModel,
+                        onBack = {},
+                    )
+                }
+            }
+
+            // Message 1: 2 reactors -> BOTH mini avatars render immediately (Bob falls back to monogram "BS")
+            composeRule.onNodeWithTag("reaction_pill_${msg1Id}_🤣").assertIsDisplayed()
+            composeRule.onNodeWithTag("reaction_avatar_${msg1Id}_🤣_0", useUnmergedTree = true).assertIsDisplayed()
+            composeRule.onNodeWithTag("reaction_avatar_${msg1Id}_🤣_1", useUnmergedTree = true).assertIsDisplayed()
+            composeRule.onNodeWithText("BS", useUnmergedTree = true).assertIsDisplayed()
+            composeRule.onAllNodesWithText("🤣 2").assertCountEquals(0)
+
+            // Message 2: both reactors have no profile photo -> BOTH render monogram mini avatars ("C" and "D")
+            composeRule.onNodeWithTag("reaction_pill_${msg2Id}_👍").assertIsDisplayed()
+            composeRule.onNodeWithTag("reaction_avatar_${msg2Id}_👍_0", useUnmergedTree = true).assertIsDisplayed()
+            composeRule.onNodeWithTag("reaction_avatar_${msg2Id}_👍_1", useUnmergedTree = true).assertIsDisplayed()
+            composeRule.onNodeWithText("C", useUnmergedTree = true).assertIsDisplayed()
+            composeRule.onNodeWithText("D", useUnmergedTree = true).assertIsDisplayed()
+
+            // Complete Bob's avatar download -> downloadedPaths updates and both avatars remain rendered
+            gate.complete(Unit)
+            composeRule.waitUntil(timeoutMillis = 5_000) {
+                viewModel.uiState.value.downloadedPaths[802] == avatar2.absolutePath
+            }
+            composeRule.onNodeWithTag("reaction_avatar_${msg1Id}_🤣_0", useUnmergedTree = true).assertIsDisplayed()
+            composeRule.onNodeWithTag("reaction_avatar_${msg1Id}_🤣_1", useUnmergedTree = true).assertIsDisplayed()
+        } finally {
+            avatar1.delete()
+            avatar2.delete()
+        }
+    }
+
+    @Test
+    fun olderPaginatedMessagesRetainAndReceiveLiveReactionUpdatesAcrossPaginationAndRefresh() {
+        val chatId = -100760L
+        val fakeClient = FakeTelegramClient().apply {
+            messagesByChat[chatId] = (1L..60L).map { id ->
+                val initialReactions = if (id == 5L) {
+                    listOf(
+                        TelegramReactionCount(
+                            emoji = "🔥",
+                            count = 1,
+                            isChosen = false,
+                            recentReactorUserIds = listOf(9001L),
+                            recentReactors = listOf(TelegramReactionSender(9001L, "Alice")),
+                        ),
+                    )
+                } else {
+                    emptyList()
+                }
+                TelegramChatMessage(
+                    id = id,
+                    chatId = chatId,
+                    senderName = "Alice",
+                    senderUserId = 9001L,
+                    text = "History $id",
+                    timestampEpochMs = 1_735_000_000_000L + id * 1_000L,
+                    isOutgoing = false,
+                    reactions = initialReactions,
+                )
+            }.toMutableList()
+        }
+        val viewModel = TelegramChatViewModel(
+            telegramClient = fakeClient,
+            chatId = chatId,
+            title = "Team",
+            kind = TelegramChatKind.SUPERGROUP,
+            peerUserId = null,
+        )
+        ShadowLooper.idleMainLooper()
+
+        // Initial load: latest 50 messages (11..60)
+        assertEquals((11L..60L).toList(), viewModel.uiState.value.messages.map { it.id })
+
+        // Live reaction arrives for older message 4 BEFORE it is paginated (while fakeClient storage still has empty reactions for msg 4)
+        val liveReactionForMsg4 = listOf(
+            TelegramReactionCount(
+                emoji = "🎉",
+                count = 2,
+                isChosen = true,
+                recentReactorUserIds = listOf(9001L, 9002L),
+                recentReactors = listOf(
+                    TelegramReactionSender(9001L, "Alice"),
+                    TelegramReactionSender(9002L, "Bob"),
+                ),
+            ),
+        )
+        fakeClient.reactionUpdatesFlow.tryEmit(
+            TelegramReactionUpdate(chatId = chatId, messageId = 4L, reactions = liveReactionForMsg4),
+        )
+        ShadowLooper.idleMainLooper()
+
+        // Paginate older messages (1..10)
+        viewModel.loadOlderMessages()
+        ShadowLooper.idleMainLooper()
+
+        assertEquals((1L..60L).toList(), viewModel.uiState.value.messages.map { it.id })
+        val msg4 = viewModel.uiState.value.messages.first { it.id == 4L }
+        assertEquals(liveReactionForMsg4, msg4.reactions)
+        val msg5 = viewModel.uiState.value.messages.first { it.id == 5L }
+        assertEquals("🔥", msg5.reactions.single().emoji)
+
+        // Live reaction arrives for older paginated message 6 AND recent message 55 (without mutating fakeClient.messagesByChat)
+        val liveReactionForMsg6 = listOf(
+            TelegramReactionCount(
+                emoji = "🤣",
+                count = 2,
+                isChosen = false,
+                recentReactorUserIds = listOf(9001L, 9002L),
+                recentReactors = listOf(
+                    TelegramReactionSender(9001L, "Alice"),
+                    TelegramReactionSender(9002L, "Bob"),
+                ),
+            ),
+        )
+        val liveReactionForMsg55 = listOf(
+            TelegramReactionCount(
+                emoji = "👍",
+                count = 1,
+                isChosen = true,
+                recentReactorUserIds = listOf(1001L),
+                recentReactors = listOf(TelegramReactionSender(1001L, "Test User")),
+            ),
+        )
+        fakeClient.reactionUpdatesFlow.tryEmit(
+            TelegramReactionUpdate(chatId = chatId, messageId = 6L, reactions = liveReactionForMsg6),
+        )
+        fakeClient.reactionUpdatesFlow.tryEmit(
+            TelegramReactionUpdate(chatId = chatId, messageId = 55L, reactions = liveReactionForMsg55),
+        )
+        ShadowLooper.idleMainLooper()
+
+        assertEquals(liveReactionForMsg6, viewModel.uiState.value.messages.first { it.id == 6L }.reactions)
+        assertEquals(liveReactionForMsg55, viewModel.uiState.value.messages.first { it.id == 55L }.reactions)
+
+        // Refresh runs (e.g., from chatUpdates) -> must NOT drop older paginated messages OR wipe live reactions!
+        viewModel.refresh()
+        ShadowLooper.idleMainLooper()
+
+        assertEquals((1L..60L).toList(), viewModel.uiState.value.messages.map { it.id })
+        assertEquals(liveReactionForMsg4, viewModel.uiState.value.messages.first { it.id == 4L }.reactions)
+        assertEquals("🔥", viewModel.uiState.value.messages.first { it.id == 5L }.reactions.single().emoji)
+        assertEquals(liveReactionForMsg6, viewModel.uiState.value.messages.first { it.id == 6L }.reactions)
+        assertEquals(liveReactionForMsg55, viewModel.uiState.value.messages.first { it.id == 55L }.reactions)
     }
 }

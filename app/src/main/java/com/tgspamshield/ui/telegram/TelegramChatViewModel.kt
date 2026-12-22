@@ -8,8 +8,10 @@ import com.tgspamshield.data.telegram.normalizeTelegramReactionEmoji
 import com.tgspamshield.domain.messaging.TelegramChatKind
 import com.tgspamshield.domain.messaging.TelegramChatMessage
 import com.tgspamshield.domain.messaging.TelegramChatSummary
+import com.tgspamshield.domain.messaging.TelegramMediaInfo
 import com.tgspamshield.domain.messaging.TelegramMediaKind
 import com.tgspamshield.domain.messaging.TelegramMessageReactor
+import com.tgspamshield.domain.messaging.TelegramReactionCount
 import com.tgspamshield.domain.model.TelegramInlineResult
 import com.tgspamshield.domain.model.TelegramMentionQuery
 import com.tgspamshield.domain.model.TelegramMentionSuggestion
@@ -46,6 +48,8 @@ data class TelegramChatUiState(
     val pendingPhotoPath: String? = null,
     val lightboxPhotoPath: String? = null,
     val lightboxIsAnimation: Boolean = false,
+    val lightboxVideoPath: String? = null,
+    val pendingVideoFileId: Int? = null,
     val actionMenuMessage: TelegramChatMessage? = null,
     val defaultReactionEmoji: String = "❤️",
     val availableReactions: List<String> = TelegramClient.DEFAULT_TELEGRAM_REACTIONS,
@@ -118,6 +122,8 @@ class TelegramChatViewModel(
     private var chatAvatarFileId: Int? = null
     private val markedReadMessageIds = mutableSetOf<Long>()
     private val failedDownloadFileIds = mutableSetOf<Int>()
+    private var reactionUpdateSeq: Long = 0L
+    private val liveReactionsByMessageId = mutableMapOf<Long, Pair<Long, List<TelegramReactionCount>>>()
 
     init {
         if (chatId != 0L) {
@@ -153,19 +159,24 @@ class TelegramChatViewModel(
             telegramClient.reactionUpdates
                 .filter { update -> update.chatId == chatId }
                 .collect { update ->
+                    var reactionsToDownload: List<TelegramReactionCount> = emptyList()
                     _uiState.update { state ->
+                        val seq = ++reactionUpdateSeq
+                        val resolvedReactions = update.reactions.withDownloadedPaths(state.downloadedPaths)
+                        liveReactionsByMessageId[update.messageId] = seq to resolvedReactions
+                        reactionsToDownload = resolvedReactions
                         var changed = false
                         val updatedMessages = state.messages.map { msg ->
                             if (msg.id == update.messageId) {
                                 changed = true
-                                msg.copy(reactions = update.reactions)
+                                msg.copy(reactions = resolvedReactions)
                             } else {
                                 msg
                             }
                         }
                         val updatedActionMenu = state.actionMenuMessage?.let { actionMsg ->
                             if (actionMsg.id == update.messageId) {
-                                actionMsg.copy(reactions = update.reactions)
+                                actionMsg.copy(reactions = resolvedReactions)
                             } else {
                                 actionMsg
                             }
@@ -179,6 +190,7 @@ class TelegramChatViewModel(
                             state
                         }
                     }
+                    requestReactorAvatarDownloads(reactionsToDownload)
                 }
         }
         viewModelScope.launch {
@@ -207,7 +219,6 @@ class TelegramChatViewModel(
 
     fun refresh() {
         refreshJob?.cancel()
-        loadOlderJob?.cancel()
         if (chatId != 0L) {
             allowedMessageNotifier?.cancelChatNotification(chatId)
         }
@@ -225,6 +236,7 @@ class TelegramChatViewModel(
                 if (summary != null) {
                     applyChatSummary(summary)
                 }
+                val seqBeforeLoad = reactionUpdateSeq
                 val loaded = telegramClient.getChatMessages(chatId, 50)
                     .sortedWith(compareBy<TelegramChatMessage> { it.timestampEpochMs }.thenBy { it.id })
                 val readOutboxId = try {
@@ -234,16 +246,49 @@ class TelegramChatViewModel(
                 } catch (_: Exception) {
                     _uiState.value.lastReadOutboxMessageId
                 }
+                var mergedForMedia: List<TelegramChatMessage> = emptyList()
                 _uiState.update { state ->
                     val downloaded = state.downloadedPaths
+                    val loadedWithLive = loaded.map { msg ->
+                        msg.withMergedLiveReactions(
+                            liveReactionsByMessageId = liveReactionsByMessageId,
+                            seqBeforeLoad = seqBeforeLoad,
+                        ).withDownloadedPaths(downloaded)
+                    }
+                    val loadedIds = loadedWithLive.map { it.id }.toSet()
+                    val oldestLoaded = loadedWithLive.firstOrNull()
+                    val preservedOlder = if (oldestLoaded != null) {
+                        state.messages.filter { existing ->
+                            existing.id !in loadedIds &&
+                                (
+                                    existing.timestampEpochMs < oldestLoaded.timestampEpochMs ||
+                                        (existing.timestampEpochMs == oldestLoaded.timestampEpochMs && existing.id < oldestLoaded.id)
+                                    )
+                        }.map { existing ->
+                            existing.withMergedLiveReactions(
+                                liveReactionsByMessageId = liveReactionsByMessageId,
+                                seqBeforeLoad = seqBeforeLoad,
+                            ).withDownloadedPaths(downloaded)
+                        }
+                    } else {
+                        emptyList()
+                    }
+                    val merged = (preservedOlder + loadedWithLive)
+                        .distinctBy { it.id }
+                        .sortedWith(compareBy<TelegramChatMessage> { it.timestampEpochMs }.thenBy { it.id })
+                    mergedForMedia = merged
+                    val updatedActionMenu = state.actionMenuMessage?.let { actionMsg ->
+                        merged.firstOrNull { it.id == actionMsg.id } ?: actionMsg
+                    }
                     state.copy(
-                        messages = loaded.map { it.withDownloadedPaths(downloaded) },
+                        messages = merged,
+                        actionMenuMessage = updatedActionMenu,
                         lastReadOutboxMessageId = readOutboxId,
                         isLoading = false,
                         errorMessage = null,
                     )
                 }
-                requestMediaDownloadsForMessages(loaded)
+                requestMediaDownloadsForMessages(mergedForMedia)
                 val unreadIncomingIds = loaded
                     .filter { !it.isOutgoing && it.id !in markedReadMessageIds }
                     .map { it.id }
@@ -279,6 +324,7 @@ class TelegramChatViewModel(
         loadOlderJob?.cancel()
         loadOlderJob = viewModelScope.launch {
             try {
+                val seqBeforeLoad = reactionUpdateSeq
                 val older = telegramClient.getChatMessages(
                     chatId = chatId,
                     limit = 40,
@@ -291,7 +337,12 @@ class TelegramChatViewModel(
                     val dedupedOlder = older
                         .filter { it.id !in existingIds }
                         .distinctBy { it.id }
-                        .map { it.withDownloadedPaths(downloaded) }
+                        .map { msg ->
+                            msg.withMergedLiveReactions(
+                                liveReactionsByMessageId = liveReactionsByMessageId,
+                                seqBeforeLoad = seqBeforeLoad,
+                            ).withDownloadedPaths(downloaded)
+                        }
                     newlyAddedMessages = dedupedOlder
                     val merged = (state.messages + dedupedOlder)
                         .distinctBy { it.id }
@@ -316,25 +367,48 @@ class TelegramChatViewModel(
         }
     }
 
+    private fun requestReactorAvatarDownloads(reactions: List<TelegramReactionCount>) {
+        reactions.forEach { reaction ->
+            reaction.recentReactors.forEach { sender ->
+                val reactorFileId = sender.avatarFileId
+                if (sender.avatarLocalPath.isNullOrBlank() && reactorFileId != null && reactorFileId > 0) {
+                    requestMediaDownload(reactorFileId)
+                }
+            }
+        }
+    }
+
     private fun requestMediaDownloadsForMessages(messages: List<TelegramChatMessage>) {
         messages.forEach { message ->
             val avatarFileId = message.senderAvatarFileId
             if (message.senderAvatarLocalPath.isNullOrBlank() && avatarFileId != null && avatarFileId > 0) {
                 requestMediaDownload(avatarFileId)
             }
+            requestReactorAvatarDownloads(message.reactions)
             val preview = message.linkPreview
             val thumbnailFileId = preview?.thumbnailFileId
             if (preview != null && preview.thumbnailLocalPath.isNullOrBlank() && thumbnailFileId != null && thumbnailFileId > 0) {
                 requestMediaDownload(thumbnailFileId)
             }
             val media = message.media
-            if (media != null && (media.kind == TelegramMediaKind.ANIMATION || media.kind == TelegramMediaKind.STICKER)) {
-                val mediaThumbFileId = media.thumbnailFileId
-                if (media.thumbnailLocalPath.isNullOrBlank() && mediaThumbFileId != null && mediaThumbFileId > 0) {
-                    requestMediaDownload(mediaThumbFileId)
-                }
-                if (media.localPath.isNullOrBlank() && media.fileId > 0) {
-                    requestMediaDownload(media.fileId)
+            if (media != null) {
+                when (media.kind) {
+                    TelegramMediaKind.ANIMATION, TelegramMediaKind.STICKER -> {
+                        val mediaThumbFileId = media.thumbnailFileId
+                        if (media.thumbnailLocalPath.isNullOrBlank() && mediaThumbFileId != null && mediaThumbFileId > 0) {
+                            requestMediaDownload(mediaThumbFileId)
+                        }
+                        if (media.localPath.isNullOrBlank() && media.fileId > 0) {
+                            requestMediaDownload(media.fileId)
+                        }
+                    }
+                    TelegramMediaKind.VIDEO -> {
+                        val mediaThumbFileId = media.thumbnailFileId
+                        if (media.thumbnailLocalPath.isNullOrBlank() && mediaThumbFileId != null && mediaThumbFileId > 0) {
+                            requestMediaDownload(mediaThumbFileId)
+                        }
+                    }
+                    else -> Unit
                 }
             }
         }
@@ -443,11 +517,11 @@ class TelegramChatViewModel(
                             }
                             if (result.type == "animation") {
                                 val mediaFileId = result.mediaFileId
-                                val shouldDownloadMedia = (thumbFileId == null || !result.thumbnailIsMpeg4) &&
+                                if ((thumbFileId == null || !result.thumbnailIsMpeg4) &&
                                     result.mediaLocalPath.isNullOrBlank() &&
                                     mediaFileId != null &&
                                     mediaFileId > 0
-                                if (shouldDownloadMedia && mediaFileId != null) {
+                                ) {
                                     requestMediaDownload(mediaFileId)
                                 }
                             }
@@ -607,29 +681,46 @@ class TelegramChatViewModel(
                         } else {
                             state.chatAvatarLocalPath
                         }
+                        val shouldOpenVideo = state.pendingVideoFileId == fileId
                         state.copy(
                             downloadedPaths = state.downloadedPaths + (fileId to path),
                             downloadingFileIds = state.downloadingFileIds - fileId,
                             chatAvatarLocalPath = updatedChatAvatar,
                             messages = state.messages.map { it.withDownloadedFile(fileId, path) },
+                            actionMenuMessage = state.actionMenuMessage?.withDownloadedFile(fileId, path),
                             inlineResults = state.inlineResults.map { it.withDownloadedFile(fileId, path) },
+                            pendingVideoFileId = if (shouldOpenVideo) null else state.pendingVideoFileId,
+                            lightboxVideoPath = if (shouldOpenVideo) path else state.lightboxVideoPath,
                         )
                     }
                 } else {
                     failedDownloadFileIds.add(fileId)
                     _uiState.update { state ->
-                        state.copy(downloadingFileIds = state.downloadingFileIds - fileId)
+                        val wasPendingVideo = state.pendingVideoFileId == fileId
+                        state.copy(
+                            downloadingFileIds = state.downloadingFileIds - fileId,
+                            pendingVideoFileId = if (wasPendingVideo) null else state.pendingVideoFileId,
+                            statusMessage = if (wasPendingVideo) "Couldn't download video." else state.statusMessage,
+                        )
                     }
                 }
             } catch (e: CancellationException) {
                 _uiState.update { state ->
-                    state.copy(downloadingFileIds = state.downloadingFileIds - fileId)
+                    state.copy(
+                        downloadingFileIds = state.downloadingFileIds - fileId,
+                        pendingVideoFileId = if (state.pendingVideoFileId == fileId) null else state.pendingVideoFileId,
+                    )
                 }
                 throw e
             } catch (_: Exception) {
                 failedDownloadFileIds.add(fileId)
                 _uiState.update { state ->
-                    state.copy(downloadingFileIds = state.downloadingFileIds - fileId)
+                    val wasPendingVideo = state.pendingVideoFileId == fileId
+                    state.copy(
+                        downloadingFileIds = state.downloadingFileIds - fileId,
+                        pendingVideoFileId = if (wasPendingVideo) null else state.pendingVideoFileId,
+                        statusMessage = if (wasPendingVideo) "Couldn't download video." else state.statusMessage,
+                    )
                 }
             }
         }
@@ -850,6 +941,45 @@ class TelegramChatViewModel(
             it.copy(
                 lightboxPhotoPath = null,
                 lightboxIsAnimation = false,
+            )
+        }
+    }
+
+    fun playOrDownloadVideo(media: TelegramMediaInfo) {
+        val localPath = media.localPath?.takeIf { it.isNotBlank() }
+            ?: _uiState.value.downloadedPaths[media.fileId]?.takeIf { it.isNotBlank() }
+        if (localPath != null) {
+            _uiState.update {
+                it.copy(
+                    pendingVideoFileId = null,
+                    lightboxVideoPath = localPath,
+                )
+            }
+            return
+        }
+        val fileId = media.fileId
+        if (fileId <= 0) return
+        failedDownloadFileIds.remove(fileId)
+        _uiState.update { it.copy(pendingVideoFileId = fileId) }
+        requestMediaDownload(fileId)
+    }
+
+    fun openVideoLightbox(localPath: String) {
+        if (localPath.isNotBlank()) {
+            _uiState.update {
+                it.copy(
+                    pendingVideoFileId = null,
+                    lightboxVideoPath = localPath,
+                )
+            }
+        }
+    }
+
+    fun closeVideoLightbox() {
+        _uiState.update {
+            it.copy(
+                lightboxVideoPath = null,
+                pendingVideoFileId = null,
             )
         }
     }
@@ -1210,6 +1340,82 @@ private fun defaultSubtitleForKind(kind: TelegramChatKind): String = when (kind)
     TelegramChatKind.CHANNEL -> "Channel"
 }
 
+private fun TelegramChatMessage.withMergedLiveReactions(
+    liveReactionsByMessageId: Map<Long, Pair<Long, List<TelegramReactionCount>>>,
+    seqBeforeLoad: Long,
+): TelegramChatMessage {
+    val live = liveReactionsByMessageId[id] ?: return this
+    val effectiveReactions = when {
+        live.first > seqBeforeLoad -> live.second
+        reactions.isEmpty() && live.second.isNotEmpty() -> live.second
+        else -> reactions
+    }
+    return if (effectiveReactions != reactions) copy(reactions = effectiveReactions) else this
+}
+
+private fun List<TelegramReactionCount>.withDownloadedFile(
+    fileId: Int,
+    path: String,
+): List<TelegramReactionCount> {
+    if (isEmpty()) return this
+    var listChanged = false
+    val updated = map { reaction ->
+        var reactionChanged = false
+        val updatedReactors = reaction.recentReactors.map { sender ->
+            if (sender.avatarFileId == fileId && sender.avatarLocalPath.isNullOrBlank()) {
+                reactionChanged = true
+                sender.copy(avatarLocalPath = path)
+            } else {
+                sender
+            }
+        }
+        if (reactionChanged) {
+            listChanged = true
+            reaction.copy(
+                recentReactors = updatedReactors,
+                recentReactorAvatarPaths = updatedReactors
+                    .mapNotNull { it.avatarLocalPath?.takeIf { p -> p.isNotBlank() } }
+                    .take(3),
+            )
+        } else {
+            reaction
+        }
+    }
+    return if (listChanged) updated else this
+}
+
+private fun List<TelegramReactionCount>.withDownloadedPaths(
+    downloadedPaths: Map<Int, String>,
+): List<TelegramReactionCount> {
+    if (isEmpty() || downloadedPaths.isEmpty()) return this
+    var listChanged = false
+    val updated = map { reaction ->
+        var reactionChanged = false
+        val updatedReactors = reaction.recentReactors.map { sender ->
+            val resolved = sender.avatarLocalPath?.takeIf { it.isNotBlank() }
+                ?: sender.avatarFileId?.let { downloadedPaths[it] }?.takeIf { it.isNotBlank() }
+            if (resolved != sender.avatarLocalPath) {
+                reactionChanged = true
+                sender.copy(avatarLocalPath = resolved)
+            } else {
+                sender
+            }
+        }
+        if (reactionChanged) {
+            listChanged = true
+            reaction.copy(
+                recentReactors = updatedReactors,
+                recentReactorAvatarPaths = updatedReactors
+                    .mapNotNull { it.avatarLocalPath?.takeIf { p -> p.isNotBlank() } }
+                    .take(3),
+            )
+        } else {
+            reaction
+        }
+    }
+    return if (listChanged) updated else this
+}
+
 private fun TelegramChatMessage.withDownloadedFile(fileId: Int, path: String): TelegramChatMessage {
     val updatedAvatar = if (senderAvatarFileId == fileId && senderAvatarLocalPath.isNullOrBlank()) {
         path
@@ -1236,11 +1442,17 @@ private fun TelegramChatMessage.withDownloadedFile(fileId: Int, path: String): T
             preview
         }
     }
-    return if (updatedAvatar != senderAvatarLocalPath || updatedMedia != media || updatedPreview != linkPreview) {
+    val updatedReactions = reactions.withDownloadedFile(fileId, path)
+    return if (updatedAvatar != senderAvatarLocalPath ||
+        updatedMedia != media ||
+        updatedPreview != linkPreview ||
+        updatedReactions != reactions
+    ) {
         copy(
             senderAvatarLocalPath = updatedAvatar,
             media = updatedMedia,
             linkPreview = updatedPreview,
+            reactions = updatedReactions,
         )
     } else {
         this
@@ -1267,11 +1479,17 @@ private fun TelegramChatMessage.withDownloadedPaths(downloadedPaths: Map<Int, St
             ?: preview.thumbnailFileId?.let { downloadedPaths[it] }
         if (newThumb != preview.thumbnailLocalPath) preview.copy(thumbnailLocalPath = newThumb) else preview
     }
-    return if (updatedAvatar != senderAvatarLocalPath || updatedMedia != media || updatedPreview != linkPreview) {
+    val updatedReactions = reactions.withDownloadedPaths(downloadedPaths)
+    return if (updatedAvatar != senderAvatarLocalPath ||
+        updatedMedia != media ||
+        updatedPreview != linkPreview ||
+        updatedReactions != reactions
+    ) {
         copy(
             senderAvatarLocalPath = updatedAvatar,
             media = updatedMedia,
             linkPreview = updatedPreview,
+            reactions = updatedReactions,
         )
     } else {
         this

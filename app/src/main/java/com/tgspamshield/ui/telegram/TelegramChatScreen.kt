@@ -56,6 +56,7 @@ import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.KeyboardArrowUp
 import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
@@ -86,8 +87,13 @@ import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.PathFillType
+import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.graphics.vector.path
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
@@ -124,6 +130,7 @@ import com.tgspamshield.ui.common.LinkifiedMessageText
 import com.tgspamshield.ui.common.LoopingGifVideoView
 import com.tgspamshield.ui.common.MessageDeliveryStatusIcon
 import com.tgspamshield.ui.common.TelegramLinkPreviewCard
+import com.tgspamshield.ui.common.VideoLightboxDialog
 import com.tgspamshield.ui.common.formatChatDateDivider
 import com.tgspamshield.ui.common.modernBubbleShape
 import com.tgspamshield.ui.theme.LocalChatAppearance
@@ -187,6 +194,8 @@ fun TelegramChatRoute(
         onOpenLightbox = { path -> viewModel.openLightbox(path, isAnimation = false) },
         onOpenAnimationLightbox = { path -> viewModel.openLightbox(path, isAnimation = true) },
         onCloseLightbox = viewModel::closeLightbox,
+        onPlayVideo = viewModel::playOrDownloadVideo,
+        onCloseVideoLightbox = viewModel::closeVideoLightbox,
         onOpenMessageActions = viewModel::openMessageActions,
         onCloseMessageActions = viewModel::closeMessageActions,
         onStartReply = viewModel::startReply,
@@ -235,6 +244,8 @@ fun TelegramChatContent(
     onOpenLightbox: (String) -> Unit = {},
     onOpenAnimationLightbox: (String) -> Unit = onOpenLightbox,
     onCloseLightbox: () -> Unit = {},
+    onPlayVideo: (TelegramMediaInfo) -> Unit = {},
+    onCloseVideoLightbox: () -> Unit = {},
     onOpenMessageActions: (TelegramChatMessage) -> Unit = {},
     onCloseMessageActions: () -> Unit = {},
     onStartReply: (TelegramChatMessage) -> Unit = {},
@@ -266,6 +277,7 @@ fun TelegramChatContent(
     val listState = rememberLazyListState()
     val snackbarHostState = remember { SnackbarHostState() }
     val clipboardManager = LocalClipboardManager.current
+    val context = LocalContext.current
     val appearance = LocalChatAppearance.current
     val isMultiSelectMode = uiState.selectedMessageIds.isNotEmpty()
     val selectedMessages = remember(uiState.messages, uiState.selectedMessageIds) {
@@ -277,6 +289,7 @@ fun TelegramChatContent(
 
     val hasActiveOverlayOrMode = uiState.showForwardPickerForIds.isNotEmpty() ||
         uiState.pendingDeleteMessageIds.isNotEmpty() ||
+        uiState.lightboxVideoPath != null ||
         uiState.lightboxPhotoPath != null ||
         uiState.inspectingReactionMessageId != null ||
         uiState.actionMenuMessage != null ||
@@ -288,6 +301,7 @@ fun TelegramChatContent(
         when {
             uiState.showForwardPickerForIds.isNotEmpty() -> onDismissForwardPicker()
             uiState.pendingDeleteMessageIds.isNotEmpty() -> onDismissDeleteDialog()
+            uiState.lightboxVideoPath != null -> onCloseVideoLightbox()
             uiState.lightboxPhotoPath != null -> onCloseLightbox()
             uiState.inspectingReactionMessageId != null -> onDismissReactionInspector()
             uiState.actionMenuMessage != null -> onCloseMessageActions()
@@ -306,6 +320,8 @@ fun TelegramChatContent(
     var highlightedMessageId by remember { mutableStateOf<Long?>(null) }
     var pendingJumpMessageId by remember { mutableStateOf<Long?>(null) }
     var lastLoadedOldestIdForJump by remember { mutableStateOf<Long?>(null) }
+    var pendingOpenDocumentFileId by remember { mutableStateOf<Int?>(null) }
+    var sawPendingDocumentDownloading by remember(pendingOpenDocumentFileId) { mutableStateOf(false) }
     val currentUiState by rememberUpdatedState(uiState)
     val currentOnLoadOlderMessages by rememberUpdatedState(onLoadOlderMessages)
 
@@ -440,6 +456,32 @@ fun TelegramChatContent(
         }
     }
 
+    LaunchedEffect(
+        pendingOpenDocumentFileId,
+        uiState.downloadedPaths,
+        uiState.downloadingFileIds,
+        uiState.messages,
+    ) {
+        val targetFileId = pendingOpenDocumentFileId ?: return@LaunchedEffect
+        val resolvedMedia = uiState.messages.asSequence()
+            .mapNotNull { it.media }
+            .firstOrNull { it.fileId == targetFileId }
+        val resolvedPath = uiState.downloadedPaths[targetFileId]?.takeIf { it.isNotBlank() }
+            ?: resolvedMedia?.localPath?.takeIf { it.isNotBlank() }
+        if (resolvedPath != null) {
+            pendingOpenDocumentFileId = null
+            openDownloadedDocument(
+                context = context,
+                filePath = resolvedPath,
+                mimeType = resolvedMedia?.mimeType,
+            )
+        } else if (targetFileId in uiState.downloadingFileIds) {
+            sawPendingDocumentDownloading = true
+        } else if (sawPendingDocumentDownloading) {
+            pendingOpenDocumentFileId = null
+        }
+    }
+
     LaunchedEffect(listState, hasInitialScrolled) {
         if (!hasInitialScrolled) return@LaunchedEffect
         snapshotFlow { listState.firstVisibleItemIndex }
@@ -475,6 +517,14 @@ fun TelegramChatContent(
                 lightboxPath.endsWith(".mp4", ignoreCase = true) ||
                 lightboxPath.endsWith(".webm", ignoreCase = true),
             onDismiss = onCloseLightbox,
+        )
+    }
+
+    val lightboxVideoPath = uiState.lightboxVideoPath
+    if (lightboxVideoPath != null) {
+        VideoLightboxDialog(
+            videoPath = lightboxVideoPath,
+            onDismiss = onCloseVideoLightbox,
         )
     }
 
@@ -776,12 +826,25 @@ fun TelegramChatContent(
                                         showSenderAvatarColumn = showSenderNameInBubbles && !message.isOutgoing,
                                         showSenderAvatar = showSenderNameInBubbles && !message.isOutgoing && !isGroupedWithPrevious,
                                         downloadedPaths = uiState.downloadedPaths,
+                                        downloadingFileIds = uiState.downloadingFileIds,
                                         isMultiSelectMode = isMultiSelectMode,
                                         isSelected = message.id in uiState.selectedMessageIds,
                                         isHighlighted = highlightedMessageId == message.id,
                                         onRequestMediaDownload = onRequestMediaDownload,
+                                        onDownloadAndOpenDocument = { fileId, _ ->
+                                            pendingOpenDocumentFileId = fileId
+                                            onRequestMediaDownload(fileId)
+                                        },
+                                        onOpenDocument = { filePath, mimeType ->
+                                            openDownloadedDocument(
+                                                context = context,
+                                                filePath = filePath,
+                                                mimeType = mimeType,
+                                            )
+                                        },
                                         onOpenLightbox = onOpenLightbox,
                                         onOpenAnimationLightbox = onOpenAnimationLightbox,
+                                        onPlayVideo = onPlayVideo,
                                         onOpenMessageActions = onOpenMessageActions,
                                         onDoubleTapMessage = onDoubleTapMessage,
                                         onEnterSelectionMode = onEnterSelectionMode,
@@ -1087,12 +1150,16 @@ private fun TelegramMessageBubble(
     showSenderAvatarColumn: Boolean,
     showSenderAvatar: Boolean,
     downloadedPaths: Map<Int, String>,
+    downloadingFileIds: Set<Int> = emptySet(),
     isMultiSelectMode: Boolean,
     isSelected: Boolean,
     isHighlighted: Boolean = false,
     onRequestMediaDownload: (Int) -> Unit,
+    onDownloadAndOpenDocument: (Int, String?) -> Unit = { fileId, _ -> onRequestMediaDownload(fileId) },
+    onOpenDocument: (String, String?) -> Unit = { _, _ -> },
     onOpenLightbox: (String) -> Unit,
     onOpenAnimationLightbox: (String) -> Unit,
+    onPlayVideo: (TelegramMediaInfo) -> Unit = {},
     onOpenMessageActions: (TelegramChatMessage) -> Unit,
     onDoubleTapMessage: (TelegramChatMessage) -> Unit,
     onEnterSelectionMode: (Long) -> Unit,
@@ -1352,6 +1419,156 @@ private fun TelegramMessageBubble(
                         }
                     }
 
+                    media != null && media.kind == TelegramMediaKind.VIDEO -> {
+                        val effectiveVideoPath = media.localPath?.takeIf { it.isNotBlank() }
+                            ?: downloadedPaths[media.fileId]?.takeIf { it.isNotBlank() }
+                        val effectiveThumbPath = media.thumbnailLocalPath?.takeIf { it.isNotBlank() }
+                            ?: media.thumbnailFileId?.let { downloadedPaths[it] }?.takeIf { it.isNotBlank() }
+
+                        val thumbFileId = media.thumbnailFileId
+                        if (effectiveThumbPath == null && thumbFileId != null && thumbFileId > 0) {
+                            LaunchedEffect(thumbFileId) {
+                                onRequestMediaDownload(thumbFileId)
+                            }
+                        }
+
+                        val aspectRatio = remember(media.width, media.height) {
+                            val w = media.width ?: 0
+                            val h = media.height ?: 0
+                            if (w > 0 && h > 0) (w.toFloat() / h.toFloat()).coerceIn(0.4f, 2.5f) else 16f / 9f
+                        }
+
+                        var thumbBitmap by remember(effectiveThumbPath, effectiveVideoPath) {
+                            mutableStateOf(
+                                resolveCachedVideoThumbnail(
+                                    thumbnailPath = effectiveThumbPath,
+                                    videoPath = effectiveVideoPath,
+                                ),
+                            )
+                        }
+                        LaunchedEffect(effectiveThumbPath, effectiveVideoPath) {
+                            if (thumbBitmap == null) {
+                                if (!effectiveThumbPath.isNullOrBlank()) {
+                                    thumbBitmap = LocalBitmapCache.loadDownsampledBitmap(
+                                        path = effectiveThumbPath,
+                                        maxDimensionPx = 512,
+                                    ) ?: LocalBitmapCache.loadVideoFrameBitmap(
+                                        path = effectiveThumbPath,
+                                        maxDimensionPx = 512,
+                                    )
+                                }
+                                if (thumbBitmap == null && !effectiveVideoPath.isNullOrBlank()) {
+                                    thumbBitmap = LocalBitmapCache.loadVideoFrameBitmap(
+                                        path = effectiveVideoPath,
+                                        maxDimensionPx = 512,
+                                    ) ?: LocalBitmapCache.loadDownsampledBitmap(
+                                        path = effectiveVideoPath,
+                                        maxDimensionPx = 512,
+                                    )
+                                }
+                            }
+                        }
+
+                        val isDownloadingVideo = effectiveVideoPath == null &&
+                            (media.fileId in downloadingFileIds || media.isDownloading)
+
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .heightIn(max = 260.dp)
+                                .aspectRatio(aspectRatio, matchHeightConstraintsFirst = false)
+                                .clip(RoundedCornerShape(12.dp))
+                                .clipToBounds()
+                                .background(Color.Black.copy(alpha = 0.22f))
+                                .clickable {
+                                    if (isMultiSelectMode) {
+                                        onToggleSelection(message.id)
+                                    } else {
+                                        onPlayVideo(media)
+                                    }
+                                }
+                                .testTag("media_video_${message.id}"),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            val loadedThumb = thumbBitmap
+                            if (loadedThumb != null) {
+                                Image(
+                                    bitmap = loadedThumb,
+                                    contentDescription = "Video thumbnail",
+                                    contentScale = ContentScale.Crop,
+                                    modifier = Modifier
+                                        .fillMaxSize()
+                                        .testTag("media_video_thumbnail_${message.id}"),
+                                )
+                                Box(
+                                    modifier = Modifier
+                                        .fillMaxSize()
+                                        .background(Color.Black.copy(alpha = 0.18f)),
+                                )
+                            }
+
+                            val durationLabel = media.durationSec?.takeIf { it > 0 }
+                                ?.let(::formatDuration)
+                                ?: "Video"
+                            Surface(
+                                color = Color.Black.copy(alpha = 0.58f),
+                                shape = RoundedCornerShape(6.dp),
+                                modifier = Modifier
+                                    .align(Alignment.TopStart)
+                                    .padding(6.dp)
+                                    .testTag("media_video_duration_${message.id}"),
+                            ) {
+                                Text(
+                                    text = durationLabel,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    fontWeight = FontWeight.Bold,
+                                    color = Color.White,
+                                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
+                                )
+                            }
+
+                            Box(
+                                modifier = Modifier
+                                    .size(48.dp)
+                                    .clip(CircleShape)
+                                    .background(Color.Black.copy(alpha = 0.58f))
+                                    .testTag(
+                                        if (isDownloadingVideo) {
+                                            "media_video_downloading_${message.id}"
+                                        } else {
+                                            "media_video_play_${message.id}"
+                                        },
+                                    ),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                if (isDownloadingVideo) {
+                                    CircularProgressIndicator(
+                                        color = Color.White,
+                                        strokeWidth = 2.5.dp,
+                                        modifier = Modifier.size(24.dp),
+                                    )
+                                } else {
+                                    Icon(
+                                        imageVector = Icons.Rounded.PlayArrow,
+                                        contentDescription = "Play video",
+                                        tint = Color.White,
+                                        modifier = Modifier.size(28.dp),
+                                    )
+                                }
+                            }
+                        }
+
+                        val caption = message.text.trim()
+                        val isBracketedLabel = caption.startsWith("[") && caption.endsWith("]")
+                        if (caption.isNotEmpty() && !isBracketedLabel) {
+                            LinkifiedMessageText(
+                                text = caption,
+                                color = contentColor,
+                                style = messageBodyStyle,
+                            )
+                        }
+                    }
+
                     media != null && media.kind == TelegramMediaKind.ANIMATION -> {
                         val effectiveAnimPath = media.localPath?.takeIf { it.isNotBlank() }
                             ?: downloadedPaths[media.fileId]
@@ -1382,6 +1599,7 @@ private fun TelegramMessageBubble(
                                 .heightIn(max = 260.dp)
                                 .aspectRatio(aspectRatio, matchHeightConstraintsFirst = false)
                                 .clip(RoundedCornerShape(12.dp))
+                                .clipToBounds()
                                 .background(contentColor.copy(alpha = 0.08f))
                                 .then(
                                     if (effectiveAnimPath != null) {
@@ -1409,6 +1627,7 @@ private fun TelegramMessageBubble(
                                 LoopingGifVideoView(
                                     filePath = effectiveAnimPath,
                                     thumbnailPath = effectiveThumbPath,
+                                    cornerRadiusDp = 12.dp,
                                     modifier = Modifier.fillMaxSize(),
                                 )
                             } else {
@@ -1526,6 +1745,7 @@ private fun TelegramMessageBubble(
                             modifier = Modifier
                                 .size(width = stickerWidth, height = stickerHeight)
                                 .clip(RoundedCornerShape(12.dp))
+                                .clipToBounds()
                                 .then(
                                     if (lightboxTargetPath != null) {
                                         Modifier.clickable {
@@ -1550,6 +1770,7 @@ private fun TelegramMessageBubble(
                                         filePath = effectiveLocalPath,
                                         thumbnailPath = effectiveThumbPath,
                                         contentScale = ContentScale.Fit,
+                                        cornerRadiusDp = 12.dp,
                                         modifier = Modifier
                                             .fillMaxSize()
                                             .testTag("media_sticker_video_${message.id}"),
@@ -1622,6 +1843,115 @@ private fun TelegramMessageBubble(
                                 .padding(horizontal = 4.dp, vertical = 2.dp)
                                 .testTag("animated_emoji_fallback_${message.id}"),
                         )
+                    }
+
+                    media != null && media.kind == TelegramMediaKind.DOCUMENT -> {
+                        val effectiveLocalPath = media.localPath?.takeIf { it.isNotBlank() }
+                            ?: downloadedPaths[media.fileId]?.takeIf { it.isNotBlank() }
+                        val isDownloading = media.isDownloading || media.fileId in downloadingFileIds
+                        val displayName = media.fileName?.trim()?.takeIf { it.isNotEmpty() } ?: "Document"
+                        val subtitleText = formatDocumentSubtitle(
+                            fileSizeBytes = media.fileSizeBytes,
+                            fileName = media.fileName,
+                            mimeType = media.mimeType,
+                        )
+
+                        Surface(
+                            color = contentColor.copy(alpha = 0.10f),
+                            contentColor = contentColor,
+                            shape = RoundedCornerShape(12.dp),
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(12.dp))
+                                .clickable {
+                                    if (isMultiSelectMode) {
+                                        onToggleSelection(message.id)
+                                    } else if (effectiveLocalPath != null) {
+                                        onOpenDocument(effectiveLocalPath, media.mimeType)
+                                    } else if (media.fileId > 0) {
+                                        onDownloadAndOpenDocument(media.fileId, media.mimeType)
+                                    }
+                                }
+                                .testTag("media_card_${message.id}"),
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(40.dp)
+                                        .clip(CircleShape)
+                                        .background(MaterialTheme.colorScheme.primary)
+                                        .testTag("document_action_button_${message.id}"),
+                                    contentAlignment = Alignment.Center,
+                                ) {
+                                    when {
+                                        isDownloading -> {
+                                            CircularProgressIndicator(
+                                                color = MaterialTheme.colorScheme.onPrimary,
+                                                strokeWidth = 2.dp,
+                                                modifier = Modifier
+                                                    .size(20.dp)
+                                                    .testTag("document_downloading_${message.id}"),
+                                            )
+                                        }
+                                        effectiveLocalPath != null -> {
+                                            Icon(
+                                                imageVector = DocumentDescriptionIcon,
+                                                contentDescription = "Open document",
+                                                tint = MaterialTheme.colorScheme.onPrimary,
+                                                modifier = Modifier
+                                                    .size(22.dp)
+                                                    .testTag("document_open_icon_${message.id}"),
+                                            )
+                                        }
+                                        else -> {
+                                            Icon(
+                                                imageVector = DocumentDownloadIcon,
+                                                contentDescription = "Download document",
+                                                tint = MaterialTheme.colorScheme.onPrimary,
+                                                modifier = Modifier
+                                                    .size(22.dp)
+                                                    .testTag("document_download_icon_${message.id}"),
+                                            )
+                                        }
+                                    }
+                                }
+
+                                Column(
+                                    modifier = Modifier.weight(1f, fill = false),
+                                    verticalArrangement = Arrangement.spacedBy(2.dp),
+                                ) {
+                                    Text(
+                                        text = displayName,
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        fontWeight = FontWeight.SemiBold,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                        modifier = Modifier.testTag("document_filename_${message.id}"),
+                                    )
+                                    Text(
+                                        text = subtitleText,
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = contentColor.copy(alpha = 0.78f),
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                        modifier = Modifier.testTag("document_meta_${message.id}"),
+                                    )
+                                }
+                            }
+                        }
+
+                        val caption = message.text.trim()
+                        val isBracketedLabel = caption.startsWith("[") && caption.endsWith("]")
+                        if (caption.isNotEmpty() && !isBracketedLabel) {
+                            LinkifiedMessageText(
+                                text = caption,
+                                color = contentColor,
+                                style = messageBodyStyle,
+                            )
+                        }
                     }
 
                     media != null && media.kind != TelegramMediaKind.NONE -> {
@@ -1760,6 +2090,7 @@ private fun TelegramMessageBubble(
                                     ReactionPill(
                                         message = message,
                                         reaction = reaction,
+                                        downloadedPaths = downloadedPaths,
                                         onToggleReaction = onToggleReaction,
                                         onInspectReaction = onInspectReaction,
                                     )
@@ -1779,6 +2110,7 @@ private fun TelegramMessageBubble(
                                     ReactionPill(
                                         message = message,
                                         reaction = message.reactions.first(),
+                                        downloadedPaths = downloadedPaths,
                                         onToggleReaction = onToggleReaction,
                                         onInspectReaction = onInspectReaction,
                                     )
@@ -1800,6 +2132,7 @@ private fun TelegramMessageBubble(
                                         ReactionPill(
                                             message = message,
                                             reaction = reaction,
+                                            downloadedPaths = downloadedPaths,
                                             onToggleReaction = onToggleReaction,
                                             onInspectReaction = onInspectReaction,
                                         )
@@ -1960,6 +2293,7 @@ private fun PhotoLightboxDialog(
                     filePath = photoPath,
                     thumbnailPath = null,
                     contentScale = ContentScale.Fit,
+                    cornerRadiusDp = 0.dp,
                     modifier = Modifier
                         .fillMaxSize()
                         .testTag("lightbox_animation"),
@@ -2430,6 +2764,7 @@ private fun TelegramMessageMeta(
 private fun ReactionPill(
     message: TelegramChatMessage,
     reaction: TelegramReactionCount,
+    downloadedPaths: Map<Int, String> = emptyMap(),
     onToggleReaction: (TelegramChatMessage, String) -> Unit,
     onInspectReaction: (TelegramChatMessage, String) -> Unit,
 ) {
@@ -2448,7 +2783,10 @@ private fun ReactionPill(
     } else {
         BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
     }
-    val showAvatarStack = reaction.recentReactorAvatarPaths.isNotEmpty() && reaction.count <= 3
+    val reactorsToRender = reaction.recentReactors.take(3)
+    val hasRecentReactors = reactorsToRender.isNotEmpty()
+    val hasLegacyPaths = reaction.recentReactorAvatarPaths.isNotEmpty()
+    val showAvatarStack = reaction.count <= 3 && (hasRecentReactors || hasLegacyPaths)
     Surface(
         color = chipContainer,
         contentColor = chipContent,
@@ -2477,13 +2815,32 @@ private fun ReactionPill(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy((-6).dp),
                 ) {
-                    reaction.recentReactorAvatarPaths.take(3).forEachIndexed { index, path ->
-                        ReactionMiniAvatar(
-                            path = path,
-                            pillBackgroundColor = chipContainer,
-                            fallbackColor = chipContent.copy(alpha = 0.22f),
-                            modifier = Modifier.testTag("reaction_avatar_${message.id}_${reaction.emoji}_$index"),
-                        )
+                    if (hasRecentReactors) {
+                        reactorsToRender.forEachIndexed { index, sender ->
+                            val resolvedPath = sender.avatarLocalPath?.takeIf { it.isNotBlank() }
+                                ?: sender.avatarFileId?.let { downloadedPaths[it] }?.takeIf { it.isNotBlank() }
+                            ConversationAvatar(
+                                title = sender.displayName,
+                                source = null,
+                                avatarLocalPath = resolvedPath,
+                                size = 18.dp,
+                                modifier = Modifier
+                                    .border(1.dp, chipContainer, CircleShape)
+                                    .testTag("reaction_avatar_${message.id}_${reaction.emoji}_$index"),
+                            )
+                        }
+                    } else {
+                        reaction.recentReactorAvatarPaths.take(3).forEachIndexed { index, path ->
+                            ConversationAvatar(
+                                title = "",
+                                source = null,
+                                avatarLocalPath = path.takeIf { it.isNotBlank() },
+                                size = 18.dp,
+                                modifier = Modifier
+                                    .border(1.dp, chipContainer, CircleShape)
+                                    .testTag("reaction_avatar_${message.id}_${reaction.emoji}_$index"),
+                            )
+                        }
                     }
                 }
             } else {
@@ -2493,46 +2850,6 @@ private fun ReactionPill(
                     fontWeight = if (reaction.isChosen) FontWeight.SemiBold else FontWeight.Normal,
                 )
             }
-        }
-    }
-}
-
-@Composable
-private fun ReactionMiniAvatar(
-    path: String,
-    pillBackgroundColor: Color,
-    fallbackColor: Color,
-    modifier: Modifier = Modifier,
-) {
-    var avatarBitmap by remember(path) {
-        mutableStateOf<ImageBitmap?>(
-            if (path.isNotBlank()) LocalBitmapCache.getCached(path, 256) else null,
-        )
-    }
-    LaunchedEffect(path) {
-        if (path.isNotBlank() && avatarBitmap == null) {
-            avatarBitmap = LocalBitmapCache.loadDownsampledBitmap(
-                path = path,
-                maxDimensionPx = 256,
-            )
-        }
-    }
-
-    Box(
-        modifier = modifier
-            .size(18.dp)
-            .border(1.dp, pillBackgroundColor, CircleShape)
-            .clip(CircleShape)
-            .background(fallbackColor),
-    ) {
-        val loadedBitmap = avatarBitmap
-        if (loadedBitmap != null) {
-            Image(
-                bitmap = loadedBitmap,
-                contentDescription = null,
-                contentScale = ContentScale.Crop,
-                modifier = Modifier.fillMaxSize(),
-            )
         }
     }
 }
@@ -2713,6 +3030,23 @@ private fun formatRichMediaLabel(media: TelegramMediaInfo): String {
         TelegramMediaKind.PHOTO -> "Photo"
         TelegramMediaKind.NONE -> "Media"
     }
+}
+
+private fun resolveCachedVideoThumbnail(
+    thumbnailPath: String?,
+    videoPath: String?,
+): ImageBitmap? {
+    if (!thumbnailPath.isNullOrBlank()) {
+        LocalBitmapCache.getCached(thumbnailPath, 512)?.let { return it }
+        LocalBitmapCache.getCached(LocalBitmapCache.videoFrameCacheKey(thumbnailPath), 512)
+            ?.let { return it }
+    }
+    if (!videoPath.isNullOrBlank()) {
+        LocalBitmapCache.getCached(LocalBitmapCache.videoFrameCacheKey(videoPath), 512)
+            ?.let { return it }
+        LocalBitmapCache.getCached(videoPath, 512)?.let { return it }
+    }
+    return null
 }
 
 private fun formatDuration(durationSec: Int): String {
@@ -3018,13 +3352,14 @@ private fun InlineMediaResultCard(
             .clickable(onClick = onClick)
             .testTag("inline_result_${result.id}"),
     ) {
-        Box(modifier = Modifier.fillMaxSize()) {
+        Box(modifier = Modifier.fillMaxSize().clipToBounds()) {
             val loaded = thumbBitmap
             when {
                 videoPreviewPath != null -> {
                     LoopingGifVideoView(
                         filePath = videoPreviewPath,
                         thumbnailPath = staticThumbPath,
+                        cornerRadiusDp = 10.dp,
                         modifier = Modifier
                             .fillMaxSize()
                             .testTag("inline_gif_preview_${result.id}"),
@@ -3161,4 +3496,89 @@ private fun InlineArticleResultRow(
             }
         }
     }
+}
+
+private val DocumentDownloadIcon: ImageVector by lazy {
+    ImageVector.Builder(
+        name = "DocumentDownload",
+        defaultWidth = 24.dp,
+        defaultHeight = 24.dp,
+        viewportWidth = 24f,
+        viewportHeight = 24f,
+    ).apply {
+        path(fill = SolidColor(Color.Black)) {
+            moveTo(16.59f, 9.0f)
+            horizontalLineTo(15.0f)
+            verticalLineTo(4.0f)
+            curveToRelative(0.0f, -0.55f, -0.45f, -1.0f, -1.0f, -1.0f)
+            horizontalLineToRelative(-4.0f)
+            curveToRelative(-0.55f, 0.0f, -1.0f, 0.45f, -1.0f, 1.0f)
+            verticalLineToRelative(5.0f)
+            horizontalLineTo(7.41f)
+            curveToRelative(-0.89f, 0.0f, -1.34f, 1.08f, -0.71f, 1.71f)
+            lineToRelative(4.59f, 4.59f)
+            curveToRelative(0.39f, 0.39f, 1.02f, 0.39f, 1.41f, 0.0f)
+            lineToRelative(4.59f, -4.59f)
+            curveToRelative(0.63f, -0.63f, 0.19f, -1.71f, -0.7f, -1.71f)
+            close()
+            moveTo(5.0f, 19.0f)
+            curveToRelative(0.0f, 0.55f, 0.45f, 1.0f, 1.0f, 1.0f)
+            horizontalLineToRelative(12.0f)
+            curveToRelative(0.55f, 0.0f, 1.0f, -0.45f, 1.0f, -1.0f)
+            reflectiveCurveToRelative(-0.45f, -1.0f, -1.0f, -1.0f)
+            horizontalLineTo(6.0f)
+            curveToRelative(-0.55f, 0.0f, -1.0f, 0.45f, -1.0f, 1.0f)
+            close()
+        }
+    }.build()
+}
+
+private val DocumentDescriptionIcon: ImageVector by lazy {
+    ImageVector.Builder(
+        name = "DocumentDescription",
+        defaultWidth = 24.dp,
+        defaultHeight = 24.dp,
+        viewportWidth = 24f,
+        viewportHeight = 24f,
+    ).apply {
+        path(
+            fill = SolidColor(Color.Black),
+            pathFillType = PathFillType.EvenOdd,
+        ) {
+            moveTo(14.17f, 2.0f)
+            horizontalLineTo(6.0f)
+            curveToRelative(-1.1f, 0.0f, -2.0f, 0.9f, -2.0f, 2.0f)
+            verticalLineToRelative(16.0f)
+            curveToRelative(0.0f, 1.1f, 0.9f, 2.0f, 2.0f, 2.0f)
+            horizontalLineToRelative(12.0f)
+            curveToRelative(1.1f, 0.0f, 2.0f, -0.9f, 2.0f, -2.0f)
+            verticalLineTo(7.83f)
+            curveToRelative(0.0f, -0.53f, -0.21f, -1.04f, -0.59f, -1.41f)
+            lineToRelative(-3.83f, -3.83f)
+            curveTo(15.21f, 2.21f, 14.7f, 2.0f, 14.17f, 2.0f)
+            close()
+            moveTo(9.0f, 16.0f)
+            horizontalLineToRelative(6.0f)
+            curveToRelative(0.55f, 0.0f, 1.0f, 0.45f, 1.0f, 1.0f)
+            reflectiveCurveToRelative(-0.45f, 1.0f, -1.0f, 1.0f)
+            horizontalLineTo(9.0f)
+            curveToRelative(-0.55f, 0.0f, -1.0f, -0.45f, -1.0f, -1.0f)
+            reflectiveCurveToRelative(0.45f, -1.0f, 1.0f, -1.0f)
+            close()
+            moveTo(9.0f, 12.0f)
+            horizontalLineToRelative(6.0f)
+            curveToRelative(0.55f, 0.0f, 1.0f, 0.45f, 1.0f, 1.0f)
+            reflectiveCurveToRelative(-0.45f, 1.0f, -1.0f, 1.0f)
+            horizontalLineTo(9.0f)
+            curveToRelative(-0.55f, 0.0f, -1.0f, -0.45f, -1.0f, -1.0f)
+            reflectiveCurveToRelative(0.45f, -1.0f, 1.0f, -1.0f)
+            close()
+            moveTo(13.0f, 8.0f)
+            verticalLineTo(3.5f)
+            lineTo(18.5f, 9.0f)
+            horizontalLineTo(14.0f)
+            curveToRelative(-0.55f, 0.0f, -1.0f, -0.45f, -1.0f, -1.0f)
+            close()
+        }
+    }.build()
 }
