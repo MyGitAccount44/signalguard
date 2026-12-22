@@ -895,6 +895,17 @@ fun TelegramChatContent(
                                     previousMessage != null &&
                                     isSameTelegramSender(previousMessage, message)
 
+                                val nextMessage = if (index < uiState.messages.lastIndex) uiState.messages[index + 1] else null
+                                val nextDate = if (nextMessage != null && nextMessage.timestampEpochMs > 0L) {
+                                    Instant.ofEpochMilli(nextMessage.timestampEpochMs).atZone(zoneId).toLocalDate()
+                                } else {
+                                    null
+                                }
+                                val nextStartsDateDivider = nextDate != null && nextDate != currentDate
+                                val isGroupedWithNext = !nextStartsDateDivider &&
+                                    nextMessage != null &&
+                                    isSameTelegramSender(message, nextMessage)
+
                                 Column(modifier = Modifier.fillMaxWidth()) {
                                     if (showDateDivider) {
                                         ChatDateDivider(
@@ -907,7 +918,7 @@ fun TelegramChatContent(
                                         lastReadOutboxMessageId = uiState.lastReadOutboxMessageId,
                                         showSenderName = showSenderNameInBubbles && !isGroupedWithPrevious,
                                         showSenderAvatarColumn = showSenderNameInBubbles && !message.isOutgoing,
-                                        showSenderAvatar = showSenderNameInBubbles && !message.isOutgoing && !isGroupedWithPrevious,
+                                        showSenderAvatar = showSenderNameInBubbles && !message.isOutgoing && !isGroupedWithNext,
                                         downloadedPaths = uiState.downloadedPaths,
                                         downloadingFileIds = uiState.downloadingFileIds,
                                         isMultiSelectMode = isMultiSelectMode,
@@ -2460,7 +2471,7 @@ private fun TelegramMessageBubble(
                 ?: message.senderAvatarFileId?.let { downloadedPaths[it] }
             Row(
                 modifier = Modifier.weight(1f),
-                verticalAlignment = Alignment.Top,
+                verticalAlignment = Alignment.Bottom,
             ) {
                 if (showSenderAvatar) {
                     ConversationAvatar(

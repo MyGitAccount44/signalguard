@@ -735,9 +735,26 @@ class TelegramChatScreenTest {
                 }
             }
 
-            composeRule.onNodeWithTag("sender_avatar_1").assertIsDisplayed()
-            assertEquals(0, composeRule.onAllNodesWithTag("sender_avatar_2").fetchSemanticsNodes().size)
+            assertEquals(0, composeRule.onAllNodesWithTag("sender_avatar_1").fetchSemanticsNodes().size)
+            composeRule.onNodeWithTag("sender_avatar_2").assertIsDisplayed()
             composeRule.onNodeWithTag("sender_avatar_3").assertIsDisplayed()
+            composeRule.onAllNodesWithText("Bob Builder", useUnmergedTree = true).assertCountEquals(1)
+
+            val bubble1Bounds = composeRule
+                .onNodeWithTag("tg_bubble_1", useUnmergedTree = true)
+                .fetchSemanticsNode()
+                .boundsInRoot
+            val bubble2Bounds = composeRule
+                .onNodeWithTag("tg_bubble_2", useUnmergedTree = true)
+                .fetchSemanticsNode()
+                .boundsInRoot
+            val avatar2Bounds = composeRule
+                .onNodeWithTag("sender_avatar_2", useUnmergedTree = true)
+                .fetchSemanticsNode()
+                .boundsInRoot
+
+            assertEquals(bubble1Bounds.left, bubble2Bounds.left, 2f)
+            assertEquals(bubble2Bounds.bottom, avatar2Bounds.bottom, 2f)
 
             composeRule.waitUntil(timeoutMillis = 5_000) {
                 viewModel.uiState.value.downloadedPaths[avatarFileId] == avatarFile.absolutePath
