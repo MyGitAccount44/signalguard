@@ -46,6 +46,7 @@
 | M27: Inline Stickers (WebP/WebM/TGS) & Reaction Reactor Inspector (`v0.9.2`, `versionCode = 13`) | `milestone-27-stickers-reactors` | PR Open | Pending Lead (`374/374` tests, `0` lint errors) | Pending |
 | M28: Phase 8A — Animated Emoji, Older-Message Pagination & Real-Time Reactions/Online Status | `milestone-28-p8-engine-pagination` | PR Open | Pending Lead (`389/389` tests, `0` lint errors) | Pending |
 | M29: Phase 8B — Telegram Polish, Compact Bubbles, Auto-Scroll/Jump & Reactor Avatars (`v1.0.0`, `versionCode = 14`) | `milestone-29-p8-telegram-polish` | PR Open | Pending Lead (`403/403` tests, `0` lint errors) | Pending |
+| M30: Phase 9A — GIF Clipping Fix, Video Playback, Downloadable Documents & Reaction Sync/Avatars | `milestone-30-p9-media-reactions-docs` | In QA (Bug Found) | Blocked on `BUG-3001` (`421/422` tests, `0` lint errors) | `local/git` |
 
 ## Ticket Board
 | ID | GH Issue / PR | Milestone | Tier | Role | Summary | Status |
@@ -142,6 +143,10 @@
 | `BUG-2902` | `#306` / `PR #307` | M29 | `flash` | `dev_worker` | Fix `FakeTelegramClient` property names in `TelegramChatScreenTest` | DONE (Merged `PR #307`) |
 | `BUG-2903` | `#308` / `PR #309` | M29 | `flash` | `dev_worker` | Fix `pendingJumpMessageId` cancellation, bubble semantics, and scroll tests | DONE (Merged `PR #309`) |
 | `T-2904` | `#300` / `Pending` | M29 | `flash` | `qa_worker` | Mandatory QA & Audit (`403/403` tests, `0` lint errors, `assembleDebug`/`lintDebug` PASS, all invariants PASS) | DONE |
+| `T-3001` | `local/git` | M30 | `flash` | `dev_worker` | Fix GIF `TextureView` clipping and add inline video thumbnail & full-screen player | DONE (Merged `a10f704`) |
+| `T-3002` | `local/git` | M30 | `flash` | `dev_worker` | Add downloadable and openable document cards with `FileProvider` | DONE (Merged `dd6f334`) |
+| `T-3003` | `local/git` | M30 | `flash` | `dev_worker` | Fix reactions on older/paginated messages and multi-reactor mini avatars | DONE (Merged `1b58617`) |
+| `T-3004` | `local/git` | M30 | `flash` | `qa_worker` | Mandatory QA & Audit: `TICKETS.md`, invariant audit (all PASS) & Gradle QA (`421/422` tests — `BUG-3001` in `DocumentOpenerTest`, `0` lint errors, `assembleDebug`/`lintDebug` PASS) | FAIL (`BUG-3001`) |
 
 ## Bug Tracker (`BUG-*` synced with GitHub Issues)
 | Bug ID | GH Issue | Milestone | Found By | Summary | Status |
@@ -170,3 +175,4 @@
 | `BUG-2901` | `#304` | M29 | `qa_worker` (`T-2904`) | Smart cast impossible on delegated `previousLastTimestampMs` in `SmsThreadScreen.kt:224` and `TelegramChatScreen.kt:335`; captured local `val` | Closed (`PR #305`) |
 | `BUG-2902` | `#306` | M29 | `qa_worker` (`T-2904`) | Unresolved `reactorsByMessage` and `lastReadOutboxByChat` in `TelegramChatScreenTest.kt`; updated to `addedReactionsByMessage` and `lastReadOutboxMessageIds` | Closed (`PR #307`) |
 | `BUG-2903` | `#308` | M29 | `qa_worker` (`T-2904`) | `pendingJumpMessageId` `LaunchedEffect` self-cancellation on jump, bubble semantics, and `50`-message `refresh()` cap in scroll tests | Closed (`PR #309`) |
+| `BUG-3001` | `N/A` | M30 | `qa_worker` (`T-3004`) | `DocumentOpenerTest.openDownloadedDocumentShowsFriendlyToastWhenNoViewerInstalled` fails at `DocumentOpenerTest.kt:105` when run after `openDownloadedDocumentLaunchesActionViewWithFileProviderUriAndReadGrant` due to static `FileProvider.sCache` holding the prior test's Robolectric temp root | Open |
