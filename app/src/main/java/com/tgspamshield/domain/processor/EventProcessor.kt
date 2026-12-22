@@ -116,6 +116,7 @@ class EventProcessor(
                                     messageSnippet = snippet,
                                     allowReason = decision.reason,
                                     timestampEpochSec = event.messageEpochSec,
+                                    mediaThumbnailPath = event.mediaThumbnailPath,
                                 ),
                             )
                         } catch (e: CancellationException) {
@@ -332,6 +333,7 @@ class EventProcessor(
                         chatTitle = groupTitle,
                         isGroup = true,
                         isSupergroup = event.isSupergroup,
+                        mediaThumbnailPath = event.mediaThumbnailPath,
                     ),
                 )
             } catch (e: CancellationException) {

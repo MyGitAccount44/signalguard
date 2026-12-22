@@ -1,9 +1,12 @@
 package com.tgspamshield.ui.inbox
 
+import android.graphics.Bitmap
 import androidx.compose.ui.test.assertCountEquals
+import androidx.compose.ui.test.assertHeightIsEqualTo
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsSelected
+import androidx.compose.ui.test.assertWidthIsEqualTo
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.longClick
 import androidx.compose.ui.test.onAllNodesWithContentDescription
@@ -15,6 +18,7 @@ import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.performTextReplacement
 import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.unit.dp
 import com.tgspamshield.data.repository.InMemorySettingsRepository
 import com.tgspamshield.domain.messaging.TelegramChatKind
 import com.tgspamshield.domain.messaging.TelegramChatSummary
@@ -22,15 +26,19 @@ import com.tgspamshield.domain.model.UserProfile
 import com.tgspamshield.domain.sms.SmsThreadSummary
 import com.tgspamshield.fakes.FakeSmsStore
 import com.tgspamshield.fakes.FakeTelegramClient
+import com.tgspamshield.ui.telegram.LocalBitmapCache
 import com.tgspamshield.ui.theme.TgSpamShieldTheme
 import kotlinx.coroutines.CompletableDeferred
+import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
+import org.junit.Before
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
+import java.io.File
 
 @RunWith(RobolectricTestRunner::class)
 @Config(qualifiers = "w411dp-h891dp")
@@ -38,6 +46,30 @@ class UnifiedInboxScreenTest {
 
     @get:Rule
     val composeRule = createComposeRule()
+
+    @Before
+    fun setUp() {
+        LocalBitmapCache.clear()
+    }
+
+    @After
+    fun tearDown() {
+        LocalBitmapCache.clear()
+    }
+
+    private fun createTempPngFile(): File {
+        val file = File.createTempFile("unified_thumb_", ".png")
+        file.deleteOnExit()
+        val bitmap = Bitmap.createBitmap(16, 16, Bitmap.Config.ARGB_8888)
+        try {
+            file.outputStream().use { out ->
+                assertTrue(bitmap.compress(Bitmap.CompressFormat.PNG, 100, out))
+            }
+        } finally {
+            bitmap.recycle()
+        }
+        return file
+    }
 
     @Test
     fun rendersCombinedRowsWithSourceBadgesFiltersProperlyAndTogglesSmsSetupBanner() {
@@ -528,5 +560,97 @@ class UnifiedInboxScreenTest {
             9001L !in viewModel.uiState.value.onlineUserIds
         }
         composeRule.onAllNodesWithTag("online_indicator", useUnmergedTree = true).assertCountEquals(0)
+    }
+
+    @Test
+    fun unifiedMediaRowRendersSenderPrefix18DpThumbnailAndDownloadsMissingThumbnail() {
+        val localThumb = createTempPngFile()
+        val downloadedThumb = createTempPngFile()
+        try {
+            val remoteThumbId = 808
+            val fakeClient = FakeTelegramClient().apply {
+                downloadableFiles[remoteThumbId] = downloadedThumb.absolutePath
+                chats.addAll(
+                    listOf(
+                        TelegramChatSummary(
+                            chatId = -701L,
+                            title = "Video Crew",
+                            kind = TelegramChatKind.SUPERGROUP,
+                            lastMessageText = "Video · Demo",
+                            lastMessageEpochMs = 1_735_000_300_000L,
+                            lastMessageSenderName = "Victor",
+                            lastMessageThumbnailPath = localThumb.absolutePath,
+                            lastMessageIsMedia = true,
+                        ),
+                        TelegramChatSummary(
+                            chatId = 702L,
+                            title = "Bob TG",
+                            kind = TelegramChatKind.PRIVATE,
+                            peerUserId = 9002L,
+                            lastMessageText = "GIF",
+                            lastMessageEpochMs = 1_735_000_200_000L,
+                            lastMessageThumbnailFileId = remoteThumbId,
+                            lastMessageThumbnailPath = null,
+                            lastMessageIsMedia = true,
+                        ),
+                        TelegramChatSummary(
+                            chatId = -703L,
+                            title = "Prefixed Group",
+                            kind = TelegramChatKind.BASIC_GROUP,
+                            lastMessageText = "Victor: Standup now",
+                            lastMessageEpochMs = 1_735_000_100_000L,
+                            lastMessageSenderName = "Victor",
+                        ),
+                    ),
+                )
+            }
+            val viewModel = UnifiedInboxViewModel(
+                telegramClient = fakeClient,
+                smsStore = FakeSmsStore(),
+            )
+
+            composeRule.setContent {
+                TgSpamShieldTheme {
+                    UnifiedInboxRoute(
+                        viewModel = viewModel,
+                        onOpenTelegramChat = { _, _, _, _ -> },
+                        onOpenSmsThread = { _, _ -> },
+                    )
+                }
+            }
+
+            composeRule.waitUntil(timeoutMillis = 5_000) {
+                viewModel.uiState.value.downloadedThumbnailPaths[remoteThumbId] == downloadedThumb.absolutePath &&
+                    composeRule.onAllNodesWithTag("unified_media_thumb_tg:-701", useUnmergedTree = true)
+                        .fetchSemanticsNodes().isNotEmpty() &&
+                    composeRule.onAllNodesWithTag("unified_media_thumb_tg:702", useUnmergedTree = true)
+                        .fetchSemanticsNodes().isNotEmpty()
+            }
+
+            composeRule.onNodeWithText("Victor:", useUnmergedTree = true).assertIsDisplayed()
+            composeRule.onNodeWithText("Video · Demo", useUnmergedTree = true).assertIsDisplayed()
+            composeRule.onNodeWithTag("unified_media_thumb_tg:-701", useUnmergedTree = true)
+                .assertIsDisplayed()
+                .assertWidthIsEqualTo(18.dp)
+                .assertHeightIsEqualTo(18.dp)
+
+            composeRule.onNodeWithText("GIF", useUnmergedTree = true).assertIsDisplayed()
+            composeRule.onNodeWithTag("unified_media_thumb_tg:702", useUnmergedTree = true)
+                .assertIsDisplayed()
+                .assertWidthIsEqualTo(18.dp)
+                .assertHeightIsEqualTo(18.dp)
+
+            composeRule.onNodeWithText("Victor: Standup now", useUnmergedTree = true)
+                .assertIsDisplayed()
+            assertEquals(
+                1,
+                composeRule.onAllNodesWithText("Victor:", useUnmergedTree = true)
+                    .fetchSemanticsNodes().size,
+            )
+            assertTrue(fakeClient.downloadedFileIds.contains(remoteThumbId))
+        } finally {
+            localThumb.delete()
+            downloadedThumb.delete()
+        }
     }
 }

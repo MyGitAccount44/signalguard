@@ -4,6 +4,8 @@ sealed interface IncomingEvent {
     val chatId: Long
     val messageId: Long
     val messageEpochSec: Long
+    val mediaThumbnailPath: String?
+        get() = null
 }
 
 data class PrivateMessageEvent(
@@ -15,6 +17,7 @@ data class PrivateMessageEvent(
     val messageText: String,
     val hasReadOutboxHistory: Boolean = false,
     val isMuted: Boolean = false,
+    override val mediaThumbnailPath: String? = null,
 ) : IncomingEvent
 
 data class GroupAddEvent(
@@ -37,4 +40,5 @@ data class GroupMessageEvent(
     val isMuted: Boolean = false,
     val isSupergroup: Boolean = false,
     val senderName: String? = null,
+    override val mediaThumbnailPath: String? = null,
 ) : IncomingEvent

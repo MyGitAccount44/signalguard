@@ -11,6 +11,7 @@ data class AllowedMessageNotification(
     val chatTitle: String? = null,
     val isGroup: Boolean = false,
     val isSupergroup: Boolean = false,
+    val mediaThumbnailPath: String? = null,
 )
 
 interface AllowedMessageNotifier {

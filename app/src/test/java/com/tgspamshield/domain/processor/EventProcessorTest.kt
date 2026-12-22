@@ -1013,4 +1013,34 @@ class EventProcessorTest {
         assertEquals(1, notifier.notifications.size)
         assertEquals(-100306L, notifier.notifications.single().chatId)
     }
+
+    @Test
+    fun forwardsMediaThumbnailPathToAllowedMessageNotifierForDmAndGroupMessages() = runTest {
+        val notifier = RecordingAllowedMessageNotifier()
+        val h = TestHarness(
+            testScope = this,
+            initialSettings = ShieldSettings(
+                protectionEnabled = true,
+                activatedAtEpochSec = activatedAt,
+                notifyAllowedDms = true,
+            ),
+            allowedMessageNotifier = notifier,
+        )
+        h.client.users[5002L] = UserProfile(id = 5002L, firstName = "Alice", isContact = true)
+
+        h.processor.process(
+            dm(senderId = 5002L, chatId = 5002L, messageId = 10L, text = "📷 Photo · Lunch")
+                .copy(mediaThumbnailPath = "/cache/dm_thumb.jpg"),
+        )
+        h.processor.process(
+            groupMsg(chatId = -100500L, senderUserId = 5002L, text = "🎬 GIF")
+                .copy(mediaThumbnailPath = "/cache/group_thumb.jpg"),
+        )
+
+        assertEquals(2, notifier.notifications.size)
+        assertEquals("📷 Photo · Lunch", notifier.notifications[0].messageSnippet)
+        assertEquals("/cache/dm_thumb.jpg", notifier.notifications[0].mediaThumbnailPath)
+        assertEquals("🎬 GIF", notifier.notifications[1].messageSnippet)
+        assertEquals("/cache/group_thumb.jpg", notifier.notifications[1].mediaThumbnailPath)
+    }
 }
