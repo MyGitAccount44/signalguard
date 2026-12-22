@@ -10,6 +10,7 @@ import com.tgspamshield.domain.messaging.TelegramChatKind
 import com.tgspamshield.domain.messaging.TelegramMediaKind
 import com.tgspamshield.domain.messaging.TelegramMessageReactor
 import com.tgspamshield.domain.messaging.TelegramReactionCount
+import com.tgspamshield.domain.messaging.TelegramReactionSender
 import com.tgspamshield.domain.messaging.TelegramReactionUpdate
 import com.tgspamshield.domain.messaging.TelegramReplyPreview
 import com.tgspamshield.domain.messaging.TelegramStickerFormat
@@ -3946,6 +3947,29 @@ class TdLibClientImplTest {
         assertTrue(initialReaction.isChosen)
         assertEquals(listOf(301L, 302L, 303L), initialReaction.recentReactorUserIds)
         assertEquals(listOf("/cache/alice.jpg", "/cache/carol.jpg"), initialReaction.recentReactorAvatarPaths)
+        assertEquals(
+            listOf(
+                TelegramReactionSender(
+                    userId = 301L,
+                    displayName = "Alice",
+                    avatarLocalPath = "/cache/alice.jpg",
+                    avatarFileId = 801,
+                ),
+                TelegramReactionSender(
+                    userId = 302L,
+                    displayName = "Bob",
+                    avatarLocalPath = null,
+                    avatarFileId = 802,
+                ),
+                TelegramReactionSender(
+                    userId = 303L,
+                    displayName = "Carol",
+                    avatarLocalPath = "/cache/carol.jpg",
+                    avatarFileId = 803,
+                ),
+            ),
+            initialReaction.recentReactors,
+        )
 
         advanceUntilIdle()
 
@@ -3956,6 +3980,29 @@ class TdLibClientImplTest {
         assertEquals(
             listOf("/cache/alice.jpg", "/cache/bob_downloaded.jpg", "/cache/carol.jpg"),
             refreshedReaction.recentReactorAvatarPaths,
+        )
+        assertEquals(
+            listOf(
+                TelegramReactionSender(
+                    userId = 301L,
+                    displayName = "Alice",
+                    avatarLocalPath = "/cache/alice.jpg",
+                    avatarFileId = 801,
+                ),
+                TelegramReactionSender(
+                    userId = 302L,
+                    displayName = "Bob",
+                    avatarLocalPath = "/cache/bob_downloaded.jpg",
+                    avatarFileId = 802,
+                ),
+                TelegramReactionSender(
+                    userId = 303L,
+                    displayName = "Carol",
+                    avatarLocalPath = "/cache/carol.jpg",
+                    avatarFileId = 803,
+                ),
+            ),
+            refreshedReaction.recentReactors,
         )
 
         collectJob.cancel()
@@ -4029,6 +4076,20 @@ class TdLibClientImplTest {
                     isChosen = false,
                     recentReactorAvatarPaths = listOf("/cache/alice.jpg", "/cache/bob.jpg"),
                     recentReactorUserIds = listOf(301L, 302L),
+                    recentReactors = listOf(
+                        TelegramReactionSender(
+                            userId = 301L,
+                            displayName = "Alice",
+                            avatarLocalPath = "/cache/alice.jpg",
+                            avatarFileId = 801,
+                        ),
+                        TelegramReactionSender(
+                            userId = 302L,
+                            displayName = "Bob",
+                            avatarLocalPath = "/cache/bob.jpg",
+                            avatarFileId = 802,
+                        ),
+                    ),
                 ),
                 TelegramReactionCount(
                     emoji = "✨",
@@ -4036,6 +4097,14 @@ class TdLibClientImplTest {
                     isChosen = true,
                     recentReactorAvatarPaths = listOf("/cache/alice.jpg"),
                     recentReactorUserIds = listOf(301L),
+                    recentReactors = listOf(
+                        TelegramReactionSender(
+                            userId = 301L,
+                            displayName = "Alice",
+                            avatarLocalPath = "/cache/alice.jpg",
+                            avatarFileId = 801,
+                        ),
+                    ),
                 ),
             ),
             updates[0].reactions,
@@ -4054,6 +4123,131 @@ class TdLibClientImplTest {
         assertEquals(2, updates.size)
         assertEquals(emptyList<TelegramReactionCount>(), updates[1].reactions)
         collectJob.cancel()
+    }
+
+    @Test
+    fun getChatMessagesRefreshesOlderPaginatedReactionsViaGetMessagesAndPreservesLiveInteractionInfoAndUnresolvedReactors() = runTest {
+        val fakeRaw = FakeTdRawClient()
+        val alice = tdUser(id = 301L, firstName = "Alice", lastName = "Smith").apply {
+            profilePhoto = TdApi.ProfilePhoto().apply {
+                small = tdFile(id = 801, localPath = "/cache/alice.jpg", isDownloadingCompleted = true)
+            }
+        }
+        val bob = tdUser(id = 302L, firstName = "Bob") // No profile photo at all
+        val client = createClient(fakeRaw = fakeRaw)
+        bringClientToReady(client = client, fakeRaw = fakeRaw, contacts = listOf(alice))
+
+        fakeRaw.registerHandler<TdApi.GetUser> { query ->
+            when (query.userId) {
+                302L -> bob
+                else -> TdApi.Error(404, "User not found")
+            }
+        }
+
+        val chatId = -100710L
+        fakeRaw.pushUpdate(
+            TdApi.UpdateNewChat(
+                tdChat(id = chatId, type = TdApi.ChatTypeSupergroup(710L, false), title = "History"),
+            ),
+        )
+
+        // Stale cached older messages returned by GetChatHistory with null interactionInfo
+        val staleOlder10 = tdMessage(id = 10L, chatId = chatId, senderUserId = 301L, date = 1_700_000_100)
+        val staleOlder20 = tdMessage(id = 20L, chatId = chatId, senderUserId = 301L, date = 1_700_000_200)
+        // Fresh server message returned by GetMessages for msg 20 (with 2 reactors, one without photo and one uncached user 399)
+        val freshOlder20 = tdMessage(id = 20L, chatId = chatId, senderUserId = 301L, date = 1_700_000_200).apply {
+            interactionInfo = TdApi.MessageInteractionInfo().apply {
+                reactions = TdApi.MessageReactions().apply {
+                    reactions = arrayOf(
+                        TdApi.MessageReaction().apply {
+                            type = TdApi.ReactionTypeEmoji("🤣")
+                            totalCount = 2
+                            isChosen = false
+                            recentSenderIds = arrayOf(
+                                TdApi.MessageSenderUser(301L),
+                                TdApi.MessageSenderUser(302L),
+                            )
+                        },
+                        TdApi.MessageReaction().apply {
+                            type = TdApi.ReactionTypeEmoji("👍")
+                            totalCount = 1
+                            isChosen = false
+                            recentSenderIds = arrayOf(TdApi.MessageSenderUser(399L))
+                        },
+                    )
+                }
+            }
+        }
+
+        // Live UpdateMessageInteractionInfo arrives for older msg 10 BEFORE pagination loads it
+        fakeRaw.pushUpdate(
+            TdApi.UpdateMessageInteractionInfo(
+                /* chatId = */ chatId,
+                /* messageId = */ 10L,
+                /* interactionInfo = */ TdApi.MessageInteractionInfo().apply {
+                    reactions = TdApi.MessageReactions().apply {
+                        reactions = arrayOf(
+                            TdApi.MessageReaction().apply {
+                                type = TdApi.ReactionTypeEmoji("🎉")
+                                totalCount = 2
+                                isChosen = true
+                                recentSenderIds = arrayOf(
+                                    TdApi.MessageSenderUser(301L),
+                                    TdApi.MessageSenderUser(302L),
+                                )
+                            },
+                        )
+                    }
+                },
+            ),
+        )
+        advanceUntilIdle()
+
+        fakeRaw.registerHandler<TdApi.GetChatHistory> { query ->
+            when (query.fromMessageId) {
+                50L -> TdApi.Messages(2, arrayOf(staleOlder20, staleOlder10))
+                else -> TdApi.Messages(0, emptyArray())
+            }
+        }
+        fakeRaw.registerHandler<TdApi.GetMessages> { query ->
+            assertEquals(chatId, query.chatId)
+            // Returns fresh info for 20L, null interactionInfo for 10L (simulating local cache fallback)
+            TdApi.Messages(2, arrayOf(freshOlder20, staleOlder10))
+        }
+
+        val paginated = client.getChatMessages(chatId = chatId, limit = 10, fromMessageId = 50L)
+        assertEquals(listOf(10L, 20L), paginated.map { it.id })
+
+        // Msg 10 kept its live UpdateMessageInteractionInfo reaction even though GetChatHistory/GetMessages returned null
+        val msg10 = paginated[0]
+        assertEquals(1, msg10.reactions.size)
+        assertEquals("🎉", msg10.reactions[0].emoji)
+        assertEquals(2, msg10.reactions[0].count)
+        assertEquals(
+            listOf(
+                TelegramReactionSender(301L, "Alice Smith", "/cache/alice.jpg", 801),
+                TelegramReactionSender(302L, "Bob", null, null),
+            ),
+            msg10.reactions[0].recentReactors,
+        )
+
+        // Msg 20 got refreshed via GetMessages and kept both reactors (even Bob without photo and uncached 399L)
+        val msg20 = paginated[1]
+        assertEquals(2, msg20.reactions.size)
+        assertEquals("🤣", msg20.reactions[0].emoji)
+        assertEquals(2, msg20.reactions[0].count)
+        assertEquals(
+            listOf(
+                TelegramReactionSender(301L, "Alice Smith", "/cache/alice.jpg", 801),
+                TelegramReactionSender(302L, "Bob", null, null),
+            ),
+            msg20.reactions[0].recentReactors,
+        )
+        assertEquals("👍", msg20.reactions[1].emoji)
+        assertEquals(
+            listOf(TelegramReactionSender(399L, "User 399", null, null)),
+            msg20.reactions[1].recentReactors,
+        )
     }
 
     @Test

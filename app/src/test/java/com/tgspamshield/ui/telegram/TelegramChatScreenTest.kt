@@ -36,6 +36,7 @@ import com.tgspamshield.domain.messaging.TelegramMediaInfo
 import com.tgspamshield.domain.messaging.TelegramMediaKind
 import com.tgspamshield.domain.messaging.TelegramMessageReactor
 import com.tgspamshield.domain.messaging.TelegramReactionCount
+import com.tgspamshield.domain.messaging.TelegramReactionSender
 import com.tgspamshield.domain.messaging.TelegramReactionUpdate
 import com.tgspamshield.domain.messaging.TelegramReplyPreview
 import com.tgspamshield.domain.messaging.TelegramStickerFormat
@@ -74,11 +75,21 @@ class TelegramChatScreenTest {
     @Before
     fun setUp() {
         LocalBitmapCache.clear()
+        clearFileProviderCache()
     }
 
     @After
     fun tearDown() {
         LocalBitmapCache.clear()
+        clearFileProviderCache()
+    }
+
+    private fun clearFileProviderCache() {
+        runCatching {
+            val field = androidx.core.content.FileProvider::class.java.getDeclaredField("sCache")
+            field.isAccessible = true
+            (field.get(null) as? MutableMap<*, *>)?.clear()
+        }
     }
 
     private fun createTempPngFile(): File {
@@ -4529,5 +4540,242 @@ class TelegramChatScreenTest {
         composeRule.onNodeWithText("0:25", useUnmergedTree = true).assertIsDisplayed()
         composeRule.onNodeWithTag("media_video_downloading_1", useUnmergedTree = true).assertIsDisplayed()
         composeRule.onAllNodesWithTag("media_video_play_1", useUnmergedTree = true).assertCountEquals(0)
+    }
+
+    @Test
+    fun reactionPillWithTwoReactorsAlwaysRendersTwoMiniAvatarsEvenWhenOneHasNoPhotoOrIsDownloading() {
+        val avatar1 = createTempPngFile()
+        val avatar2 = createTempPngFile()
+        try {
+            val chatId = -100750L
+            val msg1Id = 10L
+            val msg2Id = 11L
+            val gate = CompletableDeferred<Unit>()
+            val fakeClient = FakeTelegramClient().apply {
+                downloadFileGate = gate
+                downloadableFiles[802] = avatar2.absolutePath
+                messagesByChat[chatId] = mutableListOf(
+                    TelegramChatMessage(
+                        id = msg1Id,
+                        chatId = chatId,
+                        senderName = "Alice TG",
+                        senderUserId = 201L,
+                        text = "Funny meme",
+                        timestampEpochMs = 1_735_000_100_000L,
+                        isOutgoing = false,
+                        reactions = listOf(
+                            TelegramReactionCount(
+                                emoji = "🤣",
+                                count = 2,
+                                isChosen = false,
+                                recentReactorAvatarPaths = listOf(avatar1.absolutePath),
+                                recentReactorUserIds = listOf(201L, 202L),
+                                recentReactors = listOf(
+                                    TelegramReactionSender(
+                                        userId = 201L,
+                                        displayName = "Alice TG",
+                                        avatarLocalPath = avatar1.absolutePath,
+                                        avatarFileId = 801,
+                                    ),
+                                    TelegramReactionSender(
+                                        userId = 202L,
+                                        displayName = "Bob Smith",
+                                        avatarLocalPath = null,
+                                        avatarFileId = 802,
+                                    ),
+                                ),
+                            ),
+                        ),
+                    ),
+                    TelegramChatMessage(
+                        id = msg2Id,
+                        chatId = chatId,
+                        senderName = "Elena",
+                        senderUserId = 205L,
+                        text = "No photos at all",
+                        timestampEpochMs = 1_735_000_200_000L,
+                        isOutgoing = false,
+                        reactions = listOf(
+                            TelegramReactionCount(
+                                emoji = "👍",
+                                count = 2,
+                                isChosen = true,
+                                recentReactorAvatarPaths = emptyList(),
+                                recentReactorUserIds = listOf(203L, 204L),
+                                recentReactors = listOf(
+                                    TelegramReactionSender(
+                                        userId = 203L,
+                                        displayName = "Carol",
+                                        avatarLocalPath = null,
+                                        avatarFileId = null,
+                                    ),
+                                    TelegramReactionSender(
+                                        userId = 204L,
+                                        displayName = "Dave",
+                                        avatarLocalPath = null,
+                                        avatarFileId = null,
+                                    ),
+                                ),
+                            ),
+                        ),
+                    ),
+                )
+            }
+            val viewModel = TelegramChatViewModel(
+                telegramClient = fakeClient,
+                chatId = chatId,
+                title = "Team Chat",
+                kind = TelegramChatKind.SUPERGROUP,
+                peerUserId = null,
+            )
+
+            composeRule.setContent {
+                TgSpamShieldTheme {
+                    TelegramChatRoute(
+                        viewModel = viewModel,
+                        onBack = {},
+                    )
+                }
+            }
+
+            // Message 1: 2 reactors -> BOTH mini avatars render immediately (Bob falls back to monogram "BS")
+            composeRule.onNodeWithTag("reaction_pill_${msg1Id}_🤣").assertIsDisplayed()
+            composeRule.onNodeWithTag("reaction_avatar_${msg1Id}_🤣_0", useUnmergedTree = true).assertIsDisplayed()
+            composeRule.onNodeWithTag("reaction_avatar_${msg1Id}_🤣_1", useUnmergedTree = true).assertIsDisplayed()
+            composeRule.onNodeWithText("BS", useUnmergedTree = true).assertIsDisplayed()
+            composeRule.onAllNodesWithText("🤣 2").assertCountEquals(0)
+
+            // Message 2: both reactors have no profile photo -> BOTH render monogram mini avatars ("C" and "D")
+            composeRule.onNodeWithTag("reaction_pill_${msg2Id}_👍").assertIsDisplayed()
+            composeRule.onNodeWithTag("reaction_avatar_${msg2Id}_👍_0", useUnmergedTree = true).assertIsDisplayed()
+            composeRule.onNodeWithTag("reaction_avatar_${msg2Id}_👍_1", useUnmergedTree = true).assertIsDisplayed()
+            composeRule.onNodeWithText("C", useUnmergedTree = true).assertIsDisplayed()
+            composeRule.onNodeWithText("D", useUnmergedTree = true).assertIsDisplayed()
+
+            // Complete Bob's avatar download -> downloadedPaths updates and both avatars remain rendered
+            gate.complete(Unit)
+            composeRule.waitUntil(timeoutMillis = 5_000) {
+                viewModel.uiState.value.downloadedPaths[802] == avatar2.absolutePath
+            }
+            composeRule.onNodeWithTag("reaction_avatar_${msg1Id}_🤣_0", useUnmergedTree = true).assertIsDisplayed()
+            composeRule.onNodeWithTag("reaction_avatar_${msg1Id}_🤣_1", useUnmergedTree = true).assertIsDisplayed()
+        } finally {
+            avatar1.delete()
+            avatar2.delete()
+        }
+    }
+
+    @Test
+    fun olderPaginatedMessagesRetainAndReceiveLiveReactionUpdatesAcrossPaginationAndRefresh() {
+        val chatId = -100760L
+        val fakeClient = FakeTelegramClient().apply {
+            messagesByChat[chatId] = (1L..60L).map { id ->
+                val initialReactions = if (id == 5L) {
+                    listOf(
+                        TelegramReactionCount(
+                            emoji = "🔥",
+                            count = 1,
+                            isChosen = false,
+                            recentReactorUserIds = listOf(9001L),
+                            recentReactors = listOf(TelegramReactionSender(9001L, "Alice")),
+                        ),
+                    )
+                } else {
+                    emptyList()
+                }
+                TelegramChatMessage(
+                    id = id,
+                    chatId = chatId,
+                    senderName = "Alice",
+                    senderUserId = 9001L,
+                    text = "History $id",
+                    timestampEpochMs = 1_735_000_000_000L + id * 1_000L,
+                    isOutgoing = false,
+                    reactions = initialReactions,
+                )
+            }.toMutableList()
+        }
+        val viewModel = TelegramChatViewModel(
+            telegramClient = fakeClient,
+            chatId = chatId,
+            title = "Team",
+            kind = TelegramChatKind.SUPERGROUP,
+            peerUserId = null,
+        )
+        ShadowLooper.idleMainLooper()
+
+        // Initial load: latest 50 messages (11..60)
+        assertEquals((11L..60L).toList(), viewModel.uiState.value.messages.map { it.id })
+
+        // Live reaction arrives for older message 4 BEFORE it is paginated (while fakeClient storage still has empty reactions for msg 4)
+        val liveReactionForMsg4 = listOf(
+            TelegramReactionCount(
+                emoji = "🎉",
+                count = 2,
+                isChosen = true,
+                recentReactorUserIds = listOf(9001L, 9002L),
+                recentReactors = listOf(
+                    TelegramReactionSender(9001L, "Alice"),
+                    TelegramReactionSender(9002L, "Bob"),
+                ),
+            ),
+        )
+        fakeClient.reactionUpdatesFlow.tryEmit(
+            TelegramReactionUpdate(chatId = chatId, messageId = 4L, reactions = liveReactionForMsg4),
+        )
+        ShadowLooper.idleMainLooper()
+
+        // Paginate older messages (1..10)
+        viewModel.loadOlderMessages()
+        ShadowLooper.idleMainLooper()
+
+        assertEquals((1L..60L).toList(), viewModel.uiState.value.messages.map { it.id })
+        val msg4 = viewModel.uiState.value.messages.first { it.id == 4L }
+        assertEquals(liveReactionForMsg4, msg4.reactions)
+        val msg5 = viewModel.uiState.value.messages.first { it.id == 5L }
+        assertEquals("🔥", msg5.reactions.single().emoji)
+
+        // Live reaction arrives for older paginated message 6 AND recent message 55 (without mutating fakeClient.messagesByChat)
+        val liveReactionForMsg6 = listOf(
+            TelegramReactionCount(
+                emoji = "🤣",
+                count = 2,
+                isChosen = false,
+                recentReactorUserIds = listOf(9001L, 9002L),
+                recentReactors = listOf(
+                    TelegramReactionSender(9001L, "Alice"),
+                    TelegramReactionSender(9002L, "Bob"),
+                ),
+            ),
+        )
+        val liveReactionForMsg55 = listOf(
+            TelegramReactionCount(
+                emoji = "👍",
+                count = 1,
+                isChosen = true,
+                recentReactorUserIds = listOf(1001L),
+                recentReactors = listOf(TelegramReactionSender(1001L, "Test User")),
+            ),
+        )
+        fakeClient.reactionUpdatesFlow.tryEmit(
+            TelegramReactionUpdate(chatId = chatId, messageId = 6L, reactions = liveReactionForMsg6),
+        )
+        fakeClient.reactionUpdatesFlow.tryEmit(
+            TelegramReactionUpdate(chatId = chatId, messageId = 55L, reactions = liveReactionForMsg55),
+        )
+        ShadowLooper.idleMainLooper()
+
+        assertEquals(liveReactionForMsg6, viewModel.uiState.value.messages.first { it.id == 6L }.reactions)
+        assertEquals(liveReactionForMsg55, viewModel.uiState.value.messages.first { it.id == 55L }.reactions)
+
+        // Refresh runs (e.g., from chatUpdates) -> must NOT drop older paginated messages OR wipe live reactions!
+        viewModel.refresh()
+        ShadowLooper.idleMainLooper()
+
+        assertEquals((1L..60L).toList(), viewModel.uiState.value.messages.map { it.id })
+        assertEquals(liveReactionForMsg4, viewModel.uiState.value.messages.first { it.id == 4L }.reactions)
+        assertEquals("🔥", viewModel.uiState.value.messages.first { it.id == 5L }.reactions.single().emoji)
+        assertEquals(liveReactionForMsg6, viewModel.uiState.value.messages.first { it.id == 6L }.reactions)
+        assertEquals(liveReactionForMsg55, viewModel.uiState.value.messages.first { it.id == 55L }.reactions)
     }
 }
