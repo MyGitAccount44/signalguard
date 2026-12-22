@@ -1232,12 +1232,14 @@ private fun TelegramMessageBubble(
         val media = message.media
         val hasMeta = message.timestampEpochMs > 0L || message.isOutgoing
         val hasReactions = message.reactions.isNotEmpty()
+        val hasReplyPreview = message.replyPreview != null
         val isPlainTextMessage = (media == null || media.kind == TelegramMediaKind.NONE) &&
             !message.isLargeEmoji &&
             !message.isAnimatedEmoji &&
             !message.isMediaPlaceholder
         val useInlineMetaInPlainText = !isFrameless &&
             isPlainTextMessage &&
+            !hasReplyPreview &&
             message.linkPreview == null &&
             !hasReactions &&
             hasMeta
@@ -1280,9 +1282,13 @@ private fun TelegramMessageBubble(
             CompositionLocalProvider(LocalContentColor provides contentColor) {
                 Column(
                     modifier = if (isFrameless) {
-                        Modifier.padding(horizontal = 4.dp, vertical = 2.dp)
+                        Modifier
+                            .width(IntrinsicSize.Max)
+                            .padding(horizontal = 4.dp, vertical = 2.dp)
                     } else {
-                        Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
+                        Modifier
+                            .width(IntrinsicSize.Max)
+                            .padding(horizontal = 10.dp, vertical = 6.dp)
                     },
                     verticalArrangement = Arrangement.spacedBy(if (isFrameless) 4.dp else 2.dp),
                 ) {
@@ -1293,10 +1299,13 @@ private fun TelegramMessageBubble(
                     Surface(
                         color = contentColor.copy(alpha = 0.08f),
                         shape = RoundedCornerShape(8.dp),
-                        modifier = Modifier.testTag("reply_preview_${message.id}"),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("reply_preview_${message.id}"),
                     ) {
                         Row(
                             modifier = Modifier
+                                .fillMaxWidth()
                                 .clip(RoundedCornerShape(8.dp))
                                 .height(IntrinsicSize.Min)
                                 .then(
@@ -1315,7 +1324,9 @@ private fun TelegramMessageBubble(
                                     .background(MaterialTheme.colorScheme.primary),
                             )
                             Column(
-                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .padding(horizontal = 8.dp, vertical = 4.dp),
                             ) {
                                 if (replyPreview.senderName.isNotBlank()) {
                                     Text(
@@ -1352,7 +1363,9 @@ private fun TelegramMessageBubble(
                             }
                             Box(
                                 modifier = Modifier
-                                    .size(width = 200.dp, height = 140.dp)
+                                    .widthIn(min = 200.dp)
+                                    .fillMaxWidth()
+                                    .height(140.dp)
                                     .clip(RoundedCornerShape(12.dp))
                                     .background(contentColor.copy(alpha = 0.08f))
                                     .testTag("media_photo_loading_${message.id}"),
@@ -1379,6 +1392,7 @@ private fun TelegramMessageBubble(
                                     contentDescription = "Photo",
                                     contentScale = ContentScale.Crop,
                                     modifier = Modifier
+                                        .widthIn(min = 200.dp)
                                         .fillMaxWidth()
                                         .heightIn(max = 220.dp)
                                         .clip(RoundedCornerShape(12.dp))
@@ -1394,7 +1408,9 @@ private fun TelegramMessageBubble(
                             } else {
                                 Box(
                                     modifier = Modifier
-                                        .size(width = 200.dp, height = 140.dp)
+                                        .widthIn(min = 200.dp)
+                                        .fillMaxWidth()
+                                        .height(140.dp)
                                         .clip(RoundedCornerShape(12.dp))
                                         .background(contentColor.copy(alpha = 0.08f))
                                         .testTag("media_photo_loading_${message.id}"),
@@ -1415,6 +1431,7 @@ private fun TelegramMessageBubble(
                                 text = caption,
                                 color = contentColor,
                                 style = messageBodyStyle,
+                                modifier = Modifier.fillMaxWidth(),
                             )
                         }
                     }
@@ -1474,6 +1491,7 @@ private fun TelegramMessageBubble(
 
                         Box(
                             modifier = Modifier
+                                .widthIn(min = 240.dp)
                                 .fillMaxWidth()
                                 .heightIn(max = 260.dp)
                                 .aspectRatio(aspectRatio, matchHeightConstraintsFirst = false)
@@ -1565,6 +1583,7 @@ private fun TelegramMessageBubble(
                                 text = caption,
                                 color = contentColor,
                                 style = messageBodyStyle,
+                                modifier = Modifier.fillMaxWidth(),
                             )
                         }
                     }
@@ -1595,6 +1614,7 @@ private fun TelegramMessageBubble(
 
                         Box(
                             modifier = Modifier
+                                .widthIn(min = 240.dp)
                                 .fillMaxWidth()
                                 .heightIn(max = 260.dp)
                                 .aspectRatio(aspectRatio, matchHeightConstraintsFirst = false)
@@ -1682,6 +1702,7 @@ private fun TelegramMessageBubble(
                                 text = caption,
                                 color = contentColor,
                                 style = messageBodyStyle,
+                                modifier = Modifier.fillMaxWidth(),
                             )
                         }
                     }
@@ -1830,6 +1851,7 @@ private fun TelegramMessageBubble(
                                 text = caption,
                                 color = contentColor,
                                 style = messageBodyStyle,
+                                modifier = Modifier.fillMaxWidth(),
                             )
                         }
                     }
@@ -1861,6 +1883,7 @@ private fun TelegramMessageBubble(
                             contentColor = contentColor,
                             shape = RoundedCornerShape(12.dp),
                             modifier = Modifier
+                                .fillMaxWidth()
                                 .clip(RoundedCornerShape(12.dp))
                                 .clickable {
                                     if (isMultiSelectMode) {
@@ -1874,7 +1897,9 @@ private fun TelegramMessageBubble(
                                 .testTag("media_card_${message.id}"),
                         ) {
                             Row(
-                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 10.dp, vertical = 8.dp),
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.spacedBy(10.dp),
                             ) {
@@ -1950,6 +1975,7 @@ private fun TelegramMessageBubble(
                                 text = caption,
                                 color = contentColor,
                                 style = messageBodyStyle,
+                                modifier = Modifier.fillMaxWidth(),
                             )
                         }
                     }
@@ -1959,10 +1985,14 @@ private fun TelegramMessageBubble(
                             color = contentColor.copy(alpha = 0.12f),
                             contentColor = contentColor,
                             shape = RoundedCornerShape(10.dp),
-                            modifier = Modifier.testTag("media_card_${message.id}"),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("media_card_${message.id}"),
                         ) {
                             Row(
-                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 10.dp, vertical = 6.dp),
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.spacedBy(6.dp),
                             ) {
@@ -2004,6 +2034,7 @@ private fun TelegramMessageBubble(
                                 text = caption,
                                 color = contentColor,
                                 style = messageBodyStyle,
+                                modifier = Modifier.fillMaxWidth(),
                             )
                         }
                     }
@@ -2029,22 +2060,34 @@ private fun TelegramMessageBubble(
                                 text = trimmedText,
                                 color = contentColor,
                                 style = messageBodyStyle,
+                                modifier = Modifier.fillMaxWidth(),
                             )
                         }
                     }
 
                     else -> {
-                        CompactMessageTextWithMeta(
-                            text = message.text,
-                            textColor = contentColor,
-                            textStyle = messageBodyStyle,
-                            showMeta = useInlineMetaInPlainText,
-                            modifier = Modifier.semantics(mergeDescendants = true) {},
-                        ) {
-                            TelegramMessageMeta(
-                                message = message,
-                                lastReadOutboxMessageId = lastReadOutboxMessageId,
+                        if (useInlineMetaInPlainText) {
+                            CompactMessageTextWithMeta(
+                                text = message.text,
                                 textColor = contentColor,
+                                textStyle = messageBodyStyle,
+                                showMeta = true,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .semantics(mergeDescendants = true) {},
+                            ) {
+                                TelegramMessageMeta(
+                                    message = message,
+                                    lastReadOutboxMessageId = lastReadOutboxMessageId,
+                                    textColor = contentColor,
+                                )
+                            }
+                        } else if (message.text.isNotEmpty()) {
+                            LinkifiedMessageText(
+                                text = message.text,
+                                color = contentColor,
+                                style = messageBodyStyle,
+                                modifier = Modifier.fillMaxWidth(),
                             )
                         }
                     }
@@ -2099,64 +2142,59 @@ private fun TelegramMessageBubble(
                         }
                     } else if (!useInlineMetaInPlainText) {
                         when {
-                            hasReactions && message.reactions.size == 1 && hasMeta -> {
+                            hasReactions -> {
                                 Row(
                                     modifier = Modifier
-                                        .align(Alignment.End)
+                                        .fillMaxWidth()
                                         .padding(top = 2.dp),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                    verticalAlignment = Alignment.Bottom,
+                                    horizontalArrangement = if (hasMeta) {
+                                        Arrangement.SpaceBetween
+                                    } else {
+                                        Arrangement.Start
+                                    },
                                 ) {
-                                    ReactionPill(
-                                        message = message,
-                                        reaction = message.reactions.first(),
-                                        downloadedPaths = downloadedPaths,
-                                        onToggleReaction = onToggleReaction,
-                                        onInspectReaction = onInspectReaction,
-                                    )
-                                    TelegramMessageMeta(
-                                        message = message,
-                                        lastReadOutboxMessageId = lastReadOutboxMessageId,
-                                        textColor = contentColor,
-                                    )
-                                }
-                            }
-
-                            hasReactions -> {
-                                FlowRow(
-                                    modifier = Modifier.padding(top = 2.dp),
-                                    horizontalArrangement = Arrangement.spacedBy(4.dp),
-                                    verticalArrangement = Arrangement.spacedBy(4.dp),
-                                ) {
-                                    message.reactions.forEach { reaction ->
-                                        ReactionPill(
+                                    FlowRow(
+                                        modifier = Modifier
+                                            .weight(1f, fill = false)
+                                            .then(if (hasMeta) Modifier.padding(end = 8.dp) else Modifier),
+                                        horizontalArrangement = Arrangement.spacedBy(4.dp),
+                                        verticalArrangement = Arrangement.spacedBy(4.dp),
+                                    ) {
+                                        message.reactions.forEach { reaction ->
+                                            ReactionPill(
+                                                message = message,
+                                                reaction = reaction,
+                                                downloadedPaths = downloadedPaths,
+                                                onToggleReaction = onToggleReaction,
+                                                onInspectReaction = onInspectReaction,
+                                            )
+                                        }
+                                    }
+                                    if (hasMeta) {
+                                        TelegramMessageMeta(
                                             message = message,
-                                            reaction = reaction,
-                                            downloadedPaths = downloadedPaths,
-                                            onToggleReaction = onToggleReaction,
-                                            onInspectReaction = onInspectReaction,
+                                            lastReadOutboxMessageId = lastReadOutboxMessageId,
+                                            textColor = contentColor,
                                         )
                                     }
-                                }
-                                if (hasMeta) {
-                                    TelegramMessageMeta(
-                                        message = message,
-                                        lastReadOutboxMessageId = lastReadOutboxMessageId,
-                                        textColor = contentColor,
-                                        modifier = Modifier
-                                            .align(Alignment.End)
-                                            .padding(top = 2.dp),
-                                    )
                                 }
                             }
 
                             hasMeta -> {
-                                TelegramMessageMeta(
-                                    message = message,
-                                    lastReadOutboxMessageId = lastReadOutboxMessageId,
-                                    textColor = contentColor,
-                                    modifier = Modifier.align(Alignment.End),
-                                )
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(top = 2.dp),
+                                    horizontalArrangement = Arrangement.End,
+                                    verticalAlignment = Alignment.CenterVertically,
+                                ) {
+                                    TelegramMessageMeta(
+                                        message = message,
+                                        lastReadOutboxMessageId = lastReadOutboxMessageId,
+                                        textColor = contentColor,
+                                    )
+                                }
                             }
                         }
                     }
@@ -2732,7 +2770,7 @@ private fun TelegramMessageMeta(
     iconAlpha: Float = 0.78f,
 ) {
     Row(
-        modifier = modifier,
+        modifier = modifier.testTag("tg_message_meta_${message.id}"),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(4.dp),
     ) {
