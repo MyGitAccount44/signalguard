@@ -24,6 +24,7 @@ import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.Shadows
 import org.robolectric.annotation.Config
+import org.robolectric.shadows.ShadowBitmapFactory
 import java.io.File
 
 @RunWith(RobolectricTestRunner::class)
@@ -367,6 +368,7 @@ class AndroidAllowedMessageNotifierTest {
         badFile.deleteOnExit()
         badFile.writeText("not a valid bitmap")
 
+        ShadowBitmapFactory.setAllowInvalidImageData(false)
         try {
             val message = sampleNotification(
                 chatId = 9002L,
@@ -390,7 +392,25 @@ class AndroidAllowedMessageNotifierTest {
                 posted.extras.getCharSequence(Notification.EXTRA_BIG_TEXT)?.toString(),
             )
             assertNotNull(posted.getLargeIcon())
+
+            val missingMessage = sampleNotification(
+                chatId = 9003L,
+                senderUserId = 9003L,
+                senderDisplayName = "Cara",
+                messageSnippet = "📷 Photo",
+                mediaThumbnailPath = "${badFile.parent}/does_not_exist_${System.nanoTime()}.jpg",
+            )
+            notifier.notifyAllowedMessage(missingMessage)
+            val missingPosted = Shadows.shadowOf(notificationManager).getNotification(
+                AndroidAllowedMessageNotifier.notificationIdForChat(9003L),
+            )
+            assertNotNull(missingPosted)
+            assertEquals(
+                Notification.BigTextStyle::class.java.name,
+                missingPosted!!.extras.getString(Notification.EXTRA_TEMPLATE),
+            )
         } finally {
+            ShadowBitmapFactory.setAllowInvalidImageData(true)
             badFile.delete()
         }
     }
