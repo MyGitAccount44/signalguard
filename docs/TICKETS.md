@@ -54,6 +54,7 @@
 | M35: Telegram Visual Parity Upgrade (`SignalGuard v1.3.0`, `versionCode = 19`) | `milestone-35-telegram-visuals` | Completed | PASS (`481/481` tests, `0` lint errors) | `local/git` |
 | M36: SMS/MMS GIF & Photo Messaging (`SignalGuard v1.4.0`, `versionCode = 20`) | `milestone-36-sms-mms-gifs` | Completed | PASS (`494/494` tests, `0` lint errors) | `local/git` |
 | M38: Hotfix v1.4.2 — MMS Thread Inbox Previews/Sorting & MMS Message Deletion (`versionCode = 22`) | `milestone-38-mms-inbox-delete-fix` | Completed | PASS (`508/508` tests, `0` lint errors) | `local/git` |
+| M39: Carrier MMS Delivery — WAP-230-WSP Quoted-String `Content-ID`, Carrier Max MMS Size Check & Async `MmsSentReceiver` Confirmation (`v1.4.2`, `versionCode = 22`) | `milestone-39-carrier-mms-delivery` | Completed | PASS (`516/516` tests, `0` lint errors) | `local/git` |
 
 ## Ticket Board
 | ID | GH Issue / PR | Milestone | Tier | Role | Summary | Status |
@@ -186,6 +187,10 @@
 | `T-3703` | `local/git` | M37 | `flash` | `qa_worker` | Mandatory QA & Audit: `BUG-3701` & `BUG-3702` verified, `TICKETS.md` updated, invariant audit (all PASS) & Gradle QA (`503/503` tests, `0` lint errors, `assembleDebug`/`lintDebug` PASS) | DONE |
 | `T-3801` | `local/git` | M38 | `flash` | `dev_worker` | Merge `Telephony.Mms` & `sentMmsCache` into `AndroidSmsStore.getThreads()` previews/sorting, refresh `_cachedThreads` in `sendMms()`, fix MMS deletion in `deleteMessage()`/`deleteThread()`, `SmsThreadViewModel` refresh & `v1.4.2` (`versionCode = 22`) bump | DONE (Merged `d25770f` into `milestone-38-mms-inbox-delete-fix`) |
 | `T-3802` | `local/git` | M38 | `flash` | `qa_worker` | Mandatory QA & Audit: `TICKETS.md` updated, invariant audit (all PASS) & Gradle QA (`508/508` tests, `0` lint errors, `assembleDebug`/`lintDebug` PASS) | DONE |
+| `T-3901` | `local/git` | M39 | `flash` | `dev_worker` | AOSP WAP-230-WSP Quoted-string `Content-ID` & `M-Send.req` headers in `MmsPduEncoder` (`MmsPduEncoderTest`) | DONE (Merged `e238bf8` into `milestone-39-carrier-mms-delivery`) |
+| `T-3902` | `local/git` | M39 | `flash` | `dev_worker` | Carrier max MMS size check (`SmsManager.MMS_CONFIG_MAX_MESSAGE_SIZE`) & async `MmsSentReceiver` confirmation (`AndroidSmsStore`, `SmsThreadViewModel`, `AndroidManifest.xml`) | DONE (Merged `3cb22c0` into `milestone-39-carrier-mms-delivery`) |
+| `BUG-3901` | `N/A` | M39 | `flash` | `dev_worker` | Fix `MmsSentReceiver` `resultCode` invocation in `AndroidSmsStoreTest` (`onReceiveWithResult`) | DONE (Merged `f0445ef` into `milestone-39-carrier-mms-delivery`) |
+| `T-3903` | `local/git` | M39 | `flash` | `qa_worker` | Mandatory QA & Audit (re-verification after `BUG-3901`): `TICKETS.md` updated, invariant audit (all PASS) & Gradle QA (`516/516` tests, `0` lint errors, `assembleDebug`/`lintDebug` PASS) | DONE |
 
 ## Bug Tracker (`BUG-*` synced with GitHub Issues)
 | Bug ID | GH Issue | Milestone | Found By | Summary | Status |
@@ -223,3 +228,4 @@
 | `BUG-3602` | `N/A` | M36 | `qa_worker` (`T-3604`) | 5 `NewApi` `lintDebug` errors in `AndroidSmsStore.kt` from API 29/30-only `Telephony.Mms.Part.CONTENT_URI`, `Part.getPartUriForMessage`, and `Addr.getAddrUriForMessage` (`minSdk = 26`); replaced with API 26-safe `content://mms/...` URIs | Fixed in `T-3604` |
 | `BUG-3701` | `N/A` | M37 | `qa_worker` (`T-3703`) | `AndroidSmsStoreTest.kt` imported `java.awt.image.BufferedImage` and `javax.imageio.ImageIO` unavailable on Android compileSdk classpath, breaking `:app:compileDebugUnitTestKotlin`; replaced with pure-Kotlin GIF89a bytes | Closed (`35bc711`) |
 | `BUG-3702` | `N/A` | M37 | `qa_worker` (`T-3703`) | `LocalBitmapCache.loadDownsampledBitmapFromSource` returned `null` via `?: return@withContext null` on `inJustDecodeBounds=true` decode, plus missing `ContentProvider.attachInfo` and `ShadowBitmapFactory.setAllowInvalidImageData(false)` in T-3702 tests | Closed (`6680fc8`) |
+| `BUG-3901` | `N/A` | M39 | `qa_worker` (`T-3903`) | `AndroidSmsStoreTest` invoked `MmsSentReceiver.onReceive(...)` without `BroadcastReceiver` `resultCode`; added `onReceiveWithResult(intent, resultCode)` and updated test invocation | Closed (`66f1d6f`, merged `f0445ef`) |
