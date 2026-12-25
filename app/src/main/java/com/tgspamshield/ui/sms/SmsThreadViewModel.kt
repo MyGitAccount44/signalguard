@@ -454,8 +454,25 @@ class SmsThreadViewModel(
         _uiState.update { it.copy(actionMenuMessage = null, errorMessage = null) }
         viewModelScope.launch {
             try {
-                smsStore.deleteMessage(messageId)
-                loadMessages(markRead = false)
+                val deleted = smsStore.deleteMessage(messageId)
+                if (deleted) {
+                    _uiState.update { state ->
+                        state.copy(
+                            messages = state.messages.filterNot { it.id == messageId },
+                            selectedMessageIds = state.selectedMessageIds - messageId,
+                        )
+                    }
+                } else {
+                    _uiState.update {
+                        it.copy(errorMessage = "Unable to delete message.")
+                    }
+                }
+                val threadId = _uiState.value.threadId
+                if (threadId > 0L) {
+                    val refreshed = smsStore.getMessagesForThread(threadId)
+                        .sortedWith(compareBy<SmsMessageRecord> { it.dateEpochMs }.thenBy { it.id })
+                    _uiState.update { it.copy(messages = refreshed) }
+                }
             } catch (e: CancellationException) {
                 throw e
             } catch (t: Throwable) {
@@ -472,10 +489,30 @@ class SmsThreadViewModel(
         _uiState.update { it.copy(selectedMessageIds = emptySet(), errorMessage = null) }
         viewModelScope.launch {
             try {
+                val deletedIds = mutableSetOf<Long>()
                 idsToDelete.forEach { id ->
-                    smsStore.deleteMessage(id)
+                    if (smsStore.deleteMessage(id)) {
+                        deletedIds += id
+                    }
                 }
-                loadMessages(markRead = false)
+                if (deletedIds.isNotEmpty()) {
+                    _uiState.update { state ->
+                        state.copy(
+                            messages = state.messages.filterNot { it.id in deletedIds },
+                        )
+                    }
+                }
+                val threadId = _uiState.value.threadId
+                if (threadId > 0L) {
+                    val refreshed = smsStore.getMessagesForThread(threadId)
+                        .sortedWith(compareBy<SmsMessageRecord> { it.dateEpochMs }.thenBy { it.id })
+                    _uiState.update { it.copy(messages = refreshed) }
+                }
+                if (deletedIds.size < idsToDelete.size) {
+                    _uiState.update {
+                        it.copy(errorMessage = "Some selected messages could not be deleted.")
+                    }
+                }
             } catch (e: CancellationException) {
                 throw e
             } catch (t: Throwable) {

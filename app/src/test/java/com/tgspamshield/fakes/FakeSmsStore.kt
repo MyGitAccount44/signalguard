@@ -129,11 +129,15 @@ class FakeSmsStore(
         _cachedThreads.value = threads.toList()
     }
 
-    override suspend fun deleteMessage(messageId: Long) {
+    override suspend fun deleteMessage(messageId: Long): Boolean {
         deletedMessageIds += messageId
+        var removed = false
         messagesByThread.values.forEach { list ->
-            list.removeAll { it.id == messageId }
+            if (list.removeAll { it.id == messageId }) {
+                removed = true
+            }
         }
+        return removed
     }
 
     override suspend fun isSavedContact(address: String): Boolean = address in savedContacts
