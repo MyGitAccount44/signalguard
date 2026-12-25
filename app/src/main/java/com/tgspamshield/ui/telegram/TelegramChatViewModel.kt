@@ -12,6 +12,7 @@ import com.tgspamshield.domain.messaging.TelegramMediaInfo
 import com.tgspamshield.domain.messaging.TelegramMediaKind
 import com.tgspamshield.domain.messaging.TelegramMessageReactor
 import com.tgspamshield.domain.messaging.TelegramReactionCount
+import com.tgspamshield.domain.messaging.TelegramReplyPreview
 import com.tgspamshield.domain.model.TelegramInlineResult
 import com.tgspamshield.domain.model.TelegramMentionQuery
 import com.tgspamshield.domain.model.TelegramMentionSuggestion
@@ -291,6 +292,7 @@ class TelegramChatViewModel(
                     val merged = (preservedOlder + loadedWithLive)
                         .distinctBy { it.id }
                         .sortedWith(compareBy<TelegramChatMessage> { it.timestampEpochMs }.thenBy { it.id })
+                        .resolveMissingReplyPreviews()
                     mergedForMedia = merged
                     val updatedActionMenu = state.actionMenuMessage?.let { actionMsg ->
                         merged.firstOrNull { it.id == actionMsg.id } ?: actionMsg
@@ -376,6 +378,7 @@ class TelegramChatViewModel(
                     val merged = (state.messages + dedupedOlder)
                         .distinctBy { it.id }
                         .sortedWith(compareBy<TelegramChatMessage> { it.timestampEpochMs }.thenBy { it.id })
+                        .resolveMissingReplyPreviews()
                     val newlyAddedCount = merged.size - existingIds.size
                     state.copy(
                         messages = merged,
@@ -1289,7 +1292,7 @@ class TelegramChatViewModel(
                     _uiState.update { state ->
                         val updatedMessages = state.messages.map { existing ->
                             if (existing.id == editedMessage.id) editedMessage else existing
-                        }
+                        }.resolveMissingReplyPreviews()
                         state.copy(
                             messages = updatedMessages,
                             editingMessage = null,
@@ -1340,6 +1343,7 @@ class TelegramChatViewModel(
                 _uiState.update { state ->
                     val updatedMessages = (state.messages.filterNot { it.id == sentMessage.id } + sentMessage)
                         .sortedWith(compareBy<TelegramChatMessage> { it.timestampEpochMs }.thenBy { it.id })
+                        .resolveMissingReplyPreviews()
                     state.copy(
                         messages = updatedMessages,
                         draft = "",
@@ -1428,6 +1432,33 @@ private fun defaultSubtitleForKind(kind: TelegramChatKind): String = when (kind)
     TelegramChatKind.PRIVATE -> "Direct Message"
     TelegramChatKind.BASIC_GROUP, TelegramChatKind.SUPERGROUP -> "Group"
     TelegramChatKind.CHANNEL -> "Channel"
+}
+
+private fun List<TelegramChatMessage>.resolveMissingReplyPreviews(): List<TelegramChatMessage> {
+    if (none { it.replyToMessageId != null && it.replyPreview == null }) return this
+    val byId = associateBy { it.id }
+    var changed = false
+    val resolved = map { message ->
+        val replyId = message.replyToMessageId
+        if (replyId != null && message.replyPreview == null) {
+            val target = byId[replyId]
+            if (target != null) {
+                changed = true
+                message.copy(
+                    replyPreview = TelegramReplyPreview(
+                        messageId = target.id,
+                        senderName = target.senderName,
+                        snippet = target.text,
+                    ),
+                )
+            } else {
+                message
+            }
+        } else {
+            message
+        }
+    }
+    return if (changed) resolved else this
 }
 
 private fun TelegramChatMessage.withMergedLiveReactions(

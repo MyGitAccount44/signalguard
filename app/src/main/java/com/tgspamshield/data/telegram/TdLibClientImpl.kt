@@ -74,6 +74,7 @@ class TdLibClientImpl(
     private val userCache = ConcurrentHashMap<Long, UserProfile>()
     private val userAvatarCache = ConcurrentHashMap<Long, Pair<Int, String?>>()
     private val chatCache = ConcurrentHashMap<Long, TdApi.Chat>()
+    private val replyPreviewCache = ConcurrentHashMap<Pair<Long, Long>, TelegramReplyPreview>()
     private val reactionUpdateSeq = AtomicLong(0L)
     private val latestReactionSeq = ConcurrentHashMap<Pair<Long, Long>, Long>()
     private val latestInteractionInfo = ConcurrentHashMap<Pair<Long, Long>, CachedInteractionInfo>()
@@ -191,6 +192,7 @@ class TdLibClientImpl(
             userCache.clear()
             userAvatarCache.clear()
             chatCache.clear()
+            replyPreviewCache.clear()
             latestReactionSeq.clear()
             latestInteractionInfo.clear()
             editedMessageDates.clear()
@@ -469,6 +471,18 @@ class TdLibClientImpl(
             }
         }
 
+        val quoteTextByMessageId = HashMap<Long, String>()
+        for (raw in collectedById.values) {
+            val quoteText = (raw.replyTo as? TdApi.MessageReplyToMessage)
+                ?.quote
+                ?.text
+                ?.text
+                ?.takeIf { it.isNotBlank() }
+            if (quoteText != null) {
+                quoteTextByMessageId[raw.id] = quoteText
+            }
+        }
+
         val failedAvatarFileIds = mutableSetOf<Int>()
         val mapped = collectedById.values.map { message ->
             mapTdMessage(
@@ -479,18 +493,66 @@ class TdLibClientImpl(
             )
         }
         val byId = mapped.associateBy { it.id }
+
+        val missingRepliesByReplyId = LinkedHashMap<Long, Long>()
+        for (message in mapped) {
+            val replyId = message.replyToMessageId ?: continue
+            if (byId[replyId] == null && !replyPreviewCache.containsKey(chatId to replyId)) {
+                missingRepliesByReplyId.putIfAbsent(replyId, message.id)
+            }
+        }
+
+        if (missingRepliesByReplyId.isNotEmpty()) {
+            coroutineScope {
+                missingRepliesByReplyId.entries.map { (replyId, representativeMessageId) ->
+                    async {
+                        val replied = try {
+                            sendQuery<TdApi.Message>(
+                                TdApi.GetRepliedMessage(chatId, representativeMessageId),
+                            )
+                        } catch (e: CancellationException) {
+                            throw e
+                        } catch (_: Throwable) {
+                            null
+                        } ?: return@async
+
+                        val senderName = resolveSenderName(
+                            senderId = replied.senderId,
+                            fallbackChatTitle = fallbackChatTitle,
+                        )
+                        val baseSnippet = replied.content.extractMessageSnippet()
+                        replyPreviewCache[chatId to replyId] = TelegramReplyPreview(
+                            messageId = replied.id.takeIf { it > 0L } ?: replyId,
+                            senderName = senderName,
+                            snippet = baseSnippet,
+                        )
+                    }
+                }.awaitAll()
+            }
+        }
+
         return mapped
             .map { message ->
                 val replyId = message.replyToMessageId
+                val quoteText = quoteTextByMessageId[message.id]
                 val target = if (replyId != null) byId[replyId] else null
-                if (target != null) {
-                    message.copy(
-                        replyPreview = TelegramReplyPreview(
-                            messageId = target.id,
-                            senderName = target.senderName,
-                            snippet = target.text,
-                        ),
+                val preview = when {
+                    target != null -> TelegramReplyPreview(
+                        messageId = target.id,
+                        senderName = target.senderName,
+                        snippet = quoteText ?: target.text,
                     )
+                    replyId != null -> replyPreviewCache[chatId to replyId]?.let { cached ->
+                        TelegramReplyPreview(
+                            messageId = cached.messageId,
+                            senderName = cached.senderName,
+                            snippet = quoteText ?: cached.snippet,
+                        )
+                    }
+                    else -> null
+                }
+                if (preview != null) {
+                    message.copy(replyPreview = preview)
                 } else {
                     message
                 }
@@ -1204,6 +1266,7 @@ class TdLibClientImpl(
                 _chatUpdates.tryEmit(update.chatId)
             }
             is TdApi.UpdateMessageContent -> {
+                replyPreviewCache.remove(update.chatId to update.messageId)
                 chatCache[update.chatId]?.lastMessage?.let { lastMsg ->
                     if (lastMsg.id == update.messageId && update.newContent != null) {
                         lastMsg.content = update.newContent
@@ -1295,6 +1358,7 @@ class TdLibClientImpl(
                     userCache.clear()
                     userAvatarCache.clear()
                     chatCache.clear()
+                    replyPreviewCache.clear()
                     latestReactionSeq.clear()
                     latestInteractionInfo.clear()
                     editedMessageDates.clear()
@@ -1931,6 +1995,42 @@ class TdLibClientImpl(
             isAnimatedEmoji = isAnimatedEmoji,
             isLargeEmoji = isLargeEmoji,
         )
+    }
+
+    private suspend fun resolveSenderName(
+        senderId: TdApi.MessageSender?,
+        fallbackChatTitle: String,
+    ): String = when (senderId) {
+        is TdApi.MessageSenderUser -> {
+            val userId = senderId.userId
+            val user = userCache[userId] ?: try {
+                getUser(userId)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Throwable) {
+                null
+            }
+            if (user != null) {
+                listOf(user.firstName, user.lastName)
+                    .filter { it.isNotBlank() }
+                    .joinToString(" ")
+                    .ifBlank { user.username?.let { "@$it" } ?: "User $userId" }
+            } else {
+                "User $userId"
+            }
+        }
+        is TdApi.MessageSenderChat -> {
+            val chat = chatCache[senderId.chatId] ?: try {
+                getOrFetchChat(senderId.chatId)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Throwable) {
+                null
+            }
+            chat?.title?.takeIf { it.isNotBlank() }
+                ?: fallbackChatTitle.ifBlank { "Channel" }
+        }
+        else -> fallbackChatTitle.ifBlank { "Unknown" }
     }
 
     private suspend fun getOrFetchChat(chatId: Long): TdApi.Chat? {
