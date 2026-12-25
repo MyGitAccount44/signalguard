@@ -1711,4 +1711,87 @@ class SmsScreensTest {
             tempPng.delete()
         }
     }
+
+    @Test
+    @Config(qualifiers = "w411dp-h891dp")
+    fun smsThreadDeletesMmsGifMessageViaActionDialogAndMultiSelect() {
+        val fakeStore = FakeSmsStore(
+            initialThreads = listOf(
+                SmsThreadSummary(
+                    threadId = 42L,
+                    address = "+15550100",
+                    displayName = "Alex Neighbor",
+                    snippet = "GIF",
+                    dateEpochMs = 1_735_000_200_000L,
+                    unreadCount = 0,
+                ),
+            ),
+            initialMessages = mapOf(
+                42L to listOf(
+                    SmsMessageRecord(
+                        id = 77L,
+                        threadId = 42L,
+                        address = "+15550100",
+                        body = "",
+                        dateEpochMs = 1_735_000_100_000L,
+                        isIncoming = false,
+                        isRead = true,
+                        mediaUri = "/tmp/dance.gif",
+                        mediaMimeType = "image/gif",
+                        isMms = true,
+                    ),
+                    SmsMessageRecord(
+                        id = 78L,
+                        threadId = 42L,
+                        address = "+15550100",
+                        body = "",
+                        dateEpochMs = 1_735_000_200_000L,
+                        isIncoming = false,
+                        isRead = true,
+                        mediaUri = "/tmp/wave.gif",
+                        mediaMimeType = "image/gif",
+                        isMms = true,
+                    ),
+                ),
+            ),
+            initialDisplayNames = mapOf("+15550100" to "Alex Neighbor"),
+        )
+        val viewModel = SmsThreadViewModel(
+            smsStore = fakeStore,
+            initialThreadId = 42L,
+            initialAddress = "+15550100",
+        )
+
+        composeRule.setContent {
+            TgSpamShieldTheme {
+                SmsThreadRoute(
+                    viewModel = viewModel,
+                    onBack = {},
+                )
+            }
+        }
+
+        composeRule.onNodeWithTag("sms_media_bubble_77", useUnmergedTree = true).assertIsDisplayed()
+        composeRule.onNodeWithTag("sms_media_bubble_78", useUnmergedTree = true).assertIsDisplayed()
+
+        // Delete first GIF via long-press action dialog
+        composeRule.onNodeWithTag("sms_media_bubble_77", useUnmergedTree = true).performTouchInput { longClick() }
+        composeRule.onNodeWithTag("sms_message_action_dialog").assertIsDisplayed()
+        composeRule.onNodeWithTag("btn_sms_delete_message").performClick()
+        composeRule.waitForIdle()
+
+        assertEquals(listOf(77L), fakeStore.deletedMessageIds)
+        assertEquals(0, composeRule.onAllNodesWithTag("sms_media_bubble_77", useUnmergedTree = true).fetchSemanticsNodes().size)
+        assertEquals(listOf(78L), viewModel.uiState.value.messages.map { it.id })
+
+        // Delete second GIF via multi-select
+        composeRule.onNodeWithTag("sms_media_bubble_78", useUnmergedTree = true).performTouchInput { longClick() }
+        composeRule.onNodeWithTag("btn_sms_select_more").performClick()
+        composeRule.onNodeWithTag("btn_sms_multiselect_delete").performClick()
+        composeRule.waitForIdle()
+
+        assertEquals(listOf(77L, 78L), fakeStore.deletedMessageIds)
+        assertTrue(viewModel.uiState.value.messages.isEmpty())
+        assertEquals(0, composeRule.onAllNodesWithTag("sms_media_bubble_78", useUnmergedTree = true).fetchSemanticsNodes().size)
+    }
 }
