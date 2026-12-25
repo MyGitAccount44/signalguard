@@ -37,6 +37,9 @@ data class SmsMessageRecord(
     val isIncoming: Boolean,
     val isRead: Boolean,
     val deliveryStatus: MessageDeliveryStatus = MessageDeliveryStatus.SENT,
+    val mediaUri: String? = null,
+    val mediaMimeType: String? = null,
+    val isMms: Boolean = false,
 )
 
 data class SmsThreadSummary(

@@ -1,15 +1,23 @@
 package com.tgspamshield.ui.common
 
+import android.content.Context
+import android.graphics.BitmapFactory
+import android.graphics.ImageDecoder
 import android.graphics.Matrix
 import android.graphics.Outline
 import android.graphics.SurfaceTexture
+import android.graphics.drawable.AnimatedImageDrawable
+import android.graphics.drawable.Drawable
 import android.media.MediaPlayer
+import android.net.Uri
+import android.os.Build
 import android.view.Gravity
 import android.view.Surface
 import android.view.TextureView
 import android.view.View
 import android.view.ViewOutlineProvider
 import android.widget.FrameLayout
+import android.widget.ImageView
 import android.widget.MediaController
 import android.widget.VideoView
 import androidx.activity.compose.BackHandler
@@ -47,9 +55,11 @@ import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.graphics.vector.path
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.Dp
@@ -58,7 +68,176 @@ import androidx.compose.ui.viewinterop.AndroidView
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import com.tgspamshield.ui.telegram.LocalBitmapCache
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import java.io.File
+
+@Composable
+fun AnimatedGifImage(
+    source: String,
+    contentDescription: String,
+    modifier: Modifier = Modifier,
+    contentScale: ContentScale = ContentScale.Crop,
+) {
+    val context = LocalContext.current
+    var animatedDrawable by remember(source) { mutableStateOf<Drawable?>(null) }
+    var fallbackBitmap by remember(source) {
+        mutableStateOf<ImageBitmap?>(
+            if (source.isNotBlank() && !source.startsWith("content://") && !source.startsWith("file://")) {
+                LocalBitmapCache.getCached(source, 512)
+            } else {
+                null
+            },
+        )
+    }
+
+    LaunchedEffect(source) {
+        if (source.isBlank()) {
+            animatedDrawable = null
+            fallbackBitmap = null
+            return@LaunchedEffect
+        }
+
+        val decodedDrawable: Drawable? = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+            withContext(Dispatchers.IO) {
+                runCatching {
+                    val imageSource = when {
+                        source.startsWith("content://") || source.startsWith("file://") -> {
+                            ImageDecoder.createSource(context.contentResolver, Uri.parse(source))
+                        }
+                        else -> {
+                            val file = File(source)
+                            if (file.exists() && file.isFile) {
+                                ImageDecoder.createSource(file)
+                            } else {
+                                null
+                            }
+                        }
+                    }
+                    imageSource?.let { ImageDecoder.decodeDrawable(it) }
+                }.getOrNull()
+            }
+        } else {
+            null
+        }
+
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P && decodedDrawable is AnimatedImageDrawable) {
+            animatedDrawable = decodedDrawable
+        } else {
+            animatedDrawable = null
+            if (fallbackBitmap == null) {
+                fallbackBitmap = loadStaticSourceBitmap(
+                    context = context,
+                    source = source,
+                    maxDimensionPx = 512,
+                )
+            }
+        }
+    }
+
+    val activeDrawable = animatedDrawable
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P && activeDrawable is AnimatedImageDrawable) {
+        DisposableEffect(activeDrawable) {
+            runCatching { activeDrawable.start() }
+            onDispose {
+                runCatching { activeDrawable.stop() }
+            }
+        }
+        val imageViewScaleType = when (contentScale) {
+            ContentScale.Fit, ContentScale.Inside -> ImageView.ScaleType.FIT_CENTER
+            ContentScale.FillBounds -> ImageView.ScaleType.FIT_XY
+            else -> ImageView.ScaleType.CENTER_CROP
+        }
+        AndroidView(
+            factory = { ctx ->
+                ImageView(ctx).apply {
+                    scaleType = imageViewScaleType
+                    clipToOutline = true
+                    adjustViewBounds = false
+                    this.contentDescription = contentDescription
+                    setImageDrawable(activeDrawable)
+                    runCatching { activeDrawable.start() }
+                }
+            },
+            update = { imageView ->
+                if (imageView.scaleType != imageViewScaleType) {
+                    imageView.scaleType = imageViewScaleType
+                }
+                if (imageView.drawable !== activeDrawable) {
+                    imageView.setImageDrawable(activeDrawable)
+                }
+                imageView.contentDescription = contentDescription
+                if (!activeDrawable.isRunning) {
+                    runCatching { activeDrawable.start() }
+                }
+            },
+            onRelease = { imageView ->
+                runCatching { (imageView.drawable as? AnimatedImageDrawable)?.stop() }
+                imageView.setImageDrawable(null)
+            },
+            modifier = modifier,
+        )
+    } else {
+        val loadedBitmap = fallbackBitmap
+        if (loadedBitmap != null) {
+            Image(
+                bitmap = loadedBitmap,
+                contentDescription = contentDescription,
+                contentScale = contentScale,
+                modifier = modifier,
+            )
+        } else {
+            Box(
+                modifier = modifier.background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f)),
+            )
+        }
+    }
+}
+
+private suspend fun loadStaticSourceBitmap(
+    context: Context,
+    source: String,
+    maxDimensionPx: Int = 512,
+): ImageBitmap? {
+    if (source.isBlank() || maxDimensionPx <= 0) return null
+    if (!source.startsWith("content://") && !source.startsWith("file://")) {
+        return LocalBitmapCache.loadDownsampledBitmap(source, maxDimensionPx = maxDimensionPx)
+    }
+    return withContext(Dispatchers.IO) {
+        try {
+            val uri = Uri.parse(source)
+            val bounds = BitmapFactory.Options().apply {
+                inJustDecodeBounds = true
+            }
+            context.contentResolver.openInputStream(uri)?.use { stream ->
+                BitmapFactory.decodeStream(stream, null, bounds)
+            } ?: return@withContext null
+
+            val outWidth = bounds.outWidth
+            val outHeight = bounds.outHeight
+            if (outWidth <= 0 || outHeight <= 0) {
+                return@withContext null
+            }
+
+            var sampleSize = 1
+            while (outWidth / sampleSize > maxDimensionPx || outHeight / sampleSize > maxDimensionPx) {
+                sampleSize *= 2
+            }
+
+            val decodeOptions = BitmapFactory.Options().apply {
+                inSampleSize = sampleSize
+            }
+            context.contentResolver.openInputStream(uri)?.use { stream ->
+                BitmapFactory.decodeStream(stream, null, decodeOptions)?.asImageBitmap()
+            }
+        } catch (ce: CancellationException) {
+            throw ce
+        } catch (_: Throwable) {
+            null
+        }
+    }
+}
 
 @Composable
 fun LoopingGifVideoView(

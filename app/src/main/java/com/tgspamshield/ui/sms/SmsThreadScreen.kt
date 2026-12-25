@@ -3,13 +3,19 @@ package com.tgspamshield.ui.sms
 import android.Manifest
 import android.content.Context
 import android.content.pm.PackageManager
+import android.graphics.BitmapFactory
+import android.net.Uri
 import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.PickVisualMediaRequest
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
 import androidx.compose.animation.scaleOut
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -32,6 +38,7 @@ import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBars
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
@@ -74,7 +81,11 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
@@ -85,6 +96,7 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.Lifecycle
@@ -93,6 +105,7 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.tgspamshield.domain.sms.SmsMessageRecord
 import com.tgspamshield.sms.DefaultSmsRoleHelper
+import com.tgspamshield.ui.common.AnimatedGifImage
 import com.tgspamshield.ui.common.ChatBubbleBox
 import com.tgspamshield.ui.common.ChatDateDivider
 import com.tgspamshield.ui.common.ChatWallpaperBackground
@@ -100,13 +113,19 @@ import com.tgspamshield.ui.common.CompactMessageTextWithMeta
 import com.tgspamshield.ui.common.FloatingChatTopBar
 import com.tgspamshield.ui.common.FloatingComposerBar
 import com.tgspamshield.ui.common.MessageDeliveryStatusIcon
+import com.tgspamshield.ui.common.computeBoundedMediaSizeDp
 import com.tgspamshield.ui.common.formatChatDateDivider
 import com.tgspamshield.ui.common.formatChatTime
 import com.tgspamshield.ui.common.modernBubbleShape
+import com.tgspamshield.ui.telegram.LocalBitmapCache
 import com.tgspamshield.ui.theme.LocalChatAppearance
 import com.tgspamshield.ui.theme.effectiveIncomingGradient
 import com.tgspamshield.ui.theme.effectiveOutgoingGradient
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import java.io.File
 import java.time.Instant
 import java.time.ZoneId
 
@@ -142,6 +161,14 @@ fun SmsThreadRoute(
         }
     }
 
+    val pickMediaLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.PickVisualMedia(),
+    ) { uri ->
+        if (uri != null) {
+            viewModel.stageMediaFromUri(context, uri)
+        }
+    }
+
     SmsThreadContent(
         uiState = uiState,
         isDefaultSmsApp = isDefaultSmsApp,
@@ -157,6 +184,15 @@ fun SmsThreadRoute(
         onDeleteThread = { viewModel.deleteThread(onDeleted = onBack) },
         onDismissError = viewModel::dismissError,
         modifier = modifier,
+        onAttachClick = {
+            pickMediaLauncher.launch(
+                PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly),
+            )
+        },
+        onReceiveMediaUri = { uri, mime ->
+            viewModel.stageMediaFromUri(context, uri, mime)
+        },
+        onClearStagedMedia = viewModel::clearStagedMedia,
         onEnterSelectionMode = viewModel::enterSelectionMode,
         onToggleMessageSelection = viewModel::toggleMessageSelection,
         onClearSelection = viewModel::clearSelection,
@@ -184,6 +220,9 @@ fun SmsThreadContent(
     onDeleteThread: () -> Unit,
     onDismissError: () -> Unit,
     modifier: Modifier = Modifier,
+    onAttachClick: () -> Unit = {},
+    onReceiveMediaUri: (Uri, String) -> Unit = { _, _ -> },
+    onClearStagedMedia: () -> Unit = {},
     onEnterSelectionMode: (Long) -> Unit = {},
     onToggleMessageSelection: (Long) -> Unit = {},
     onClearSelection: () -> Unit = {},
@@ -198,6 +237,7 @@ fun SmsThreadContent(
     onDeleteSelectedMessages: () -> Unit = {},
 ) {
     var showDeleteConfirmDialog by remember { mutableStateOf(false) }
+    var lightboxMedia by remember { mutableStateOf<Pair<String, Boolean>?>(null) }
     val listState = rememberLazyListState()
     val clipboardManager = LocalClipboardManager.current
     val appearance = LocalChatAppearance.current
@@ -264,13 +304,15 @@ fun SmsThreadContent(
     val isMultiSelectMode = uiState.selectedMessageIds.isNotEmpty()
     val selectedCount = uiState.selectedMessageIds.size
 
-    val hasActiveOverlayOrMode = uiState.showForwardDialogForText != null ||
+    val hasActiveOverlayOrMode = lightboxMedia != null ||
+        uiState.showForwardDialogForText != null ||
         showDeleteConfirmDialog ||
         uiState.actionMenuMessage != null ||
         isMultiSelectMode
 
     BackHandler(enabled = hasActiveOverlayOrMode) {
         when {
+            lightboxMedia != null -> lightboxMedia = null
             uiState.showForwardDialogForText != null -> onDismissForwardDialog()
             showDeleteConfirmDialog -> showDeleteConfirmDialog = false
             uiState.actionMenuMessage != null -> onCloseMessageActions()
@@ -446,6 +488,9 @@ fun SmsThreadContent(
                                         isSelected = message.id in uiState.selectedMessageIds,
                                         isGroupedWithNext = isGroupedWithNext,
                                         onToggleSelection = { onToggleMessageSelection(message.id) },
+                                        onOpenMediaLightbox = { mediaUri, isGif ->
+                                            lightboxMedia = mediaUri to isGif
+                                        },
                                         onLongClick = {
                                             if (isMultiSelectMode) {
                                                 onToggleMessageSelection(message.id)
@@ -576,7 +621,7 @@ fun SmsThreadContent(
                 modifier = Modifier.fillMaxWidth(),
             ) {
                 val modeNotice = buildString {
-                    append("SMS (including long multipart texts) is supported. MMS/RCS attachments are not supported.")
+                    append("SMS & MMS (photos and GIFs) are supported.")
                     if (!hasSendPermission) {
                         append(" Grant SEND_SMS permission to send.")
                     } else if (!isDefaultSmsApp) {
@@ -590,16 +635,85 @@ fun SmsThreadContent(
                 )
             }
 
+            val stagedMediaPath = uiState.stagedMediaPath
+            if (!stagedMediaPath.isNullOrBlank()) {
+                val isStagedGif = uiState.stagedMediaMimeType?.contains("gif", ignoreCase = true) == true ||
+                    stagedMediaPath.endsWith(".gif", ignoreCase = true)
+                HorizontalDivider()
+                Surface(
+                    color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.6f),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("sms_staged_media_preview"),
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(start = 16.dp, end = 8.dp, top = 6.dp, bottom = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    ) {
+                        if (isStagedGif) {
+                            AnimatedGifImage(
+                                source = stagedMediaPath,
+                                contentDescription = "Staged GIF",
+                                contentScale = ContentScale.Crop,
+                                modifier = Modifier
+                                    .size(44.dp)
+                                    .clip(RoundedCornerShape(8.dp)),
+                            )
+                        } else {
+                            SmsStaticImage(
+                                source = stagedMediaPath,
+                                contentDescription = "Staged photo",
+                                contentScale = ContentScale.Crop,
+                                maxDimensionPx = 256,
+                                modifier = Modifier
+                                    .size(44.dp)
+                                    .clip(RoundedCornerShape(8.dp)),
+                            )
+                        }
+                        Text(
+                            text = if (isStagedGif) "GIF" else "Photo",
+                            style = MaterialTheme.typography.labelLarge,
+                            modifier = Modifier.weight(1f),
+                        )
+                        IconButton(
+                            onClick = onClearStagedMedia,
+                            modifier = Modifier.testTag("btn_clear_staged_media"),
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.Close,
+                                contentDescription = "Remove attached media",
+                            )
+                        }
+                    }
+                }
+                HorizontalDivider()
+            }
+
             FloatingComposerBar(
                 draft = uiState.draft,
                 onDraftChange = onDraftChange,
-                placeholder = "Text message",
-                sendEnabled = uiState.draft.isNotBlank() && !uiState.isSending,
+                placeholder = if (!stagedMediaPath.isNullOrBlank()) "Caption" else "Text message",
+                sendEnabled = (uiState.draft.isNotBlank() || !stagedMediaPath.isNullOrBlank()) && !uiState.isSending,
                 onSend = onSend,
                 inputTestTag = "input_sms_composer",
                 sendButtonTestTag = "btn_send_sms",
+                onAttachClick = onAttachClick,
+                onReceiveMediaUri = onReceiveMediaUri,
+                hasStagedMedia = !stagedMediaPath.isNullOrBlank() && !uiState.isSending,
             )
         }
+    }
+
+    val activeLightbox = lightboxMedia
+    if (activeLightbox != null) {
+        SmsMediaLightboxDialog(
+            source = activeLightbox.first,
+            isGif = activeLightbox.second,
+            onDismiss = { lightboxMedia = null },
+        )
     }
 
     val actionMenuMessage = uiState.actionMenuMessage
@@ -713,6 +827,7 @@ private fun SmsMessageBubble(
     isSelected: Boolean,
     isGroupedWithNext: Boolean = false,
     onToggleSelection: () -> Unit,
+    onOpenMediaLightbox: (String, Boolean) -> Unit = { _, _ -> },
     onLongClick: () -> Unit,
     onDoubleClick: () -> Unit,
     modifier: Modifier = Modifier,
@@ -824,43 +939,322 @@ private fun SmsMessageBubble(
             ) {
                 CompositionLocalProvider(LocalContentColor provides contentColor) {
                     val showMeta = message.dateEpochMs > 0L || !message.isIncoming
+                    val mediaUri = message.mediaUri?.takeIf { it.isNotBlank() }
                     Column(
                         modifier = Modifier
                             .width(IntrinsicSize.Max)
                             .padding(horizontal = 10.dp, vertical = 6.dp),
-                        verticalArrangement = Arrangement.spacedBy(2.dp),
+                        verticalArrangement = Arrangement.spacedBy(4.dp),
                     ) {
-                        CompactMessageTextWithMeta(
-                            text = message.body,
-                            textColor = contentColor,
-                            textStyle = messageBodyStyle,
-                            showMeta = showMeta,
-                            modifier = Modifier.fillMaxWidth(),
-                        ) {
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(4.dp),
+                        if (mediaUri != null) {
+                            val isGif = message.mediaMimeType?.contains("gif", ignoreCase = true) == true ||
+                                mediaUri.endsWith(".gif", ignoreCase = true)
+                            var mediaDimensions by remember(mediaUri) {
+                                mutableStateOf<Pair<Int, Int>?>(null)
+                            }
+                            LaunchedEffect(mediaUri) {
+                                mediaDimensions = resolveSmsMediaDimensions(context, mediaUri)
+                            }
+                            val (boxWidthDp, boxHeightDp) = remember(mediaDimensions) {
+                                computeBoundedMediaSizeDp(
+                                    widthPx = mediaDimensions?.first,
+                                    heightPx = mediaDimensions?.second,
+                                )
+                            }
+
+                            Box(
+                                modifier = Modifier
+                                    .size(width = boxWidthDp.dp, height = boxHeightDp.dp)
+                                    .clip(RoundedCornerShape(12.dp))
+                                    .clipToBounds()
+                                    .background(contentColor.copy(alpha = 0.08f))
+                                    .combinedClickable(
+                                        onClick = {
+                                            if (isMultiSelectMode) {
+                                                onToggleSelection()
+                                            } else {
+                                                onOpenMediaLightbox(mediaUri, isGif)
+                                            }
+                                        },
+                                        onLongClick = onLongClick,
+                                    )
+                                    .testTag("sms_media_bubble_${message.id}"),
+                                contentAlignment = Alignment.Center,
                             ) {
-                                if (message.dateEpochMs > 0L) {
-                                    Text(
-                                        text = formatChatTime(context, message.dateEpochMs),
-                                        style = MaterialTheme.typography.labelSmall,
-                                        fontWeight = FontWeight.Normal,
-                                        color = contentColor.copy(alpha = 0.75f),
+                                if (isGif) {
+                                    AnimatedGifImage(
+                                        source = mediaUri,
+                                        contentDescription = "GIF attachment",
+                                        contentScale = ContentScale.Crop,
+                                        modifier = Modifier.fillMaxSize(),
+                                    )
+                                    Surface(
+                                        color = Color.Black.copy(alpha = 0.55f),
+                                        shape = RoundedCornerShape(6.dp),
+                                        modifier = Modifier
+                                            .align(Alignment.TopStart)
+                                            .padding(6.dp),
+                                    ) {
+                                        Text(
+                                            text = "GIF",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            fontWeight = FontWeight.Bold,
+                                            color = Color.White,
+                                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
+                                        )
+                                    }
+                                } else {
+                                    SmsStaticImage(
+                                        source = mediaUri,
+                                        contentDescription = "Photo attachment",
+                                        contentScale = ContentScale.Crop,
+                                        maxDimensionPx = 512,
+                                        modifier = Modifier.fillMaxSize(),
                                     )
                                 }
-                                if (!message.isIncoming) {
-                                    MessageDeliveryStatusIcon(
-                                        status = message.deliveryStatus,
-                                        messageId = message.id,
-                                        tint = contentColor.copy(alpha = 0.78f),
-                                    )
-                                }
+                            }
+                        }
+
+                        if (message.body.isNotBlank()) {
+                            CompactMessageTextWithMeta(
+                                text = message.body,
+                                textColor = contentColor,
+                                textStyle = messageBodyStyle,
+                                showMeta = showMeta,
+                                modifier = Modifier.fillMaxWidth(),
+                            ) {
+                                SmsMessageMeta(
+                                    message = message,
+                                    contentColor = contentColor,
+                                    context = context,
+                                )
+                            }
+                        } else if (showMeta) {
+                            Box(
+                                modifier = Modifier.fillMaxWidth(),
+                                contentAlignment = Alignment.CenterEnd,
+                            ) {
+                                SmsMessageMeta(
+                                    message = message,
+                                    contentColor = contentColor,
+                                    context = context,
+                                )
                             }
                         }
                     }
                 }
             }
+        }
+    }
+}
+
+@Composable
+private fun SmsMessageMeta(
+    message: SmsMessageRecord,
+    contentColor: Color,
+    context: Context,
+) {
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(4.dp),
+    ) {
+        if (message.dateEpochMs > 0L) {
+            Text(
+                text = formatChatTime(context, message.dateEpochMs),
+                style = MaterialTheme.typography.labelSmall,
+                fontWeight = FontWeight.Normal,
+                color = contentColor.copy(alpha = 0.75f),
+            )
+        }
+        if (!message.isIncoming) {
+            MessageDeliveryStatusIcon(
+                status = message.deliveryStatus,
+                messageId = message.id,
+                tint = contentColor.copy(alpha = 0.78f),
+            )
+        }
+    }
+}
+
+@Composable
+private fun SmsStaticImage(
+    source: String,
+    contentDescription: String,
+    modifier: Modifier = Modifier,
+    contentScale: ContentScale = ContentScale.Crop,
+    maxDimensionPx: Int = 512,
+) {
+    val context = LocalContext.current
+    var bitmap by remember(source, maxDimensionPx) {
+        mutableStateOf<ImageBitmap?>(
+            if (source.isNotBlank() && !source.startsWith("content://") && !source.startsWith("file://")) {
+                LocalBitmapCache.getCached(source, maxDimensionPx)
+            } else {
+                null
+            },
+        )
+    }
+
+    LaunchedEffect(source, maxDimensionPx) {
+        if (source.isNotBlank() && bitmap == null) {
+            bitmap = loadSmsBitmap(
+                context = context,
+                source = source,
+                maxDimensionPx = maxDimensionPx,
+            )
+        }
+    }
+
+    val loadedBitmap = bitmap
+    if (loadedBitmap != null) {
+        Image(
+            bitmap = loadedBitmap,
+            contentDescription = contentDescription,
+            contentScale = contentScale,
+            modifier = modifier,
+        )
+    } else {
+        Box(
+            modifier = modifier.background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f)),
+            contentAlignment = Alignment.Center,
+        ) {
+            Text(
+                text = "📷",
+                style = MaterialTheme.typography.labelMedium,
+            )
+        }
+    }
+}
+
+@Composable
+private fun SmsMediaLightboxDialog(
+    source: String,
+    isGif: Boolean,
+    onDismiss: () -> Unit,
+) {
+    Dialog(
+        onDismissRequest = onDismiss,
+        properties = DialogProperties(usePlatformDefaultWidth = false),
+    ) {
+        BackHandler(onBack = onDismiss)
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(Color.Black.copy(alpha = 0.94f))
+                .testTag("sms_media_lightbox"),
+        ) {
+            if (isGif) {
+                AnimatedGifImage(
+                    source = source,
+                    contentDescription = "GIF preview",
+                    contentScale = ContentScale.Fit,
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .testTag("sms_lightbox_gif"),
+                )
+            } else {
+                SmsStaticImage(
+                    source = source,
+                    contentDescription = "Photo preview",
+                    contentScale = ContentScale.Fit,
+                    maxDimensionPx = 2048,
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .testTag("sms_lightbox_image"),
+                )
+            }
+
+            IconButton(
+                onClick = onDismiss,
+                modifier = Modifier
+                    .align(Alignment.TopEnd)
+                    .statusBarsPadding()
+                    .padding(16.dp)
+                    .testTag("btn_close_sms_lightbox"),
+            ) {
+                Icon(
+                    imageVector = Icons.Default.Close,
+                    contentDescription = "Close",
+                    tint = Color.White,
+                )
+            }
+        }
+    }
+}
+
+private suspend fun resolveSmsMediaDimensions(
+    context: Context,
+    source: String,
+): Pair<Int, Int>? {
+    if (source.isBlank()) return null
+    return withContext(Dispatchers.IO) {
+        try {
+            val bounds = BitmapFactory.Options().apply {
+                inJustDecodeBounds = true
+            }
+            if (source.startsWith("content://") || source.startsWith("file://")) {
+                context.contentResolver.openInputStream(Uri.parse(source))?.use { stream ->
+                    BitmapFactory.decodeStream(stream, null, bounds)
+                }
+            } else {
+                val file = File(source)
+                if (file.exists() && file.isFile) {
+                    BitmapFactory.decodeFile(source, bounds)
+                }
+            }
+            if (bounds.outWidth > 0 && bounds.outHeight > 0) {
+                bounds.outWidth to bounds.outHeight
+            } else {
+                null
+            }
+        } catch (ce: CancellationException) {
+            throw ce
+        } catch (_: Throwable) {
+            null
+        }
+    }
+}
+
+private suspend fun loadSmsBitmap(
+    context: Context,
+    source: String,
+    maxDimensionPx: Int,
+): ImageBitmap? {
+    if (source.isBlank() || maxDimensionPx <= 0) return null
+    if (!source.startsWith("content://") && !source.startsWith("file://")) {
+        return LocalBitmapCache.loadDownsampledBitmap(source, maxDimensionPx = maxDimensionPx)
+    }
+    return withContext(Dispatchers.IO) {
+        try {
+            val uri = Uri.parse(source)
+            val bounds = BitmapFactory.Options().apply {
+                inJustDecodeBounds = true
+            }
+            context.contentResolver.openInputStream(uri)?.use { stream ->
+                BitmapFactory.decodeStream(stream, null, bounds)
+            } ?: return@withContext null
+
+            val outWidth = bounds.outWidth
+            val outHeight = bounds.outHeight
+            if (outWidth <= 0 || outHeight <= 0) {
+                return@withContext null
+            }
+
+            var sampleSize = 1
+            while (outWidth / sampleSize > maxDimensionPx || outHeight / sampleSize > maxDimensionPx) {
+                sampleSize *= 2
+            }
+
+            val decodeOptions = BitmapFactory.Options().apply {
+                inSampleSize = sampleSize
+            }
+            context.contentResolver.openInputStream(uri)?.use { stream ->
+                BitmapFactory.decodeStream(stream, null, decodeOptions)?.asImageBitmap()
+            }
+        } catch (ce: CancellationException) {
+            throw ce
+        } catch (_: Throwable) {
+            null
         }
     }
 }

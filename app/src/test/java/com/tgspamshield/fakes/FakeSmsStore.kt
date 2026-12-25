@@ -31,11 +31,20 @@ class FakeSmsStore(
     val markedReadThreadIds: MutableList<Long> = mutableListOf()
     val deletedThreadIds: MutableList<Long> = mutableListOf()
     val deletedMessageIds: MutableList<Long> = mutableListOf()
+    data class SentMmsRecord(
+        val address: String,
+        val mediaPath: String,
+        val mimeType: String,
+        val caption: String,
+    )
+
     val sentMessages: MutableList<Pair<String, String>> = mutableListOf()
+    val sentMms: MutableList<SentMmsRecord> = mutableListOf()
     val systemBlockedAdded: MutableList<String> = mutableListOf()
     val systemBlockedRemoved: MutableList<String> = mutableListOf()
 
     var sendSmsResult: Boolean = true
+    var sendMmsResult: Boolean = true
     var insertOutgoingReturnsNull: Boolean = false
     var nextThreadId: Long = 100L
     var getThreadsGate: CompletableDeferred<Unit>? = null
@@ -144,6 +153,57 @@ class FakeSmsStore(
     override suspend fun sendSms(address: String, body: String): Boolean {
         sentMessages += address to body
         return sendSmsResult
+    }
+
+    override suspend fun sendMms(
+        address: String,
+        mediaPath: String,
+        mimeType: String,
+        caption: String,
+    ): Boolean {
+        sentMms += SentMmsRecord(address, mediaPath, mimeType, caption)
+        if (!sendMmsResult) return false
+
+        val existing = threads.firstOrNull { it.address == address }
+        val threadId = existing?.threadId ?: nextThreadId++
+        val timestampEpochMs = System.currentTimeMillis()
+        val msg = SmsMessageRecord(
+            id = nextMessageId++,
+            threadId = threadId,
+            address = address,
+            body = caption,
+            dateEpochMs = timestampEpochMs,
+            isIncoming = false,
+            isRead = true,
+            mediaUri = mediaPath,
+            mediaMimeType = mimeType,
+            isMms = true,
+        )
+        messagesByThread.getOrPut(threadId) { mutableListOf() }.add(msg)
+        val snippet = caption.ifBlank { "[MMS]" }
+        if (existing == null) {
+            threads.add(
+                0,
+                SmsThreadSummary(
+                    threadId = threadId,
+                    address = address,
+                    displayName = displayNames[address],
+                    snippet = snippet,
+                    dateEpochMs = timestampEpochMs,
+                    unreadCount = 0,
+                ),
+            )
+        } else {
+            val idx = threads.indexOfFirst { it.threadId == threadId }
+            if (idx >= 0) {
+                threads[idx] = threads[idx].copy(
+                    snippet = snippet,
+                    dateEpochMs = timestampEpochMs,
+                )
+            }
+        }
+        _cachedThreads.value = threads.toList()
+        return true
     }
 }
 

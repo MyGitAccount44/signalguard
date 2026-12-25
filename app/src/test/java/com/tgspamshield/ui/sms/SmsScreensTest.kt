@@ -1405,4 +1405,186 @@ class SmsScreensTest {
         composeRule.onNodeWithTag("floating_sms_top_bar").assertIsDisplayed()
         assertEquals(0, composeRule.onAllNodesWithTag("sms_thread_multiselect_bar").fetchSemanticsNodes().size)
     }
+
+    @Test
+    @Config(qualifiers = "w411dp-h891dp")
+    fun smsThreadDisplaysAttachMediaButton() {
+        val fakeStore = FakeSmsStore()
+        val viewModel = SmsThreadViewModel(
+            smsStore = fakeStore,
+            initialThreadId = 42L,
+            initialAddress = "+15550100",
+        )
+
+        composeRule.setContent {
+            TgSpamShieldTheme {
+                SmsThreadRoute(
+                    viewModel = viewModel,
+                    onBack = {},
+                )
+            }
+        }
+
+        composeRule.onNodeWithTag("btn_attach_media").assertIsDisplayed().assertIsEnabled()
+    }
+
+    @Test
+    @Config(qualifiers = "w411dp-h891dp")
+    fun smsThreadStagingGifShowsPreviewStripAndClearButtonRemovesIt() {
+        val fakeStore = FakeSmsStore()
+        val viewModel = SmsThreadViewModel(
+            smsStore = fakeStore,
+            initialThreadId = 42L,
+            initialAddress = "+15550100",
+        )
+
+        composeRule.setContent {
+            TgSpamShieldTheme {
+                SmsThreadRoute(
+                    viewModel = viewModel,
+                    onBack = {},
+                )
+            }
+        }
+
+        assertEquals(0, composeRule.onAllNodesWithTag("sms_staged_media_preview").fetchSemanticsNodes().size)
+
+        composeRule.runOnIdle {
+            viewModel.stageMedia(path = "/tmp/funny.gif", mimeType = "image/gif")
+        }
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithTag("sms_staged_media_preview").assertIsDisplayed()
+        composeRule.onNodeWithText("GIF").assertIsDisplayed()
+        composeRule.onNodeWithTag("btn_clear_staged_media").assertIsDisplayed().performClick()
+        composeRule.waitForIdle()
+
+        assertEquals(0, composeRule.onAllNodesWithTag("sms_staged_media_preview").fetchSemanticsNodes().size)
+        assertNull(viewModel.uiState.value.stagedMediaPath)
+        assertNull(viewModel.uiState.value.stagedMediaMimeType)
+    }
+
+    @Test
+    @Config(qualifiers = "w411dp-h891dp")
+    fun smsThreadSendingWithStagedGifAndEmptyTextCallsSendMmsAndClearsStagedMedia() {
+        val app = ApplicationProvider.getApplicationContext<ShieldApplication>()
+        Shadows.shadowOf(app).grantPermissions(Manifest.permission.SEND_SMS)
+
+        val fakeStore = FakeSmsStore(
+            initialThreads = listOf(
+                SmsThreadSummary(
+                    threadId = 42L,
+                    address = "+15550100",
+                    displayName = "Alex Neighbor",
+                    snippet = "Hi",
+                    dateEpochMs = 1_735_000_100_000L,
+                    unreadCount = 0,
+                ),
+            ),
+            initialDisplayNames = mapOf("+15550100" to "Alex Neighbor"),
+        )
+        val viewModel = SmsThreadViewModel(
+            smsStore = fakeStore,
+            initialThreadId = 42L,
+            initialAddress = "+15550100",
+        )
+
+        composeRule.setContent {
+            TgSpamShieldTheme {
+                SmsThreadRoute(
+                    viewModel = viewModel,
+                    onBack = {},
+                )
+            }
+        }
+
+        composeRule.onNodeWithTag("btn_send_sms").assertIsNotEnabled()
+
+        composeRule.runOnIdle {
+            viewModel.stageMedia(path = "/tmp/party.gif", mimeType = "image/gif")
+        }
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithTag("sms_staged_media_preview").assertIsDisplayed()
+        composeRule.onNodeWithTag("btn_send_sms").assertIsEnabled().performClick()
+        composeRule.waitForIdle()
+
+        assertEquals(
+            listOf(
+                FakeSmsStore.SentMmsRecord(
+                    address = "+15550100",
+                    mediaPath = "/tmp/party.gif",
+                    mimeType = "image/gif",
+                    caption = "",
+                ),
+            ),
+            fakeStore.sentMms,
+        )
+        assertTrue(fakeStore.sentMessages.isEmpty())
+        assertNull(viewModel.uiState.value.stagedMediaPath)
+        assertNull(viewModel.uiState.value.stagedMediaMimeType)
+        assertEquals(0, composeRule.onAllNodesWithTag("sms_staged_media_preview").fetchSemanticsNodes().size)
+
+        val sentMsgId = fakeStore.messagesByThread[42L]?.lastOrNull()?.id
+        assertTrue(sentMsgId != null)
+        composeRule.onNodeWithTag("sms_media_bubble_$sentMsgId", useUnmergedTree = true).assertIsDisplayed()
+    }
+
+    @Test
+    @Config(qualifiers = "w411dp-h891dp")
+    fun smsThreadRendersInlineMmsGifBubbleAndOpensLightboxOnTap() {
+        val fakeStore = FakeSmsStore(
+            initialThreads = listOf(
+                SmsThreadSummary(
+                    threadId = 42L,
+                    address = "+15550100",
+                    displayName = "Alex Neighbor",
+                    snippet = "[GIF]",
+                    dateEpochMs = 1_735_000_200_000L,
+                    unreadCount = 0,
+                ),
+            ),
+            initialMessages = mapOf(
+                42L to listOf(
+                    SmsMessageRecord(
+                        id = 77L,
+                        threadId = 42L,
+                        address = "+15550100",
+                        body = "",
+                        dateEpochMs = 1_735_000_200_000L,
+                        isIncoming = true,
+                        isRead = true,
+                        mediaUri = "/tmp/dance.gif",
+                        mediaMimeType = "image/gif",
+                        isMms = true,
+                    ),
+                ),
+            ),
+            initialDisplayNames = mapOf("+15550100" to "Alex Neighbor"),
+        )
+        val viewModel = SmsThreadViewModel(
+            smsStore = fakeStore,
+            initialThreadId = 42L,
+            initialAddress = "+15550100",
+        )
+
+        composeRule.setContent {
+            TgSpamShieldTheme {
+                SmsThreadRoute(
+                    viewModel = viewModel,
+                    onBack = {},
+                )
+            }
+        }
+
+        composeRule.onNodeWithTag("sms_media_bubble_77", useUnmergedTree = true).assertIsDisplayed().performClick()
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithTag("sms_media_lightbox").assertIsDisplayed()
+        composeRule.onNodeWithTag("sms_lightbox_gif", useUnmergedTree = true).assertIsDisplayed()
+
+        composeRule.onNodeWithTag("btn_close_sms_lightbox").performClick()
+        composeRule.waitForIdle()
+        assertEquals(0, composeRule.onAllNodesWithTag("sms_media_lightbox").fetchSemanticsNodes().size)
+    }
 }

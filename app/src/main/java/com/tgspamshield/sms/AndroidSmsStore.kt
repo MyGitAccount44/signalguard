@@ -5,15 +5,22 @@ import android.content.ContentUris
 import android.content.ContentValues
 import android.content.Context
 import android.content.pm.PackageManager
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
 import android.net.Uri
 import android.os.Build
 import android.provider.BlockedNumberContract
 import android.provider.ContactsContract
 import android.provider.Telephony
 import android.telephony.SmsManager
+import android.util.Log
+import android.webkit.MimeTypeMap
 import androidx.core.content.ContextCompat
+import androidx.core.content.FileProvider
 import com.tgspamshield.domain.messaging.MessageDeliveryStatus
 import com.tgspamshield.domain.sms.IncomingSms
+import com.tgspamshield.domain.sms.MmsPduEncoder
+import com.tgspamshield.domain.sms.SmsAddressNormalizer
 import com.tgspamshield.domain.sms.SmsMessageRecord
 import com.tgspamshield.domain.sms.SmsStore
 import com.tgspamshield.domain.sms.SmsThreadSummary
@@ -22,7 +29,12 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.withContext
+import java.io.ByteArrayOutputStream
+import java.io.File
 import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.CopyOnWriteArrayList
+import java.util.concurrent.atomic.AtomicLong
+import kotlin.math.abs
 
 class AndroidSmsStore(
     context: Context,
@@ -36,6 +48,8 @@ class AndroidSmsStore(
 
     private val contactNameCache = ConcurrentHashMap<String, CacheEntry<String?>>()
     private val savedContactCache = ConcurrentHashMap<String, CacheEntry<Boolean>>()
+    private val sentMmsCache = CopyOnWriteArrayList<CachedSentMms>()
+    private val nextCachedMmsId = AtomicLong(-1L)
 
     override suspend fun insertIncoming(sms: IncomingSms, markSeen: Boolean): Long? =
         withContext(Dispatchers.IO) {
@@ -194,91 +208,50 @@ class AndroidSmsStore(
 
     override suspend fun getMessagesForThread(threadId: Long): List<SmsMessageRecord> =
         withContext(Dispatchers.IO) {
-            runCatching {
-                val projection = arrayOf(
-                    Telephony.Sms._ID,
-                    Telephony.Sms.THREAD_ID,
-                    Telephony.Sms.ADDRESS,
-                    Telephony.Sms.BODY,
-                    Telephony.Sms.DATE,
-                    Telephony.Sms.TYPE,
-                    Telephony.Sms.READ,
-                    Telephony.Sms.STATUS,
-                )
-                val messages = mutableListOf<SmsMessageRecord>()
-                appContext.contentResolver.query(
-                    Telephony.Sms.CONTENT_URI,
-                    projection,
-                    "${Telephony.Sms.THREAD_ID} = ?",
-                    arrayOf(threadId.toString()),
-                    "${Telephony.Sms.DATE} ASC",
-                )?.use { cursor ->
-                    val idIdx = cursor.getColumnIndex(Telephony.Sms._ID)
-                    val threadIdIdx = cursor.getColumnIndex(Telephony.Sms.THREAD_ID)
-                    val addressIdx = cursor.getColumnIndex(Telephony.Sms.ADDRESS)
-                    val bodyIdx = cursor.getColumnIndex(Telephony.Sms.BODY)
-                    val dateIdx = cursor.getColumnIndex(Telephony.Sms.DATE)
-                    val typeIdx = cursor.getColumnIndex(Telephony.Sms.TYPE)
-                    val readIdx = cursor.getColumnIndex(Telephony.Sms.READ)
-                    val statusIdx = cursor.getColumnIndex(Telephony.Sms.STATUS)
+            val smsMessages = querySmsMessagesForThread(threadId)
+            val fallbackAddress = smsMessages.firstOrNull { it.address.isNotBlank() }?.address
+                ?: _cachedThreads.value.firstOrNull { it.threadId == threadId }?.address
+                ?: ""
+            val mmsMessages = queryMmsMessagesForThread(threadId, fallbackAddress)
 
-                    while (cursor.moveToNext()) {
-                        val id = if (idIdx >= 0 && !cursor.isNull(idIdx)) {
-                            cursor.getLong(idIdx)
-                        } else {
-                            0L
-                        }
-                        val rowThreadId = if (threadIdIdx >= 0 && !cursor.isNull(threadIdIdx)) {
-                            cursor.getLong(threadIdIdx)
-                        } else {
-                            threadId
-                        }
-                        val address = if (addressIdx >= 0 && !cursor.isNull(addressIdx)) {
-                            cursor.getString(addressIdx).orEmpty()
-                        } else {
-                            ""
-                        }
-                        val body = if (bodyIdx >= 0 && !cursor.isNull(bodyIdx)) {
-                            cursor.getString(bodyIdx).orEmpty()
-                        } else {
-                            ""
-                        }
-                        val date = if (dateIdx >= 0 && !cursor.isNull(dateIdx)) {
-                            cursor.getLong(dateIdx)
-                        } else {
-                            0L
-                        }
-                        val type = if (typeIdx >= 0 && !cursor.isNull(typeIdx)) {
-                            cursor.getInt(typeIdx)
-                        } else {
-                            Telephony.Sms.MESSAGE_TYPE_INBOX
-                        }
-                        val read = if (readIdx >= 0 && !cursor.isNull(readIdx)) {
-                            cursor.getInt(readIdx)
-                        } else {
-                            1
-                        }
-                        val status = if (statusIdx >= 0 && !cursor.isNull(statusIdx)) {
-                            cursor.getInt(statusIdx)
-                        } else {
-                            Telephony.Sms.STATUS_NONE
-                        }
-                        messages.add(
-                            SmsMessageRecord(
-                                id = id,
-                                threadId = rowThreadId,
-                                address = address,
-                                body = body,
-                                dateEpochMs = date,
-                                isIncoming = type == Telephony.Sms.MESSAGE_TYPE_INBOX,
-                                isRead = read != 0,
-                                deliveryStatus = mapSmsDeliveryStatus(type = type, status = status),
-                            ),
-                        )
+            val knownAddresses = buildSet {
+                smsMessages.forEach { msg ->
+                    val norm = SmsAddressNormalizer.normalize(msg.address)
+                    if (norm.isNotEmpty()) add(norm)
+                }
+                mmsMessages.forEach { msg ->
+                    val norm = SmsAddressNormalizer.normalize(msg.address)
+                    if (norm.isNotEmpty()) add(norm)
+                }
+                val fallbackNorm = SmsAddressNormalizer.normalize(fallbackAddress)
+                if (fallbackNorm.isNotEmpty()) add(fallbackNorm)
+            }
+
+            val cachedMmsMessages = sentMmsCache.mapNotNull { entry ->
+                val matchesThread = when {
+                    entry.record.threadId > 0L && entry.record.threadId == threadId -> true
+                    knownAddresses.isNotEmpty() && entry.normalizedAddress in knownAddresses -> true
+                    threadId <= 0L && entry.record.threadId <= 0L -> true
+                    else -> false
+                }
+                if (!matchesThread) {
+                    null
+                } else {
+                    val alreadyInTelephony = mmsMessages.any { mmsMsg ->
+                        isDuplicateMmsRecord(cached = entry.record, queried = mmsMsg)
+                    }
+                    if (alreadyInTelephony) {
+                        null
+                    } else if (entry.record.threadId <= 0L && threadId > 0L) {
+                        entry.record.copy(threadId = threadId)
+                    } else {
+                        entry.record
                     }
                 }
-                messages
-            }.getOrDefault(emptyList())
+            }
+
+            (smsMessages + mmsMessages + cachedMmsMessages)
+                .sortedWith(compareBy<SmsMessageRecord> { it.dateEpochMs }.thenBy { it.id })
         }
 
     override suspend fun markThreadRead(threadId: Long) {
@@ -381,18 +354,655 @@ class AndroidSmsStore(
     override suspend fun sendSms(address: String, body: String): Boolean =
         withContext(Dispatchers.IO) {
             runCatching {
-                val smsManager = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-                    appContext.getSystemService(SmsManager::class.java)
-                } else {
-                    @Suppress("DEPRECATION")
-                    SmsManager.getDefault()
-                }
-                val manager = smsManager ?: return@runCatching false
+                val manager = getSmsManager() ?: return@runCatching false
                 val parts = manager.divideMessage(body)
                 manager.sendMultipartTextMessage(address, null, parts, null, null)
                 true
             }.getOrDefault(false)
         }
+
+    override suspend fun sendMms(
+        address: String,
+        mediaPath: String,
+        mimeType: String,
+        caption: String,
+    ): Boolean = withContext(Dispatchers.IO) {
+        val trimmedAddress = address.trim()
+        if (trimmedAddress.isBlank() || mediaPath.isBlank()) {
+            Log.w(TAG, "sendMms aborted: blank address or mediaPath")
+            return@withContext false
+        }
+
+        val rawBytes = readMediaBytes(mediaPath)
+        if (rawBytes == null || rawBytes.isEmpty()) {
+            Log.w(TAG, "sendMms aborted: unable to read media bytes from $mediaPath")
+            return@withContext false
+        }
+
+        val normalizedMime = mimeType.trim().lowercase().ifEmpty { "application/octet-stream" }
+        val prepared = prepareMmsPayload(rawBytes, normalizedMime) ?: return@withContext false
+
+        val nowMs = nowEpochMs()
+        val fileTimestamp = System.currentTimeMillis()
+        val mediaFileName = "mms_sent_$fileTimestamp.${prepared.extension}"
+
+        val pduBytes = runCatching {
+            MmsPduEncoder.encodeSendReq(
+                recipientAddress = trimmedAddress,
+                mediaBytes = prepared.bytes,
+                mimeType = prepared.mimeType,
+                fileName = mediaFileName,
+                caption = caption,
+            )
+        }.onFailure { err ->
+            Log.w(TAG, "Failed to encode MMS SendReq PDU", err)
+        }.getOrNull() ?: return@withContext false
+
+        val pduFile = File(appContext.cacheDir, "mms_out_$fileTimestamp.pdu")
+        val pduUri = runCatching {
+            pduFile.writeBytes(pduBytes)
+            FileProvider.getUriForFile(
+                appContext,
+                "${appContext.packageName}.fileprovider",
+                pduFile,
+            )
+        }.onFailure { err ->
+            Log.w(TAG, "Failed to write MMS PDU or create FileProvider URI", err)
+        }.getOrNull() ?: return@withContext false
+
+        val manager = getSmsManager()
+        if (manager == null) {
+            Log.w(TAG, "sendMms aborted: SmsManager unavailable")
+            return@withContext false
+        }
+
+        val sendResult = runCatching {
+            manager.sendMultimediaMessage(appContext, pduUri, null, null, null)
+        }.onFailure { err ->
+            Log.w(TAG, "sendMultimediaMessage failed", err)
+        }
+        if (sendResult.isFailure) {
+            return@withContext false
+        }
+
+        val savedMediaFile = runCatching {
+            val mediaDir = File(appContext.filesDir, MMS_MEDIA_DIR).apply { mkdirs() }
+            File(mediaDir, mediaFileName).apply { writeBytes(prepared.bytes) }
+        }.onFailure { err ->
+            Log.w(TAG, "Failed to persist sent MMS media file", err)
+        }.getOrNull()
+
+        val resolvedThreadId = resolveOrCreateThreadId(trimmedAddress)
+        val persisted = persistSentMmsToTelephony(
+            address = trimmedAddress,
+            threadId = resolvedThreadId,
+            dateEpochMs = nowMs,
+            caption = caption,
+            mimeType = prepared.mimeType,
+            fileName = mediaFileName,
+            payloadBytes = prepared.bytes,
+        )
+
+        val finalThreadId = persisted.threadId ?: resolvedThreadId ?: 0L
+        val recordId = persisted.mmsId ?: nextCachedMmsId.getAndDecrement()
+        val cachedMediaUri = savedMediaFile?.absolutePath ?: mediaPath
+
+        sentMmsCache.add(
+            CachedSentMms(
+                normalizedAddress = SmsAddressNormalizer.normalize(trimmedAddress),
+                record = SmsMessageRecord(
+                    id = recordId,
+                    threadId = finalThreadId,
+                    address = trimmedAddress,
+                    body = caption,
+                    dateEpochMs = nowMs,
+                    isIncoming = false,
+                    isRead = true,
+                    deliveryStatus = MessageDeliveryStatus.SENT,
+                    mediaUri = cachedMediaUri,
+                    mediaMimeType = prepared.mimeType,
+                    isMms = true,
+                ),
+            ),
+        )
+
+        true
+    }
+
+    private fun getSmsManager(): SmsManager? = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+        appContext.getSystemService(SmsManager::class.java)
+    } else {
+        @Suppress("DEPRECATION")
+        SmsManager.getDefault()
+    }
+
+    private fun readMediaBytes(mediaPath: String): ByteArray? = runCatching {
+        if (mediaPath.startsWith("content://") || mediaPath.startsWith("file://")) {
+            val uri = Uri.parse(mediaPath)
+            appContext.contentResolver.openInputStream(uri)?.use { it.readBytes() }
+        } else {
+            File(mediaPath).takeIf { it.exists() && it.isFile }?.readBytes()
+        }
+    }.onFailure { err ->
+        Log.w(TAG, "Error reading media bytes from $mediaPath", err)
+    }.getOrNull()
+
+    private fun prepareMmsPayload(rawBytes: ByteArray, mimeType: String): PreparedMmsPayload? {
+        if (mimeType.equals("image/gif", ignoreCase = true)) {
+            if (rawBytes.size > MAX_MMS_GIF_BYTES) {
+                Log.w(TAG, "GIF exceeds 1.5 MB MMS limit (${rawBytes.size} bytes)")
+                return null
+            }
+            return PreparedMmsPayload(
+                bytes = rawBytes,
+                mimeType = "image/gif",
+                extension = "gif",
+            )
+        }
+
+        if (mimeType.startsWith("image/", ignoreCase = true) && rawBytes.size > MAX_MMS_IMAGE_BYTES) {
+            val decoded = BitmapFactory.decodeByteArray(rawBytes, 0, rawBytes.size)
+            if (decoded == null) {
+                Log.w(TAG, "Failed to decode oversized image ($mimeType, ${rawBytes.size} bytes)")
+                return null
+            }
+
+            var currentBitmap: Bitmap = decoded
+            val qualities = intArrayOf(85, 70, 55, 40)
+
+            try {
+                for (scaleStep in 0..4) {
+                    if (scaleStep > 0) {
+                        val nextWidth = (currentBitmap.width * 0.75f).toInt().coerceAtLeast(1)
+                        val nextHeight = (currentBitmap.height * 0.75f).toInt().coerceAtLeast(1)
+                        if (nextWidth == currentBitmap.width && nextHeight == currentBitmap.height) {
+                            break
+                        }
+                        val scaled = Bitmap.createScaledBitmap(currentBitmap, nextWidth, nextHeight, true)
+                        if (currentBitmap !== decoded && currentBitmap !== scaled && !currentBitmap.isRecycled) {
+                            currentBitmap.recycle()
+                        }
+                        currentBitmap = scaled
+                    }
+
+                    for (quality in qualities) {
+                        val baos = ByteArrayOutputStream()
+                        val compressed = currentBitmap.compress(Bitmap.CompressFormat.JPEG, quality, baos)
+                        if (compressed) {
+                            val candidate = baos.toByteArray()
+                            if (candidate.size <= MAX_MMS_IMAGE_BYTES) {
+                                return PreparedMmsPayload(
+                                    bytes = candidate,
+                                    mimeType = "image/jpeg",
+                                    extension = "jpg",
+                                )
+                            }
+                        }
+                    }
+                }
+            } finally {
+                if (currentBitmap !== decoded && !currentBitmap.isRecycled) {
+                    currentBitmap.recycle()
+                }
+                if (!decoded.isRecycled) {
+                    decoded.recycle()
+                }
+            }
+
+            Log.w(TAG, "Unable to compress image under $MAX_MMS_IMAGE_BYTES bytes for MMS")
+            return null
+        }
+
+        return PreparedMmsPayload(
+            bytes = rawBytes,
+            mimeType = mimeType,
+            extension = extensionForMimeType(mimeType),
+        )
+    }
+
+    private fun extensionForMimeType(mimeType: String): String = when (mimeType.lowercase()) {
+        "image/gif" -> "gif"
+        "image/jpeg", "image/jpg" -> "jpg"
+        "image/png" -> "png"
+        "image/webp" -> "webp"
+        "image/tiff" -> "tiff"
+        else -> MimeTypeMap.getSingleton()
+            .getExtensionFromMimeType(mimeType)
+            ?.takeIf { it.isNotBlank() }
+            ?: "bin"
+    }
+
+    private fun resolveOrCreateThreadId(address: String): Long? {
+        val fromThreads = runCatching {
+            Telephony.Threads.getOrCreateThreadId(appContext, address)
+        }.getOrNull()?.takeIf { it > 0L }
+        if (fromThreads != null) return fromThreads
+
+        val normalizedTarget = SmsAddressNormalizer.normalize(address)
+        _cachedThreads.value.firstOrNull {
+            normalizedTarget.isNotEmpty() && SmsAddressNormalizer.normalize(it.address) == normalizedTarget
+        }?.threadId?.takeIf { it > 0L }?.let { return it }
+
+        return runCatching {
+            appContext.contentResolver.query(
+                Telephony.Sms.CONTENT_URI,
+                arrayOf(Telephony.Sms.THREAD_ID, Telephony.Sms.ADDRESS),
+                null,
+                null,
+                "${Telephony.Sms.DATE} DESC",
+            )?.use { cursor ->
+                val threadIdIdx = cursor.getColumnIndex(Telephony.Sms.THREAD_ID)
+                val addressIdx = cursor.getColumnIndex(Telephony.Sms.ADDRESS)
+                var matchedThreadId: Long? = null
+                while (cursor.moveToNext()) {
+                    if (threadIdIdx < 0 || cursor.isNull(threadIdIdx)) continue
+                    val rowAddress = if (addressIdx >= 0 && !cursor.isNull(addressIdx)) {
+                        cursor.getString(addressIdx).orEmpty()
+                    } else {
+                        ""
+                    }
+                    if (rowAddress == address ||
+                        (normalizedTarget.isNotEmpty() && SmsAddressNormalizer.normalize(rowAddress) == normalizedTarget)
+                    ) {
+                        val found = cursor.getLong(threadIdIdx)
+                        if (found > 0L) {
+                            matchedThreadId = found
+                            break
+                        }
+                    }
+                }
+                matchedThreadId
+            }
+        }.getOrNull()
+    }
+
+    private fun persistSentMmsToTelephony(
+        address: String,
+        threadId: Long?,
+        dateEpochMs: Long,
+        caption: String,
+        mimeType: String,
+        fileName: String,
+        payloadBytes: ByteArray,
+    ): PersistedMmsResult = runCatching {
+        val mmsValues = ContentValues().apply {
+            if (threadId != null && threadId > 0L) {
+                put(Telephony.Mms.THREAD_ID, threadId)
+            }
+            put(Telephony.Mms.DATE, dateEpochMs / 1000L)
+            put(Telephony.Mms.MESSAGE_BOX, Telephony.Mms.MESSAGE_BOX_SENT)
+            put(Telephony.Mms.READ, 1)
+            put(Telephony.Mms.SEEN, 1)
+            put(Telephony.Mms.CONTENT_TYPE, "application/vnd.wap.multipart.related")
+        }
+        val insertedMmsUri = appContext.contentResolver.insert(
+            Telephony.Mms.Sent.CONTENT_URI,
+            mmsValues,
+        ) ?: return@runCatching PersistedMmsResult(threadId = threadId)
+
+        val mmsId = runCatching { ContentUris.parseId(insertedMmsUri) }
+            .getOrNull()
+            ?.takeIf { it >= 0L }
+        val resolvedThreadId = queryMmsThreadId(insertedMmsUri) ?: threadId
+
+        if (mmsId != null) {
+            val partUri = Uri.parse("content://mms/$mmsId/part")
+
+            val mediaPartValues = ContentValues().apply {
+                put(Telephony.Mms.Part.MSG_ID, mmsId)
+                put(Telephony.Mms.Part.SEQ, 0)
+                put(Telephony.Mms.Part.CONTENT_TYPE, mimeType)
+                put(Telephony.Mms.Part.NAME, fileName)
+                put(Telephony.Mms.Part.CONTENT_LOCATION, fileName)
+                put(Telephony.Mms.Part.CONTENT_ID, "<$fileName>")
+            }
+            val insertedPartUri = runCatching {
+                appContext.contentResolver.insert(partUri, mediaPartValues)
+            }.getOrNull()
+
+            if (insertedPartUri != null) {
+                runCatching {
+                    appContext.contentResolver.openOutputStream(insertedPartUri)?.use { out ->
+                        out.write(payloadBytes)
+                    }
+                }
+            }
+
+            if (caption.isNotBlank()) {
+                val textPartValues = ContentValues().apply {
+                    put(Telephony.Mms.Part.MSG_ID, mmsId)
+                    put(Telephony.Mms.Part.SEQ, 1)
+                    put(Telephony.Mms.Part.CONTENT_TYPE, "text/plain")
+                    put(Telephony.Mms.Part.CHARSET, 106)
+                    put(Telephony.Mms.Part.NAME, "text_0.txt")
+                    put(Telephony.Mms.Part.CONTENT_LOCATION, "text_0.txt")
+                    put(Telephony.Mms.Part.CONTENT_ID, "<text_0.txt>")
+                    put(Telephony.Mms.Part.TEXT, caption)
+                }
+                runCatching {
+                    appContext.contentResolver.insert(partUri, textPartValues)
+                }
+            }
+
+            runCatching {
+                val addrUri = Uri.parse("content://mms/$mmsId/addr")
+                val addrValues = ContentValues().apply {
+                    put(Telephony.Mms.Addr.MSG_ID, mmsId)
+                    put(Telephony.Mms.Addr.ADDRESS, address)
+                    put(Telephony.Mms.Addr.TYPE, MMS_ADDR_TYPE_TO)
+                    put(Telephony.Mms.Addr.CHARSET, 106)
+                }
+                appContext.contentResolver.insert(addrUri, addrValues)
+            }
+        }
+
+        PersistedMmsResult(mmsId = mmsId, threadId = resolvedThreadId)
+    }.onFailure { err ->
+        Log.w(TAG, "Best-effort Telephony MMS persistence skipped", err)
+    }.getOrDefault(PersistedMmsResult(threadId = threadId))
+
+    private fun querySmsMessagesForThread(threadId: Long): List<SmsMessageRecord> = runCatching {
+        val projection = arrayOf(
+            Telephony.Sms._ID,
+            Telephony.Sms.THREAD_ID,
+            Telephony.Sms.ADDRESS,
+            Telephony.Sms.BODY,
+            Telephony.Sms.DATE,
+            Telephony.Sms.TYPE,
+            Telephony.Sms.READ,
+            Telephony.Sms.STATUS,
+        )
+        val messages = mutableListOf<SmsMessageRecord>()
+        appContext.contentResolver.query(
+            Telephony.Sms.CONTENT_URI,
+            projection,
+            "${Telephony.Sms.THREAD_ID} = ?",
+            arrayOf(threadId.toString()),
+            "${Telephony.Sms.DATE} ASC",
+        )?.use { cursor ->
+            val idIdx = cursor.getColumnIndex(Telephony.Sms._ID)
+            val threadIdIdx = cursor.getColumnIndex(Telephony.Sms.THREAD_ID)
+            val addressIdx = cursor.getColumnIndex(Telephony.Sms.ADDRESS)
+            val bodyIdx = cursor.getColumnIndex(Telephony.Sms.BODY)
+            val dateIdx = cursor.getColumnIndex(Telephony.Sms.DATE)
+            val typeIdx = cursor.getColumnIndex(Telephony.Sms.TYPE)
+            val readIdx = cursor.getColumnIndex(Telephony.Sms.READ)
+            val statusIdx = cursor.getColumnIndex(Telephony.Sms.STATUS)
+
+            while (cursor.moveToNext()) {
+                val id = if (idIdx >= 0 && !cursor.isNull(idIdx)) {
+                    cursor.getLong(idIdx)
+                } else {
+                    0L
+                }
+                val rowThreadId = if (threadIdIdx >= 0 && !cursor.isNull(threadIdIdx)) {
+                    cursor.getLong(threadIdIdx)
+                } else {
+                    threadId
+                }
+                val address = if (addressIdx >= 0 && !cursor.isNull(addressIdx)) {
+                    cursor.getString(addressIdx).orEmpty()
+                } else {
+                    ""
+                }
+                val body = if (bodyIdx >= 0 && !cursor.isNull(bodyIdx)) {
+                    cursor.getString(bodyIdx).orEmpty()
+                } else {
+                    ""
+                }
+                val date = if (dateIdx >= 0 && !cursor.isNull(dateIdx)) {
+                    cursor.getLong(dateIdx)
+                } else {
+                    0L
+                }
+                val type = if (typeIdx >= 0 && !cursor.isNull(typeIdx)) {
+                    cursor.getInt(typeIdx)
+                } else {
+                    Telephony.Sms.MESSAGE_TYPE_INBOX
+                }
+                val read = if (readIdx >= 0 && !cursor.isNull(readIdx)) {
+                    cursor.getInt(readIdx)
+                } else {
+                    1
+                }
+                val status = if (statusIdx >= 0 && !cursor.isNull(statusIdx)) {
+                    cursor.getInt(statusIdx)
+                } else {
+                    Telephony.Sms.STATUS_NONE
+                }
+                messages.add(
+                    SmsMessageRecord(
+                        id = id,
+                        threadId = rowThreadId,
+                        address = address,
+                        body = body,
+                        dateEpochMs = date,
+                        isIncoming = type == Telephony.Sms.MESSAGE_TYPE_INBOX,
+                        isRead = read != 0,
+                        deliveryStatus = mapSmsDeliveryStatus(type = type, status = status),
+                    ),
+                )
+            }
+        }
+        messages
+    }.getOrDefault(emptyList())
+
+    private fun queryMmsMessagesForThread(
+        threadId: Long,
+        fallbackAddress: String,
+    ): List<SmsMessageRecord> = runCatching {
+        val projection = arrayOf(
+            Telephony.Mms._ID,
+            Telephony.Mms.THREAD_ID,
+            Telephony.Mms.DATE,
+            Telephony.Mms.MESSAGE_BOX,
+            Telephony.Mms.READ,
+        )
+        val messages = mutableListOf<SmsMessageRecord>()
+        appContext.contentResolver.query(
+            Telephony.Mms.CONTENT_URI,
+            projection,
+            "${Telephony.Mms.THREAD_ID} = ?",
+            arrayOf(threadId.toString()),
+            "${Telephony.Mms.DATE} ASC",
+        )?.use { cursor ->
+            val idIdx = cursor.getColumnIndex(Telephony.Mms._ID)
+            val threadIdIdx = cursor.getColumnIndex(Telephony.Mms.THREAD_ID)
+            val dateIdx = cursor.getColumnIndex(Telephony.Mms.DATE)
+            val msgBoxIdx = cursor.getColumnIndex(Telephony.Mms.MESSAGE_BOX)
+            val readIdx = cursor.getColumnIndex(Telephony.Mms.READ)
+
+            while (cursor.moveToNext()) {
+                val mmsId = if (idIdx >= 0 && !cursor.isNull(idIdx)) {
+                    cursor.getLong(idIdx)
+                } else {
+                    0L
+                }
+                val rowThreadId = if (threadIdIdx >= 0 && !cursor.isNull(threadIdIdx)) {
+                    cursor.getLong(threadIdIdx)
+                } else {
+                    threadId
+                }
+                val rawDate = if (dateIdx >= 0 && !cursor.isNull(dateIdx)) {
+                    cursor.getLong(dateIdx)
+                } else {
+                    0L
+                }
+                // Telephony.Mms.DATE is stored in seconds since epoch.
+                val dateEpochMs = if (rawDate in 1L until 1_000_000_000_000L) {
+                    rawDate * 1000L
+                } else {
+                    rawDate
+                }
+                val msgBox = if (msgBoxIdx >= 0 && !cursor.isNull(msgBoxIdx)) {
+                    cursor.getInt(msgBoxIdx)
+                } else {
+                    Telephony.Mms.MESSAGE_BOX_INBOX
+                }
+                val read = if (readIdx >= 0 && !cursor.isNull(readIdx)) {
+                    cursor.getInt(readIdx)
+                } else {
+                    1
+                }
+
+                val partsContent = readMmsParts(mmsId)
+                val mmsAddress = queryMmsAddress(mmsId) ?: fallbackAddress
+
+                messages.add(
+                    SmsMessageRecord(
+                        id = mmsId,
+                        threadId = rowThreadId,
+                        address = mmsAddress,
+                        body = partsContent.body,
+                        dateEpochMs = dateEpochMs,
+                        isIncoming = msgBox == Telephony.Mms.MESSAGE_BOX_INBOX,
+                        isRead = read != 0,
+                        deliveryStatus = if (msgBox == Telephony.Mms.MESSAGE_BOX_OUTBOX) {
+                            MessageDeliveryStatus.SENDING
+                        } else {
+                            MessageDeliveryStatus.SENT
+                        },
+                        mediaUri = partsContent.mediaUri,
+                        mediaMimeType = partsContent.mediaMimeType,
+                        isMms = true,
+                    ),
+                )
+            }
+        }
+        messages
+    }.getOrDefault(emptyList())
+
+    private fun readMmsParts(mmsId: Long): MmsPartsContent {
+        val textBuilder = StringBuilder()
+        var mediaUri: String? = null
+        var mediaMimeType: String? = null
+
+        runCatching {
+            appContext.contentResolver.query(
+                MMS_PART_CONTENT_URI,
+                arrayOf(
+                    Telephony.Mms.Part._ID,
+                    Telephony.Mms.Part.CONTENT_TYPE,
+                    Telephony.Mms.Part.TEXT,
+                ),
+                "${Telephony.Mms.Part.MSG_ID} = ?",
+                arrayOf(mmsId.toString()),
+                null,
+            )?.use { cursor ->
+                val idIdx = cursor.getColumnIndex(Telephony.Mms.Part._ID)
+                val ctIdx = cursor.getColumnIndex(Telephony.Mms.Part.CONTENT_TYPE)
+                val textIdx = cursor.getColumnIndex(Telephony.Mms.Part.TEXT)
+
+                while (cursor.moveToNext()) {
+                    val partId = if (idIdx >= 0 && !cursor.isNull(idIdx)) {
+                        cursor.getLong(idIdx)
+                    } else {
+                        -1L
+                    }
+                    val contentType = if (ctIdx >= 0 && !cursor.isNull(ctIdx)) {
+                        cursor.getString(ctIdx).orEmpty().trim()
+                    } else {
+                        ""
+                    }
+
+                    if (contentType.equals("text/plain", ignoreCase = true)) {
+                        val inlineText = if (textIdx >= 0 && !cursor.isNull(textIdx)) {
+                            cursor.getString(textIdx)
+                        } else {
+                            null
+                        }
+                        val partText = inlineText ?: if (partId >= 0L) {
+                            readPartTextFromStream(partId)
+                        } else {
+                            null
+                        }
+                        if (!partText.isNullOrEmpty()) {
+                            if (textBuilder.isNotEmpty()) {
+                                textBuilder.append('\n')
+                            }
+                            textBuilder.append(partText)
+                        }
+                    } else if (mediaUri == null && contentType.startsWith("image/", ignoreCase = true) && partId >= 0L) {
+                        mediaUri = "content://mms/part/$partId"
+                        mediaMimeType = contentType
+                    }
+                }
+            }
+        }.onFailure { err ->
+            Log.w(TAG, "Failed to read MMS parts for mmsId=$mmsId", err)
+        }
+
+        return MmsPartsContent(
+            body = textBuilder.toString(),
+            mediaUri = mediaUri,
+            mediaMimeType = mediaMimeType,
+        )
+    }
+
+    private fun readPartTextFromStream(partId: Long): String? = runCatching {
+        val partUri = Uri.withAppendedPath(MMS_PART_CONTENT_URI, partId.toString())
+        appContext.contentResolver.openInputStream(partUri)?.use { input ->
+            input.bufferedReader(Charsets.UTF_8).readText()
+        }
+    }.getOrNull()
+
+    private fun queryMmsAddress(mmsId: Long): String? = runCatching {
+        val addrUri = Uri.parse("content://mms/$mmsId/addr")
+        appContext.contentResolver.query(
+            addrUri,
+            arrayOf(Telephony.Mms.Addr.ADDRESS, Telephony.Mms.Addr.TYPE),
+            null,
+            null,
+            null,
+        )?.use { cursor ->
+            val addrIdx = cursor.getColumnIndex(Telephony.Mms.Addr.ADDRESS)
+            val typeIdx = cursor.getColumnIndex(Telephony.Mms.Addr.TYPE)
+            var matchedAddress: String? = null
+            var fallback: String? = null
+            while (cursor.moveToNext()) {
+                if (addrIdx < 0 || cursor.isNull(addrIdx)) continue
+                val candidate = cursor.getString(addrIdx).orEmpty().trim()
+                if (candidate.isEmpty() || candidate == "insert-address-token") continue
+                val type = if (typeIdx >= 0 && !cursor.isNull(typeIdx)) cursor.getInt(typeIdx) else 0
+                if (type == MMS_ADDR_TYPE_FROM || type == MMS_ADDR_TYPE_TO) {
+                    matchedAddress = candidate
+                    break
+                }
+                if (fallback == null) fallback = candidate
+            }
+            matchedAddress ?: fallback
+        }
+    }.getOrNull()
+
+    private fun queryMmsThreadId(mmsUri: Uri): Long? = runCatching {
+        appContext.contentResolver.query(
+            mmsUri,
+            arrayOf(Telephony.Mms.THREAD_ID),
+            null,
+            null,
+            null,
+        )?.use { cursor ->
+            if (cursor.moveToFirst()) {
+                val idx = cursor.getColumnIndex(Telephony.Mms.THREAD_ID)
+                if (idx >= 0 && !cursor.isNull(idx)) cursor.getLong(idx).takeIf { it > 0L } else null
+            } else {
+                null
+            }
+        }
+    }.getOrNull()
+
+    private fun isDuplicateMmsRecord(
+        cached: SmsMessageRecord,
+        queried: SmsMessageRecord,
+    ): Boolean {
+        if (cached.id > 0L && cached.id == queried.id) return true
+        if (queried.isIncoming) return false
+        if (queried.body != cached.body) return false
+        val sameMime = queried.mediaMimeType == null ||
+            cached.mediaMimeType == null ||
+            queried.mediaMimeType.equals(cached.mediaMimeType, ignoreCase = true)
+        return sameMime && abs(queried.dateEpochMs - cached.dateEpochMs) <= MMS_DEDUP_WINDOW_MS
+    }
 
     private fun hasReadContactsPermission(): Boolean =
         ContextCompat.checkSelfPermission(
@@ -466,8 +1076,38 @@ class AndroidSmsStore(
         var unreadCount: Int,
     )
 
+    private data class CachedSentMms(
+        val normalizedAddress: String,
+        val record: SmsMessageRecord,
+    )
+
+    private data class PreparedMmsPayload(
+        val bytes: ByteArray,
+        val mimeType: String,
+        val extension: String,
+    )
+
+    private data class PersistedMmsResult(
+        val mmsId: Long? = null,
+        val threadId: Long? = null,
+    )
+
+    private data class MmsPartsContent(
+        val body: String,
+        val mediaUri: String?,
+        val mediaMimeType: String?,
+    )
+
     private companion object {
+        private const val TAG = "AndroidSmsStore"
         private const val CONTACT_CACHE_TTL_MS = 5 * 60 * 1000L
+        private const val MAX_MMS_IMAGE_BYTES = 614_400
+        private const val MAX_MMS_GIF_BYTES = 1_572_864
+        private const val MMS_MEDIA_DIR = "mms_media"
+        private const val MMS_DEDUP_WINDOW_MS = 10_000L
+        private const val MMS_ADDR_TYPE_FROM = 137
+        private const val MMS_ADDR_TYPE_TO = 151
+        private val MMS_PART_CONTENT_URI: Uri = Uri.parse("content://mms/part")
     }
 }
 
