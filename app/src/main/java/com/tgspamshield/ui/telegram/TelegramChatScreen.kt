@@ -123,6 +123,7 @@ import com.tgspamshield.domain.messaging.TelegramMediaKind
 import com.tgspamshield.domain.messaging.TelegramMessageReactor
 import com.tgspamshield.domain.messaging.TelegramReactionCount
 import com.tgspamshield.domain.messaging.TelegramStickerFormat
+import com.tgspamshield.domain.messaging.formatGroupMemberCount
 import com.tgspamshield.domain.messaging.resolveTelegramDeliveryStatus
 import com.tgspamshield.domain.model.TelegramInlineResult
 import com.tgspamshield.domain.model.TelegramMentionSuggestion
@@ -140,6 +141,7 @@ import com.tgspamshield.ui.common.TelegramLinkPreviewCard
 import com.tgspamshield.ui.common.VideoLightboxDialog
 import com.tgspamshield.ui.common.computeBoundedMediaSizeDp
 import com.tgspamshield.ui.common.formatChatDateDivider
+import com.tgspamshield.ui.common.formatChatTime
 import com.tgspamshield.ui.common.modernBubbleShape
 import com.tgspamshield.ui.theme.LocalChatAppearance
 import com.tgspamshield.ui.theme.effectiveIncomingGradient
@@ -149,11 +151,7 @@ import kotlinx.coroutines.launch
 import java.io.File
 import java.time.Instant
 import java.time.ZoneId
-import java.time.format.DateTimeFormatter
 import java.util.Locale
-
-private val TG_MESSAGE_TIMESTAMP_FORMATTER: DateTimeFormatter =
-    DateTimeFormatter.ofPattern("HH:mm", Locale.getDefault())
 
 private val QUICK_REACTION_EMOJIS = TelegramClient.DEFAULT_TELEGRAM_REACTIONS
 
@@ -744,10 +742,17 @@ fun TelegramChatContent(
                                 )
                                 val showOnlineSubtitle =
                                     uiState.kind == TelegramChatKind.PRIVATE && uiState.isPeerOnline
-                                val subtitle = if (showOnlineSubtitle) {
-                                    "Online"
-                                } else {
-                                    uiState.chatSubtitle
+                                val subtitle = when {
+                                    showOnlineSubtitle -> "Online"
+                                    uiState.kind == TelegramChatKind.BASIC_GROUP ||
+                                        uiState.kind == TelegramChatKind.SUPERGROUP -> {
+                                        if (uiState.memberCount != null) {
+                                            formatGroupMemberCount(uiState.memberCount)
+                                        } else {
+                                            uiState.chatSubtitle
+                                        }
+                                    }
+                                    else -> uiState.chatSubtitle
                                 }
                                 if (!subtitle.isNullOrBlank()) {
                                     Text(
@@ -2972,13 +2977,14 @@ private fun TelegramMessageMeta(
     textAlpha: Float = 0.75f,
     iconAlpha: Float = 0.78f,
 ) {
+    val context = LocalContext.current
     Row(
         modifier = modifier.testTag("tg_message_meta_${message.id}"),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(4.dp),
     ) {
         val formattedTime = if (message.timestampEpochMs > 0L) {
-            formatTgMessageTimestamp(message.timestampEpochMs)
+            formatChatTime(context, message.timestampEpochMs)
         } else {
             ""
         }
@@ -3328,12 +3334,6 @@ private fun isSameTelegramSender(
         return prevId == currId
     }
     return previous.senderName == current.senderName
-}
-
-private fun formatTgMessageTimestamp(epochMs: Long): String {
-    return TG_MESSAGE_TIMESTAMP_FORMATTER
-        .withZone(ZoneId.systemDefault())
-        .format(Instant.ofEpochMilli(epochMs))
 }
 
 internal fun computeTelegramMessageLazyIndex(

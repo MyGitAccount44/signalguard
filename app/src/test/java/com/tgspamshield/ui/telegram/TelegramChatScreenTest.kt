@@ -1,8 +1,10 @@
 package com.tgspamshield.ui.telegram
 
 import android.graphics.Bitmap
+import android.provider.Settings
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.text.AnnotatedString
+import androidx.test.core.app.ApplicationProvider
 import androidx.activity.OnBackPressedDispatcher
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.LocalOnBackPressedDispatcherOwner
@@ -69,6 +71,7 @@ import org.robolectric.annotation.Config
 import org.robolectric.shadows.ShadowLooper
 import java.io.File
 import java.time.Instant
+import java.util.Locale
 import java.util.TimeZone
 import java.util.concurrent.TimeUnit
 
@@ -5933,5 +5936,112 @@ class TelegramChatScreenTest {
             ),
             afterRefresh.replyPreview,
         )
+    }
+
+    @Test
+    fun groupChatTopBarDisplaysRealMemberCountAndSingularPluralFallback() {
+        val chatId = -100990L
+        val fakeClient = FakeTelegramClient().apply {
+            val summary = TelegramChatSummary(
+                chatId = chatId,
+                title = "Core Team",
+                kind = TelegramChatKind.SUPERGROUP,
+                memberCount = 4,
+            )
+            chats.add(summary)
+            cachedChatsFlow.value = listOf(summary)
+        }
+        val viewModel = TelegramChatViewModel(
+            telegramClient = fakeClient,
+            chatId = chatId,
+            title = "Core Team",
+            kind = TelegramChatKind.SUPERGROUP,
+            peerUserId = null,
+        )
+
+        assertEquals(4, viewModel.uiState.value.memberCount)
+        assertEquals("4 members", viewModel.uiState.value.chatSubtitle)
+
+        composeRule.setContent {
+            TgSpamShieldTheme {
+                TelegramChatRoute(
+                    viewModel = viewModel,
+                    onBack = {},
+                )
+            }
+        }
+
+        composeRule.onNodeWithText("Core Team").assertIsDisplayed()
+        composeRule.onNodeWithText("4 members").assertIsDisplayed()
+
+        // Update summary to singular member count -> "1 member"
+        composeRule.runOnIdle {
+            fakeClient.chats.clear()
+            fakeClient.chats.add(
+                TelegramChatSummary(
+                    chatId = chatId,
+                    title = "Core Team",
+                    kind = TelegramChatKind.SUPERGROUP,
+                    memberCount = 1,
+                ),
+            )
+            viewModel.refresh()
+        }
+        composeRule.waitUntil(timeoutMillis = 5_000) {
+            viewModel.uiState.value.memberCount == 1
+        }
+        assertEquals("1 member", viewModel.uiState.value.chatSubtitle)
+        composeRule.onNodeWithText("1 member").assertIsDisplayed()
+    }
+
+    @Test
+    fun telegramChatMessagesFormatTimestampsUsingSystem12hOr24hPreference() {
+        val context = ApplicationProvider.getApplicationContext<android.content.Context>()
+        val originalSetting = Settings.System.getString(context.contentResolver, Settings.System.TIME_12_24)
+        val originalTz = TimeZone.getDefault()
+        val originalLocale = Locale.getDefault()
+        try {
+            TimeZone.setDefault(TimeZone.getTimeZone("UTC"))
+            Locale.setDefault(Locale.US)
+            Settings.System.putString(context.contentResolver, Settings.System.TIME_12_24, "12")
+
+            val eveningMs = Instant.parse("2026-12-19T19:43:00Z").toEpochMilli()
+            val uiState = TelegramChatUiState(
+                chatId = 701L,
+                title = "Alice TG",
+                kind = TelegramChatKind.PRIVATE,
+                peerUserId = 9001L,
+                messages = listOf(
+                    TelegramChatMessage(
+                        id = 1L,
+                        chatId = 701L,
+                        senderName = "Alice TG",
+                        senderUserId = 9001L,
+                        text = "Evening check-in",
+                        timestampEpochMs = eveningMs,
+                        isOutgoing = false,
+                    ),
+                ),
+            )
+
+            composeRule.setContent {
+                TgSpamShieldTheme {
+                    TelegramChatContent(
+                        uiState = uiState,
+                        onBack = {},
+                        onOpenInTelegram = {},
+                        onDraftChange = {},
+                        onSend = {},
+                        onDismissError = {},
+                    )
+                }
+            }
+
+            composeRule.onNodeWithText("7:43 PM", useUnmergedTree = true).assertIsDisplayed()
+        } finally {
+            Settings.System.putString(context.contentResolver, Settings.System.TIME_12_24, originalSetting)
+            TimeZone.setDefault(originalTz)
+            Locale.setDefault(originalLocale)
+        }
     }
 }

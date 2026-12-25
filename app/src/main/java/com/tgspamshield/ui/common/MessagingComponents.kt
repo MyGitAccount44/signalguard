@@ -1,5 +1,7 @@
 package com.tgspamshield.ui.common
 
+import android.content.Context
+import android.text.format.DateFormat
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -95,6 +97,7 @@ import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 import java.time.temporal.ChronoUnit
 import java.util.Locale
+import java.util.TimeZone
 import kotlin.math.abs
 import kotlin.math.floor
 
@@ -308,6 +311,27 @@ fun formatChatDateDivider(
         date.year == nowDate.year -> MonthDayFormatter.format(date)
         else -> MonthDayYearFormatter.format(date)
     }
+}
+
+fun formatChatTime(
+    context: Context,
+    epochMs: Long,
+): String = formatChatTime(
+    epochMs = epochMs,
+    is24Hour = DateFormat.is24HourFormat(context),
+)
+
+fun formatChatTime(
+    epochMs: Long,
+    is24Hour: Boolean,
+    locale: Locale = Locale.getDefault(),
+    timeZone: TimeZone = TimeZone.getDefault(),
+): String {
+    if (epochMs <= 0L) return ""
+    val pattern = if (is24Hour) "HH:mm" else "h:mm a"
+    return DateTimeFormatter.ofPattern(pattern, locale)
+        .withZone(timeZone.toZoneId())
+        .format(Instant.ofEpochMilli(epochMs))
 }
 
 @Composable

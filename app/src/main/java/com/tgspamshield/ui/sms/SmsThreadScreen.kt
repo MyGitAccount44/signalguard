@@ -100,6 +100,7 @@ import com.tgspamshield.ui.common.ConversationAvatar
 import com.tgspamshield.ui.common.FloatingComposerBar
 import com.tgspamshield.ui.common.MessageDeliveryStatusIcon
 import com.tgspamshield.ui.common.formatChatDateDivider
+import com.tgspamshield.ui.common.formatChatTime
 import com.tgspamshield.ui.common.modernBubbleShape
 import com.tgspamshield.ui.theme.LocalChatAppearance
 import com.tgspamshield.ui.theme.effectiveIncomingGradient
@@ -107,11 +108,6 @@ import com.tgspamshield.ui.theme.effectiveOutgoingGradient
 import kotlinx.coroutines.launch
 import java.time.Instant
 import java.time.ZoneId
-import java.time.format.DateTimeFormatter
-import java.util.Locale
-
-private val MESSAGE_TIMESTAMP_FORMATTER: DateTimeFormatter =
-    DateTimeFormatter.ofPattern("HH:mm", Locale.getDefault())
 
 private val SMS_QUICK_REACTION_EMOJIS = listOf("👍", "❤️", "😂", "😮", "😢", "😠")
 
@@ -711,6 +707,7 @@ private fun SmsMessageBubble(
     onDoubleClick: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
+    val context = LocalContext.current
     val appearance = LocalChatAppearance.current
     val alignment = if (message.isIncoming) Alignment.Start else Alignment.End
     val bubbleShape = modernBubbleShape(
@@ -835,7 +832,7 @@ private fun SmsMessageBubble(
                             ) {
                                 if (message.dateEpochMs > 0L) {
                                     Text(
-                                        text = formatMessageTimestamp(message.dateEpochMs),
+                                        text = formatChatTime(context, message.dateEpochMs),
                                         style = MaterialTheme.typography.labelSmall,
                                         fontWeight = FontWeight.Normal,
                                         color = contentColor.copy(alpha = 0.75f),
@@ -953,10 +950,4 @@ private fun hasSendSmsPermission(context: Context): Boolean {
         context,
         Manifest.permission.SEND_SMS,
     ) == PackageManager.PERMISSION_GRANTED
-}
-
-private fun formatMessageTimestamp(epochMs: Long): String {
-    return MESSAGE_TIMESTAMP_FORMATTER
-        .withZone(ZoneId.systemDefault())
-        .format(Instant.ofEpochMilli(epochMs))
 }

@@ -113,4 +113,15 @@ class MessagingModelsTest {
         assertFalse(isMediaPreviewLabel("Hey, how are you?"))
         assertFalse(isMediaPreviewLabel(""))
     }
+
+    @Test
+    fun formatGroupMemberCountHandlesNullNonPositiveSingularAndPlural() {
+        assertEquals("Group", formatGroupMemberCount(null))
+        assertEquals("Group", formatGroupMemberCount(0))
+        assertEquals("Group", formatGroupMemberCount(-5))
+        assertEquals("1 member", formatGroupMemberCount(1))
+        assertEquals("2 members", formatGroupMemberCount(2))
+        assertEquals("4 members", formatGroupMemberCount(4))
+        assertEquals("1500 members", formatGroupMemberCount(1500))
+    }
 }
