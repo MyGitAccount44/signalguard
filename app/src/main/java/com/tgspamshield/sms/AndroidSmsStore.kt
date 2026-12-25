@@ -4,6 +4,7 @@ import android.Manifest
 import android.content.ContentUris
 import android.content.ContentValues
 import android.content.Context
+import android.content.Intent
 import android.content.pm.PackageManager
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
@@ -380,7 +381,22 @@ class AndroidSmsStore(
         }
 
         val normalizedMime = mimeType.trim().lowercase().ifEmpty { "application/octet-stream" }
-        val prepared = prepareMmsPayload(rawBytes, normalizedMime) ?: return@withContext false
+        val prepared = runCatching {
+            prepareMmsPayload(rawBytes, normalizedMime)
+        }.onFailure { err ->
+            Log.e(
+                TAG,
+                "MMS payload preparation threw ${err::class.java.name}: ${err.message}",
+                err,
+            )
+        }.getOrNull()
+        if (prepared == null) {
+            Log.w(
+                TAG,
+                "sendMms aborted: payload preparation failed for mimeType=$normalizedMime size=${rawBytes.size}",
+            )
+            return@withContext false
+        }
 
         val nowMs = nowEpochMs()
         val fileTimestamp = System.currentTimeMillis()
@@ -395,7 +411,7 @@ class AndroidSmsStore(
                 caption = caption,
             )
         }.onFailure { err ->
-            Log.w(TAG, "Failed to encode MMS SendReq PDU", err)
+            Log.w(TAG, "Failed to encode MMS SendReq PDU: ${err::class.java.name}: ${err.message}", err)
         }.getOrNull() ?: return@withContext false
 
         val pduFile = File(appContext.cacheDir, "mms_out_$fileTimestamp.pdu")
@@ -407,7 +423,11 @@ class AndroidSmsStore(
                 pduFile,
             )
         }.onFailure { err ->
-            Log.w(TAG, "Failed to write MMS PDU or create FileProvider URI", err)
+            Log.w(
+                TAG,
+                "Failed to write MMS PDU or create FileProvider URI: ${err::class.java.name}: ${err.message}",
+                err,
+            )
         }.getOrNull() ?: return@withContext false
 
         val manager = getSmsManager()
@@ -416,10 +436,29 @@ class AndroidSmsStore(
             return@withContext false
         }
 
+        for (pkg in MMS_URI_GRANT_PACKAGES) {
+            runCatching {
+                appContext.grantUriPermission(
+                    pkg,
+                    pduUri,
+                    Intent.FLAG_GRANT_READ_URI_PERMISSION,
+                )
+            }.onFailure { err ->
+                Log.w(
+                    TAG,
+                    "grantUriPermission failed for $pkg: ${err::class.java.name}: ${err.message}",
+                )
+            }
+        }
+
         val sendResult = runCatching {
             manager.sendMultimediaMessage(appContext, pduUri, null, null, null)
         }.onFailure { err ->
-            Log.w(TAG, "sendMultimediaMessage failed", err)
+            Log.e(
+                TAG,
+                "sendMultimediaMessage failed: ${err::class.java.name}: ${err.message}",
+                err,
+            )
         }
         if (sendResult.isFailure) {
             return@withContext false
@@ -489,68 +528,22 @@ class AndroidSmsStore(
 
     private fun prepareMmsPayload(rawBytes: ByteArray, mimeType: String): PreparedMmsPayload? {
         if (mimeType.equals("image/gif", ignoreCase = true)) {
-            if (rawBytes.size > MAX_MMS_GIF_BYTES) {
-                Log.w(TAG, "GIF exceeds 1.5 MB MMS limit (${rawBytes.size} bytes)")
-                return null
+            if (rawBytes.size <= MAX_MMS_GIF_BYTES) {
+                return PreparedMmsPayload(
+                    bytes = rawBytes,
+                    mimeType = "image/gif",
+                    extension = "gif",
+                )
             }
-            return PreparedMmsPayload(
-                bytes = rawBytes,
-                mimeType = "image/gif",
-                extension = "gif",
+            Log.w(
+                TAG,
+                "GIF exceeds 3 MB MMS limit (${rawBytes.size} bytes); falling back to first-frame JPEG compression",
             )
+            return compressImageToJpegPayload(rawBytes, mimeType)
         }
 
         if (mimeType.startsWith("image/", ignoreCase = true) && rawBytes.size > MAX_MMS_IMAGE_BYTES) {
-            val decoded = BitmapFactory.decodeByteArray(rawBytes, 0, rawBytes.size)
-            if (decoded == null) {
-                Log.w(TAG, "Failed to decode oversized image ($mimeType, ${rawBytes.size} bytes)")
-                return null
-            }
-
-            var currentBitmap: Bitmap = decoded
-            val qualities = intArrayOf(85, 70, 55, 40)
-
-            try {
-                for (scaleStep in 0..4) {
-                    if (scaleStep > 0) {
-                        val nextWidth = (currentBitmap.width * 0.75f).toInt().coerceAtLeast(1)
-                        val nextHeight = (currentBitmap.height * 0.75f).toInt().coerceAtLeast(1)
-                        if (nextWidth == currentBitmap.width && nextHeight == currentBitmap.height) {
-                            break
-                        }
-                        val scaled = Bitmap.createScaledBitmap(currentBitmap, nextWidth, nextHeight, true)
-                        if (currentBitmap !== decoded && currentBitmap !== scaled && !currentBitmap.isRecycled) {
-                            currentBitmap.recycle()
-                        }
-                        currentBitmap = scaled
-                    }
-
-                    for (quality in qualities) {
-                        val baos = ByteArrayOutputStream()
-                        val compressed = currentBitmap.compress(Bitmap.CompressFormat.JPEG, quality, baos)
-                        if (compressed) {
-                            val candidate = baos.toByteArray()
-                            if (candidate.size <= MAX_MMS_IMAGE_BYTES) {
-                                return PreparedMmsPayload(
-                                    bytes = candidate,
-                                    mimeType = "image/jpeg",
-                                    extension = "jpg",
-                                )
-                            }
-                        }
-                    }
-                }
-            } finally {
-                if (currentBitmap !== decoded && !currentBitmap.isRecycled) {
-                    currentBitmap.recycle()
-                }
-                if (!decoded.isRecycled) {
-                    decoded.recycle()
-                }
-            }
-
-            Log.w(TAG, "Unable to compress image under $MAX_MMS_IMAGE_BYTES bytes for MMS")
-            return null
+            return compressImageToJpegPayload(rawBytes, mimeType)
         }
 
         return PreparedMmsPayload(
@@ -558,6 +551,75 @@ class AndroidSmsStore(
             mimeType = mimeType,
             extension = extensionForMimeType(mimeType),
         )
+    }
+
+    private fun compressImageToJpegPayload(rawBytes: ByteArray, mimeType: String): PreparedMmsPayload? {
+        val decoded = runCatching {
+            BitmapFactory.decodeByteArray(rawBytes, 0, rawBytes.size)
+        }.onFailure { err ->
+            Log.w(
+                TAG,
+                "Failed to decode oversized image ($mimeType, ${rawBytes.size} bytes): ${err::class.java.name}: ${err.message}",
+                err,
+            )
+        }.getOrNull()
+
+        if (decoded == null) {
+            Log.w(TAG, "Failed to decode oversized image ($mimeType, ${rawBytes.size} bytes)")
+            return null
+        }
+
+        var currentBitmap: Bitmap = decoded
+        val qualities = intArrayOf(85, 70, 55, 40)
+
+        try {
+            for (scaleStep in 0..4) {
+                if (scaleStep > 0) {
+                    val nextWidth = (currentBitmap.width * 0.75f).toInt().coerceAtLeast(1)
+                    val nextHeight = (currentBitmap.height * 0.75f).toInt().coerceAtLeast(1)
+                    if (nextWidth == currentBitmap.width && nextHeight == currentBitmap.height) {
+                        break
+                    }
+                    val scaled = Bitmap.createScaledBitmap(currentBitmap, nextWidth, nextHeight, true)
+                    if (currentBitmap !== decoded && currentBitmap !== scaled && !currentBitmap.isRecycled) {
+                        currentBitmap.recycle()
+                    }
+                    currentBitmap = scaled
+                }
+
+                for (quality in qualities) {
+                    val baos = ByteArrayOutputStream()
+                    val compressed = currentBitmap.compress(Bitmap.CompressFormat.JPEG, quality, baos)
+                    if (compressed) {
+                        val candidate = baos.toByteArray()
+                        if (candidate.size <= MAX_MMS_IMAGE_BYTES) {
+                            return PreparedMmsPayload(
+                                bytes = candidate,
+                                mimeType = "image/jpeg",
+                                extension = "jpg",
+                            )
+                        }
+                    }
+                }
+            }
+        } catch (err: Throwable) {
+            Log.w(
+                TAG,
+                "Failed to compress oversized image ($mimeType) to JPEG: ${err::class.java.name}: ${err.message}",
+                err,
+            )
+            return null
+        } finally {
+            if (currentBitmap !== decoded && !currentBitmap.isRecycled) {
+                currentBitmap.recycle()
+            }
+            if (!decoded.isRecycled) {
+                decoded.recycle()
+            }
+        }
+
+        Log.w(TAG, "Unable to compress image under $MAX_MMS_IMAGE_BYTES bytes for MMS")
+        return null
     }
 
     private fun extensionForMimeType(mimeType: String): String = when (mimeType.lowercase()) {
@@ -1102,7 +1164,11 @@ class AndroidSmsStore(
         private const val TAG = "AndroidSmsStore"
         private const val CONTACT_CACHE_TTL_MS = 5 * 60 * 1000L
         private const val MAX_MMS_IMAGE_BYTES = 614_400
-        private const val MAX_MMS_GIF_BYTES = 1_572_864
+        private const val MAX_MMS_GIF_BYTES = 3 * 1024 * 1024
+        private val MMS_URI_GRANT_PACKAGES = listOf(
+            "com.android.mms.service",
+            "com.android.phone",
+        )
         private const val MMS_MEDIA_DIR = "mms_media"
         private const val MMS_DEDUP_WINDOW_MS = 10_000L
         private const val MMS_ADDR_TYPE_FROM = 137
