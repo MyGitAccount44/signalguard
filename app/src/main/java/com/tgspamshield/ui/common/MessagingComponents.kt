@@ -1,12 +1,20 @@
 package com.tgspamshield.ui.common
 
 import android.content.Context
+import android.net.Uri
 import android.text.format.DateFormat
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.content.MediaType
+import androidx.compose.foundation.content.ReceiveContentListener
+import androidx.compose.foundation.content.TransferableContent
+import androidx.compose.foundation.content.consume
+import androidx.compose.foundation.content.contentReceiver
+import androidx.compose.foundation.content.hasMediaType
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
@@ -25,9 +33,15 @@ import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.text.input.TextFieldDecorator
+import androidx.compose.foundation.text.input.TextFieldLineLimits
+import androidx.compose.foundation.text.input.rememberTextFieldState
+import androidx.compose.foundation.text.input.setTextAndPlaceCursorAtEnd
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.Send
+import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Search
@@ -48,7 +62,9 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -71,6 +87,7 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.positionInWindow
 import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.platform.testTag
@@ -868,6 +885,7 @@ fun ChatWallpaperBackground(
     }
 }
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 fun FloatingComposerBar(
     draft: String,
@@ -879,7 +897,14 @@ fun FloatingComposerBar(
     sendButtonTestTag: String,
     modifier: Modifier = Modifier,
     leadingAction: (@Composable () -> Unit)? = null,
+    onAttachClick: (() -> Unit)? = null,
+    onReceiveMediaUri: ((uri: Uri, mimeType: String) -> Unit)? = null,
+    hasStagedMedia: Boolean = false,
 ) {
+    val context = LocalContext.current
+    val latestOnReceiveMediaUri by rememberUpdatedState(onReceiveMediaUri)
+    val effectiveSendEnabled = sendEnabled || hasStagedMedia
+
     Box(
         modifier = modifier
             .fillMaxWidth()
@@ -899,32 +924,127 @@ fun FloatingComposerBar(
             ) {
                 if (leadingAction != null) {
                     leadingAction()
+                } else if (onAttachClick != null) {
+                    IconButton(
+                        onClick = onAttachClick,
+                        modifier = Modifier.testTag("btn_attach_media"),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.Add,
+                            contentDescription = "Attach media",
+                        )
+                    }
                 }
-                TextField(
-                    value = draft,
-                    onValueChange = onDraftChange,
-                    placeholder = { Text(placeholder) },
-                    maxLines = 4,
-                    colors = TextFieldDefaults.colors(
-                        focusedContainerColor = Color.Transparent,
-                        unfocusedContainerColor = Color.Transparent,
-                        disabledContainerColor = Color.Transparent,
-                        focusedIndicatorColor = Color.Transparent,
-                        unfocusedIndicatorColor = Color.Transparent,
-                        disabledIndicatorColor = Color.Transparent,
-                    ),
-                    modifier = Modifier
-                        .weight(1f)
-                        .testTag(inputTestTag),
-                )
+                if (onReceiveMediaUri != null) {
+                    val textFieldState = rememberTextFieldState(initialText = draft)
+                    val latestDraft by rememberUpdatedState(draft)
+                    val latestOnDraftChange by rememberUpdatedState(onDraftChange)
+
+                    LaunchedEffect(textFieldState) {
+                        snapshotFlow { textFieldState.text.toString() }
+                            .collect { currentText ->
+                                if (currentText != latestDraft) {
+                                    latestOnDraftChange(currentText)
+                                }
+                            }
+                    }
+                    LaunchedEffect(draft) {
+                        if (textFieldState.text.toString() != draft) {
+                            textFieldState.setTextAndPlaceCursorAtEnd(draft)
+                        }
+                    }
+
+                    val receiveContentListener = remember(context) {
+                        object : ReceiveContentListener {
+                            override fun onReceive(
+                                transferableContent: TransferableContent,
+                            ): TransferableContent? {
+                                val callback = latestOnReceiveMediaUri
+                                    ?: return transferableContent
+                                if (!transferableContent.hasMediaType(MediaType.Image)) {
+                                    return transferableContent
+                                }
+                                return transferableContent.consume { item ->
+                                    val uri = item.uri
+                                    if (uri != null) {
+                                        val resolvedMime = context.contentResolver.getType(uri)
+                                            ?.takeIf { it.isNotBlank() && it != "image/*" }
+                                            ?: transferableContent.clipEntry.clipData.description.let { desc ->
+                                                (0 until desc.mimeTypeCount)
+                                                    .asSequence()
+                                                    .map { idx -> desc.getMimeType(idx) }
+                                                    .firstOrNull {
+                                                        it.startsWith("image/", ignoreCase = true) &&
+                                                            it != "image/*"
+                                                    }
+                                            }
+                                            ?: "image/gif"
+                                        callback(uri, resolvedMime)
+                                        true
+                                    } else {
+                                        false
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    BasicTextField(
+                        state = textFieldState,
+                        textStyle = MaterialTheme.typography.bodyLarge.copy(
+                            color = MaterialTheme.colorScheme.onSurface,
+                        ),
+                        lineLimits = TextFieldLineLimits.MultiLine(maxHeightInLines = 4),
+                        cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
+                        decorator = TextFieldDecorator { innerTextField ->
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 12.dp, vertical = 14.dp),
+                                contentAlignment = Alignment.CenterStart,
+                            ) {
+                                if (textFieldState.text.isEmpty()) {
+                                    Text(
+                                        text = placeholder,
+                                        style = MaterialTheme.typography.bodyLarge,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    )
+                                }
+                                innerTextField()
+                            }
+                        },
+                        modifier = Modifier
+                            .weight(1f)
+                            .contentReceiver(receiveContentListener)
+                            .testTag(inputTestTag),
+                    )
+                } else {
+                    TextField(
+                        value = draft,
+                        onValueChange = onDraftChange,
+                        placeholder = { Text(placeholder) },
+                        maxLines = 4,
+                        colors = TextFieldDefaults.colors(
+                            focusedContainerColor = Color.Transparent,
+                            unfocusedContainerColor = Color.Transparent,
+                            disabledContainerColor = Color.Transparent,
+                            focusedIndicatorColor = Color.Transparent,
+                            unfocusedIndicatorColor = Color.Transparent,
+                            disabledIndicatorColor = Color.Transparent,
+                        ),
+                        modifier = Modifier
+                            .weight(1f)
+                            .testTag(inputTestTag),
+                    )
+                }
                 IconButton(
                     onClick = onSend,
-                    enabled = sendEnabled,
+                    enabled = effectiveSendEnabled,
                     modifier = Modifier
                         .padding(end = 4.dp)
                         .size(40.dp)
                         .background(
-                            color = if (sendEnabled) {
+                            color = if (effectiveSendEnabled) {
                                 MaterialTheme.colorScheme.primary
                             } else {
                                 MaterialTheme.colorScheme.surfaceVariant
@@ -936,7 +1056,7 @@ fun FloatingComposerBar(
                     Icon(
                         imageVector = Icons.AutoMirrored.Filled.Send,
                         contentDescription = "Send",
-                        tint = if (sendEnabled) {
+                        tint = if (effectiveSendEnabled) {
                             MaterialTheme.colorScheme.onPrimary
                         } else {
                             MaterialTheme.colorScheme.onSurfaceVariant
