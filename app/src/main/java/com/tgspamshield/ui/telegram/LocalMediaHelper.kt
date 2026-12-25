@@ -11,6 +11,7 @@ import androidx.compose.ui.graphics.asImageBitmap
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import java.io.ByteArrayInputStream
 import java.io.File
 
 object LocalBitmapCache {
@@ -63,6 +64,73 @@ object LocalBitmapCache {
                 val bitmap = BitmapFactory.decodeFile(path, decodeOptions)?.asImageBitmap()
                 if (bitmap != null) {
                     cache.put(cacheKey(path, maxDimensionPx), bitmap)
+                }
+                bitmap
+            } catch (ce: CancellationException) {
+                throw ce
+            } catch (_: Throwable) {
+                null
+            }
+        }
+    }
+
+    suspend fun loadDownsampledBitmapFromSource(
+        context: Context,
+        source: String,
+        maxDimensionPx: Int = 1024,
+    ): ImageBitmap? {
+        if (source.isBlank() || maxDimensionPx <= 0) return null
+        getCached(source, maxDimensionPx)?.let { return it }
+
+        if (!source.startsWith("content://") && !source.startsWith("file://")) {
+            return loadDownsampledBitmap(source, maxDimensionPx)
+        }
+
+        return withContext(Dispatchers.IO) {
+            try {
+                val uri = Uri.parse(source)
+                val bounds = BitmapFactory.Options().apply {
+                    inJustDecodeBounds = true
+                }
+                val boundsStream = context.contentResolver.openInputStream(uri)
+                    ?: return@withContext null
+                boundsStream.use { stream ->
+                    try {
+                        BitmapFactory.decodeStream(stream, null, bounds)
+                    } finally {
+                        if (stream is ByteArrayInputStream) {
+                            stream.reset()
+                        }
+                    }
+                }
+
+                val outWidth = bounds.outWidth
+                val outHeight = bounds.outHeight
+                if (outWidth <= 0 || outHeight <= 0) {
+                    return@withContext null
+                }
+
+                var sampleSize = 1
+                while (outWidth / sampleSize > maxDimensionPx || outHeight / sampleSize > maxDimensionPx) {
+                    sampleSize *= 2
+                }
+
+                val decodeOptions = BitmapFactory.Options().apply {
+                    inSampleSize = sampleSize
+                }
+                val decodeStream = context.contentResolver.openInputStream(uri)
+                    ?: return@withContext null
+                val bitmap = decodeStream.use { stream ->
+                    try {
+                        BitmapFactory.decodeStream(stream, null, decodeOptions)?.asImageBitmap()
+                    } finally {
+                        if (stream is ByteArrayInputStream) {
+                            stream.reset()
+                        }
+                    }
+                }
+                if (bitmap != null) {
+                    cache.put(cacheKey(source, maxDimensionPx), bitmap)
                 }
                 bitmap
             } catch (ce: CancellationException) {
