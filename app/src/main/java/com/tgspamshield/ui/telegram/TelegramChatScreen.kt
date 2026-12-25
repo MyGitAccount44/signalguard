@@ -65,6 +65,8 @@ import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
@@ -143,6 +145,7 @@ import com.tgspamshield.ui.common.MessageDeliveryStatusIcon
 import com.tgspamshield.ui.common.TelegramLinkPreviewCard
 import com.tgspamshield.ui.common.VideoLightboxDialog
 import com.tgspamshield.ui.common.computeBoundedMediaSizeDp
+import com.tgspamshield.ui.common.copyUriToShareCacheAsync
 import com.tgspamshield.ui.common.formatChatDateDivider
 import com.tgspamshield.ui.common.formatChatTime
 import com.tgspamshield.ui.common.modernBubbleShape
@@ -165,6 +168,8 @@ fun TelegramChatRoute(
     onBack: () -> Unit,
     modifier: Modifier = Modifier,
     onOpenChat: ((TelegramChatSummary) -> Unit)? = null,
+    onPickPhotoOverride: (() -> Unit)? = null,
+    onPickDocumentOverride: (((Uri?) -> Unit) -> Unit)? = null,
 ) {
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
     val context = LocalContext.current
@@ -179,6 +184,19 @@ fun TelegramChatRoute(
             }
         }
     }
+    val handlePickedDocumentUri: (Uri?) -> Unit = { uri ->
+        if (uri != null) {
+            scope.launch {
+                copyUriToShareCacheAsync(context, uri)?.let { copied ->
+                    viewModel.sendDocument(copied.file.absolutePath)
+                }
+            }
+        }
+    }
+    val documentPickerLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument(),
+        onResult = handlePickedDocumentUri,
+    )
 
     TelegramChatContent(
         uiState = uiState,
@@ -214,9 +232,20 @@ fun TelegramChatRoute(
         onCancelReply = viewModel::cancelReply,
         onToggleReaction = viewModel::toggleReaction,
         onPickPhoto = {
-            photoPickerLauncher.launch(
-                PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly),
-            )
+            if (onPickPhotoOverride != null) {
+                onPickPhotoOverride()
+            } else {
+                photoPickerLauncher.launch(
+                    PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly),
+                )
+            }
+        },
+        onPickDocument = {
+            if (onPickDocumentOverride != null) {
+                onPickDocumentOverride(handlePickedDocumentUri)
+            } else {
+                documentPickerLauncher.launch(arrayOf("*/*"))
+            }
         },
         onClearPendingPhoto = viewModel::clearPendingPhoto,
         onDoubleTapMessage = viewModel::applyDefaultReaction,
@@ -273,6 +302,7 @@ fun TelegramChatContent(
     onCancelReply: () -> Unit = {},
     onToggleReaction: (TelegramChatMessage, String) -> Unit = { _, _ -> },
     onPickPhoto: () -> Unit = {},
+    onPickDocument: () -> Unit = {},
     onClearPendingPhoto: () -> Unit = {},
     onDoubleTapMessage: (TelegramChatMessage) -> Unit = {},
     onEnterSelectionMode: (Long) -> Unit = {},
@@ -1277,14 +1307,51 @@ fun TelegramChatContent(
                     sendButtonTestTag = "btn_tg_send",
                     leadingAction = if (editingMessage == null) {
                         {
-                            IconButton(
-                                onClick = onPickPhoto,
-                                modifier = Modifier.testTag("btn_attach_photo"),
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Default.Add,
-                                    contentDescription = "Attach photo",
-                                )
+                            var showAttachMenu by remember { mutableStateOf(false) }
+                            Box {
+                                IconButton(
+                                    onClick = { showAttachMenu = true },
+                                    modifier = Modifier.testTag("btn_attach_photo"),
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Default.Add,
+                                        contentDescription = "Attach media",
+                                    )
+                                }
+                                DropdownMenu(
+                                    expanded = showAttachMenu,
+                                    onDismissRequest = { showAttachMenu = false },
+                                    modifier = Modifier.testTag("attach_menu"),
+                                ) {
+                                    DropdownMenuItem(
+                                        text = { Text("Photo / Video") },
+                                        leadingIcon = {
+                                            Icon(
+                                                imageVector = PhotoImageIcon,
+                                                contentDescription = null,
+                                            )
+                                        },
+                                        onClick = {
+                                            showAttachMenu = false
+                                            onPickPhoto()
+                                        },
+                                        modifier = Modifier.testTag("attach_menu_photo"),
+                                    )
+                                    DropdownMenuItem(
+                                        text = { Text("File / Document") },
+                                        leadingIcon = {
+                                            Icon(
+                                                imageVector = DocumentDescriptionIcon,
+                                                contentDescription = null,
+                                            )
+                                        },
+                                        onClick = {
+                                            showAttachMenu = false
+                                            onPickDocument()
+                                        },
+                                        modifier = Modifier.testTag("attach_menu_document"),
+                                    )
+                                }
                             }
                         }
                     } else {
