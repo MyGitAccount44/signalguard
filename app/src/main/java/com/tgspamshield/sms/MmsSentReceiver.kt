@@ -16,6 +16,10 @@ class MmsSentReceiver : BroadcastReceiver() {
 
     override fun onReceive(context: Context?, intent: Intent?) {
         if (context == null || intent == null) return
+        onReceiveWithResult(intent, resultCode)
+    }
+
+    internal fun onReceiveWithResult(intent: Intent, resultCode: Int) {
         val requestId = intent.getStringExtra(EXTRA_REQUEST_ID) ?: return
         val httpStatus = intent.getIntExtra(SmsManager.EXTRA_MMS_HTTP_STATUS, 0)
         complete(requestId, MmsSentOutcome(resultCode = resultCode, httpStatus = httpStatus))
