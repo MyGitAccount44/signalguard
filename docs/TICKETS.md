@@ -50,6 +50,7 @@
 | M31: Phase 9B Final — Edited Message Indicator, Clickable `@username` Mentions, Bubble Wrapping/Timestamp Alignment & Rich Media Inbox/Notification Previews (`SignalGuard v1.1.0`, `versionCode = 15`) | `milestone-31-p9-bubbles-edited-previews` | Completed | PASS (`449/449` tests, `0` lint errors) | `local/git` |
 | M32: Reactions Server Sync, Strict Bounded GIF/Video Sizing & Inline Video Playback (`SignalGuard v1.1.1`, `versionCode = 16`) | `milestone-32-reactions-media-fixes` | Completed | PASS (`457/457` tests, `0` lint errors) | `local/git` |
 | M33: UI Polish — Bottom-Aligned Group Avatars, Online Ring & Scroll-to-Bottom Button (`SignalGuard v1.2.0`, `versionCode = 17`) | `milestone-33-ui-polish` | Completed | PASS (`461/461` tests, `0` lint errors) | `local/git` |
+| M34: Fetch Older/Out-of-Page Replied-To Messages via TDLib `GetRepliedMessage` (`SignalGuard v1.2.1`, `versionCode = 18`) | `milestone-34-older-reply-preview` | Completed | PASS (`466/466` tests, `0` lint errors) | `local/git` |
 
 ## Ticket Board
 | ID | GH Issue / PR | Milestone | Tier | Role | Summary | Status |
@@ -162,6 +163,8 @@
 | `T-3302` | `local/git` | M33 | `flash` | `dev_worker` | Floating scroll-to-bottom button in Telegram & SMS chats + `v1.2.0` (`versionCode = 17`) bump | DONE (Merged `9635bbe` via `--no-ff` into `milestone-33-ui-polish`) |
 | `BUG-3301` | `local/git` | M33 | `flash_lite` | `dev_worker` | Qualify `androidx.compose.animation.AnimatedVisibility` inside `Box` within `Column` in `SmsThreadScreen.kt` and `TelegramChatScreen.kt` | DONE (Merged `63423d6` via `--no-ff` into `milestone-33-ui-polish`) |
 | `T-3303` | `local/git` | M33 | `flash` | `qa_worker` | Mandatory QA & Audit: `BUG-3301` verified, `TICKETS.md` updated, invariant audit (all PASS) & Gradle QA (`461/461` tests, `0` lint errors, `assembleDebug`/`lintDebug` PASS) | DONE |
+| `T-3401` | `local/git` | M34 | `flash` | `dev_worker` | Resolve out-of-page & quoted replies via TDLib `GetRepliedMessage` + `replyPreviewCache`, ViewModel cross-page fallback & `v1.2.1` (`versionCode = 18`) bump | DONE (Merged `d5ca62f` via `--no-ff` into `milestone-34-older-reply-preview`) |
+| `T-3402` | `local/git` | M34 | `flash` | `qa_worker` | Mandatory QA & Audit: `TICKETS.md` updated, invariant audit (all PASS) & Gradle QA (`466/466` tests, `0` lint errors, `assembleDebug`/`lintDebug` PASS) | DONE |
 
 ## Bug Tracker (`BUG-*` synced with GitHub Issues)
 | Bug ID | GH Issue | Milestone | Found By | Summary | Status |

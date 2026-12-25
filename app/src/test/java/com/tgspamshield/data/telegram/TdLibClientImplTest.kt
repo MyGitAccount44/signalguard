@@ -2041,6 +2041,300 @@ class TdLibClientImplTest {
     }
 
     @Test
+    fun getChatMessagesResolvesOutOfPageReplyViaGetRepliedMessageAndFetchesUnseenSender() = runTest {
+        val fakeRaw = FakeTdRawClient()
+        val alice = tdUser(id = 301L, firstName = "Alice", lastName = "Smith")
+        val bob = tdUser(id = 302L, firstName = "Bob", lastName = "Jones")
+        val client = createClient(fakeRaw = fakeRaw)
+        // Only alice is in contacts; bob must be resolved via GetUser during GetRepliedMessage handling
+        bringClientToReady(client = client, fakeRaw = fakeRaw, contacts = listOf(alice))
+
+        val chatId = -100421L
+        fakeRaw.pushUpdate(TdApi.UpdateNewChat(tdChat(id = chatId, type = TdApi.ChatTypeSupergroup(421L, false), title = "Team")))
+
+        val olderRepliedMsg = tdMessage(
+            id = 55L,
+            chatId = chatId,
+            senderUserId = 302L,
+            date = 1_699_990_000,
+            content = TdApi.MessageText(TdApi.FormattedText("Earlier discussion point", emptyArray()), null, null),
+        )
+        val replyOutsideBatch = tdMessage(
+            id = 102L,
+            chatId = chatId,
+            senderUserId = 301L,
+            date = 1_700_000_300,
+            content = TdApi.MessageText(TdApi.FormattedText("Replying to earlier", emptyArray()), null, null),
+        ).apply {
+            replyTo = TdApi.MessageReplyToMessage().apply {
+                this.chatId = chatId
+                this.messageId = 55L
+            }
+        }
+
+        fakeRaw.registerHandler<TdApi.GetChatHistory> {
+            TdApi.Messages(1, arrayOf(replyOutsideBatch))
+        }
+        fakeRaw.registerHandler<TdApi.GetUser> { query ->
+            when (query.userId) {
+                301L -> alice
+                302L -> bob
+                else -> TdApi.Error(404, "Not found")
+            }
+        }
+        fakeRaw.registerHandler<TdApi.GetRepliedMessage> { query ->
+            if (query.chatId == chatId && query.messageId == 102L) {
+                olderRepliedMsg
+            } else {
+                TdApi.Error(404, "Not found")
+            }
+        }
+
+        val messages = client.getChatMessages(chatId = chatId, limit = 20)
+        assertEquals(1, messages.size)
+        assertEquals(55L, messages[0].replyToMessageId)
+        assertEquals(
+            TelegramReplyPreview(
+                messageId = 55L,
+                senderName = "Bob Jones",
+                snippet = "Earlier discussion point",
+            ),
+            messages[0].replyPreview,
+        )
+
+        val repliedQueries = fakeRaw.queriesOfType<TdApi.GetRepliedMessage>()
+        assertEquals(1, repliedQueries.size)
+        assertEquals(chatId, repliedQueries.single().chatId)
+        assertEquals(102L, repliedQueries.single().messageId)
+    }
+
+    @Test
+    fun getChatMessagesHandlesDeletedOrErroredGetRepliedMessageGracefully() = runTest {
+        val fakeRaw = FakeTdRawClient()
+        val alice = tdUser(id = 301L, firstName = "Alice")
+        val bob = tdUser(id = 302L, firstName = "Bob")
+        val client = createClient(fakeRaw = fakeRaw)
+        bringClientToReady(client = client, fakeRaw = fakeRaw, contacts = listOf(alice, bob))
+
+        val chatId = -100422L
+        fakeRaw.pushUpdate(TdApi.UpdateNewChat(tdChat(id = chatId, type = TdApi.ChatTypeSupergroup(422L, false), title = "Team")))
+
+        val msgReplyingToDeleted = tdMessage(
+            id = 201L,
+            chatId = chatId,
+            senderUserId = 301L,
+            date = 1_700_000_100,
+            content = TdApi.MessageText(TdApi.FormattedText("Reply to deleted", emptyArray()), null, null),
+        ).apply {
+            replyTo = TdApi.MessageReplyToMessage().apply {
+                this.chatId = chatId
+                this.messageId = 10L
+            }
+        }
+        val msgReplyingToExisting = tdMessage(
+            id = 202L,
+            chatId = chatId,
+            senderUserId = 302L,
+            date = 1_700_000_200,
+            content = TdApi.MessageText(TdApi.FormattedText("Reply to existing", emptyArray()), null, null),
+        ).apply {
+            replyTo = TdApi.MessageReplyToMessage().apply {
+                this.chatId = chatId
+                this.messageId = 20L
+            }
+        }
+        val existingOlderMsg = tdMessage(
+            id = 20L,
+            chatId = chatId,
+            senderUserId = 301L,
+            date = 1_699_990_000,
+            content = TdApi.MessageText(TdApi.FormattedText("Still here", emptyArray()), null, null),
+        )
+
+        fakeRaw.registerHandler<TdApi.GetChatHistory> {
+            TdApi.Messages(2, arrayOf(msgReplyingToExisting, msgReplyingToDeleted))
+        }
+        fakeRaw.registerHandler<TdApi.GetRepliedMessage> { query ->
+            when (query.messageId) {
+                201L -> TdApi.Error(404, "Message not found")
+                202L -> existingOlderMsg
+                else -> TdApi.Error(404, "Not found")
+            }
+        }
+
+        val messages = client.getChatMessages(chatId = chatId, limit = 20)
+        assertEquals(listOf(201L, 202L), messages.map { it.id })
+        assertNull(messages[0].replyPreview)
+        assertEquals(
+            TelegramReplyPreview(
+                messageId = 20L,
+                senderName = "Alice",
+                snippet = "Still here",
+            ),
+            messages[1].replyPreview,
+        )
+    }
+
+    @Test
+    fun getChatMessagesPreservesPartialTextQuoteForInPageAndOutOfPageReplies() = runTest {
+        val fakeRaw = FakeTdRawClient()
+        val alice = tdUser(id = 301L, firstName = "Alice")
+        val bob = tdUser(id = 302L, firstName = "Bob")
+        val client = createClient(fakeRaw = fakeRaw)
+        bringClientToReady(client = client, fakeRaw = fakeRaw, contacts = listOf(alice, bob))
+
+        val chatId = -100423L
+        fakeRaw.pushUpdate(TdApi.UpdateNewChat(tdChat(id = chatId, type = TdApi.ChatTypeSupergroup(423L, false), title = "Team")))
+
+        val outOfPageTarget = tdMessage(
+            id = 50L,
+            chatId = chatId,
+            senderUserId = 301L,
+            date = 1_699_990_000,
+            content = TdApi.MessageText(TdApi.FormattedText("Full older message with extra words", emptyArray()), null, null),
+        )
+        val inPageTarget = tdMessage(
+            id = 100L,
+            chatId = chatId,
+            senderUserId = 302L,
+            date = 1_700_000_100,
+            content = TdApi.MessageText(TdApi.FormattedText("Full in-page message text here", emptyArray()), null, null),
+        )
+        val inPageQuoteReply = tdMessage(
+            id = 101L,
+            chatId = chatId,
+            senderUserId = 301L,
+            date = 1_700_000_200,
+            content = TdApi.MessageText(TdApi.FormattedText("Agreed on that part", emptyArray()), null, null),
+        ).apply {
+            replyTo = TdApi.MessageReplyToMessage().apply {
+                this.chatId = chatId
+                this.messageId = 100L
+                this.quote = TdApi.TextQuote(TdApi.FormattedText("in-page message", emptyArray()), 5, true)
+            }
+        }
+        val outOfPageQuoteReply = tdMessage(
+            id = 102L,
+            chatId = chatId,
+            senderUserId = 302L,
+            date = 1_700_000_300,
+            content = TdApi.MessageText(TdApi.FormattedText("Commenting on snippet", emptyArray()), null, null),
+        ).apply {
+            replyTo = TdApi.MessageReplyToMessage().apply {
+                this.chatId = chatId
+                this.messageId = 50L
+                this.quote = TdApi.TextQuote(TdApi.FormattedText("older message", emptyArray()), 5, true)
+            }
+        }
+        val outOfPageFullReply = tdMessage(
+            id = 103L,
+            chatId = chatId,
+            senderUserId = 301L,
+            date = 1_700_000_400,
+            content = TdApi.MessageText(TdApi.FormattedText("Commenting on whole msg", emptyArray()), null, null),
+        ).apply {
+            replyTo = TdApi.MessageReplyToMessage().apply {
+                this.chatId = chatId
+                this.messageId = 50L
+            }
+        }
+
+        fakeRaw.registerHandler<TdApi.GetChatHistory> {
+            TdApi.Messages(4, arrayOf(outOfPageFullReply, outOfPageQuoteReply, inPageQuoteReply, inPageTarget))
+        }
+        fakeRaw.registerHandler<TdApi.GetRepliedMessage> { query ->
+            if (query.messageId == 102L || query.messageId == 103L) {
+                outOfPageTarget
+            } else {
+                TdApi.Error(404, "Not found")
+            }
+        }
+
+        val messages = client.getChatMessages(chatId = chatId, limit = 20)
+        assertEquals(listOf(100L, 101L, 102L, 103L), messages.map { it.id })
+
+        assertEquals(
+            TelegramReplyPreview(
+                messageId = 100L,
+                senderName = "Bob",
+                snippet = "in-page message",
+            ),
+            messages[1].replyPreview,
+        )
+        assertEquals(
+            TelegramReplyPreview(
+                messageId = 50L,
+                senderName = "Alice",
+                snippet = "older message",
+            ),
+            messages[2].replyPreview,
+        )
+        assertEquals(
+            TelegramReplyPreview(
+                messageId = 50L,
+                senderName = "Alice",
+                snippet = "Full older message with extra words",
+            ),
+            messages[3].replyPreview,
+        )
+        // Deduplicated by replyId=50L within the batch
+        assertEquals(1, fakeRaw.queriesOfType<TdApi.GetRepliedMessage>().size)
+    }
+
+    @Test
+    fun getChatMessagesCachesReplyPreviewsAcrossSubsequentCalls() = runTest {
+        val fakeRaw = FakeTdRawClient()
+        val alice = tdUser(id = 301L, firstName = "Alice")
+        val bob = tdUser(id = 302L, firstName = "Bob")
+        val client = createClient(fakeRaw = fakeRaw)
+        bringClientToReady(client = client, fakeRaw = fakeRaw, contacts = listOf(alice, bob))
+
+        val chatId = -100424L
+        fakeRaw.pushUpdate(TdApi.UpdateNewChat(tdChat(id = chatId, type = TdApi.ChatTypeSupergroup(424L, false), title = "Team")))
+
+        val olderTarget = tdMessage(
+            id = 55L,
+            chatId = chatId,
+            senderUserId = 301L,
+            date = 1_699_990_000,
+            content = TdApi.MessageText(TdApi.FormattedText("Cached base snippet", emptyArray()), null, null),
+        )
+        val replyMsg = tdMessage(
+            id = 102L,
+            chatId = chatId,
+            senderUserId = 302L,
+            date = 1_700_000_300,
+            content = TdApi.MessageText(TdApi.FormattedText("First load", emptyArray()), null, null),
+        ).apply {
+            replyTo = TdApi.MessageReplyToMessage().apply {
+                this.chatId = chatId
+                this.messageId = 55L
+            }
+        }
+
+        fakeRaw.registerHandler<TdApi.GetChatHistory> {
+            TdApi.Messages(1, arrayOf(replyMsg))
+        }
+        fakeRaw.registerHandler<TdApi.GetRepliedMessage> { olderTarget }
+
+        val firstLoad = client.getChatMessages(chatId = chatId, limit = 20)
+        assertEquals(1, fakeRaw.queriesOfType<TdApi.GetRepliedMessage>().size)
+        assertEquals("Cached base snippet", firstLoad.single().replyPreview?.snippet)
+
+        fakeRaw.clearSentQueries()
+        val secondLoad = client.getChatMessages(chatId = chatId, limit = 20)
+        assertTrue(fakeRaw.queriesOfType<TdApi.GetRepliedMessage>().isEmpty())
+        assertEquals(
+            TelegramReplyPreview(
+                messageId = 55L,
+                senderName = "Alice",
+                snippet = "Cached base snippet",
+            ),
+            secondLoad.single().replyPreview,
+        )
+    }
+
+    @Test
     fun getChatMessagesExtractsEmojiReactionsAndIgnoresNonEmojiOrZeroCount() = runTest {
         val fakeRaw = FakeTdRawClient()
         val alice = tdUser(id = 301L, firstName = "Alice")
