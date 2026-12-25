@@ -109,6 +109,41 @@ private val AvatarPalette = listOf(
     Color(0xFFE11D48),
 )
 
+private val SenderAccentDarkPalette = listOf(
+    Color(0xFFFF7066), // Coral Red
+    Color(0xFFF5A623), // Warm Amber
+    Color(0xFF4EA8DE), // Sky Blue
+    Color(0xFFB07CFF), // Soft Violet
+    Color(0xFF34D399), // Emerald
+    Color(0xFFF472B6), // Rose Pink
+    Color(0xFF22D3EE), // Cyan
+)
+
+private val SenderAccentLightPalette = listOf(
+    Color(0xFFD9382E), // Coral Red (light-mode contrast)
+    Color(0xFFC27803), // Warm Amber (light-mode contrast)
+    Color(0xFF1D74B3), // Sky Blue (light-mode contrast)
+    Color(0xFF7C3AED), // Soft Violet (light-mode contrast)
+    Color(0xFF059669), // Emerald (light-mode contrast)
+    Color(0xFFDB2777), // Rose Pink (light-mode contrast)
+    Color(0xFF0891B2), // Cyan (light-mode contrast)
+)
+
+fun senderAccentColor(
+    senderKey: String,
+    senderUserId: Long? = null,
+    isDarkTheme: Boolean = true,
+): Color {
+    val palette = if (isDarkTheme) SenderAccentDarkPalette else SenderAccentLightPalette
+    val index = if (senderUserId != null && senderUserId > 0L) {
+        ((senderUserId xor (senderUserId ushr 32)).toInt() and 0x7fffffff) % palette.size
+    } else {
+        val key = senderKey.trim().lowercase(Locale.ROOT)
+        (key.hashCode() and 0x7fffffff) % palette.size
+    }
+    return palette[index]
+}
+
 private val DayOfWeekFormatter: DateTimeFormatter =
     DateTimeFormatter.ofPattern("EEE", Locale.US)
 

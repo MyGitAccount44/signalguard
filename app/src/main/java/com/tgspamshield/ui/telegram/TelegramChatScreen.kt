@@ -97,6 +97,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.PathFillType
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.graphics.vector.path
 import androidx.compose.ui.layout.ContentScale
@@ -141,6 +142,7 @@ import com.tgspamshield.ui.common.VideoLightboxDialog
 import com.tgspamshield.ui.common.computeBoundedMediaSizeDp
 import com.tgspamshield.ui.common.formatChatDateDivider
 import com.tgspamshield.ui.common.modernBubbleShape
+import com.tgspamshield.ui.common.senderAccentColor
 import com.tgspamshield.ui.theme.LocalChatAppearance
 import com.tgspamshield.ui.theme.effectiveIncomingGradient
 import com.tgspamshield.ui.theme.effectiveOutgoingGradient
@@ -1377,19 +1379,33 @@ private fun TelegramMessageBubble(
         message.replyPreview == null &&
         message.linkPreview == null
 
+    val isDarkTheme = MaterialTheme.colorScheme.background.luminance() < 0.5f
+    val shouldShowSenderName = isIncoming && showSenderName && message.senderName.isNotBlank()
+    val senderAccent = remember(message.senderName, message.senderUserId, isDarkTheme) {
+        senderAccentColor(
+            senderKey = message.senderName,
+            senderUserId = message.senderUserId,
+            isDarkTheme = isDarkTheme,
+        )
+    }
+
     val bubbleColumn: @Composable (Modifier) -> Unit = { columnModifier ->
         Column(
             modifier = columnModifier,
             horizontalAlignment = alignment,
             verticalArrangement = Arrangement.spacedBy(4.dp),
         ) {
-        if (isIncoming && showSenderName && message.senderName.isNotBlank()) {
+        if (shouldShowSenderName && isFrameless) {
             Text(
                 text = message.senderName,
                 style = MaterialTheme.typography.labelSmall,
                 fontWeight = FontWeight.SemiBold,
-                color = MaterialTheme.colorScheme.primary,
-                modifier = Modifier.padding(start = 6.dp),
+                color = senderAccent,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier
+                    .padding(start = 6.dp)
+                    .testTag("sender_name_${message.id}"),
             )
         }
 
@@ -1456,12 +1472,31 @@ private fun TelegramMessageBubble(
                     },
                     verticalArrangement = Arrangement.spacedBy(4.dp),
                 ) {
+                if (shouldShowSenderName && !isFrameless) {
+                    Text(
+                        text = message.senderName,
+                        style = MaterialTheme.typography.labelSmall,
+                        fontWeight = FontWeight.SemiBold,
+                        color = senderAccent,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.testTag("sender_name_${message.id}"),
+                    )
+                }
+
                 val replyPreview = message.replyPreview
                 if (replyPreview != null) {
                     val replyTargetId = message.replyToMessageId?.takeIf { it > 0L }
                         ?: replyPreview.messageId
+                    val replyAccent = remember(replyPreview.senderName, isDarkTheme) {
+                        senderAccentColor(
+                            senderKey = replyPreview.senderName,
+                            senderUserId = null,
+                            isDarkTheme = isDarkTheme,
+                        )
+                    }
                     Surface(
-                        color = contentColor.copy(alpha = 0.08f),
+                        color = replyAccent.copy(alpha = 0.14f),
                         shape = RoundedCornerShape(8.dp),
                         modifier = Modifier
                             .fillMaxWidth()
@@ -1485,7 +1520,7 @@ private fun TelegramMessageBubble(
                                 modifier = Modifier
                                     .width(3.dp)
                                     .fillMaxHeight()
-                                    .background(MaterialTheme.colorScheme.primary),
+                                    .background(replyAccent),
                             )
                             Column(
                                 modifier = Modifier
@@ -1497,7 +1532,7 @@ private fun TelegramMessageBubble(
                                         text = replyPreview.senderName,
                                         style = MaterialTheme.typography.labelSmall,
                                         fontWeight = FontWeight.Bold,
-                                        color = MaterialTheme.colorScheme.primary,
+                                        color = replyAccent,
                                         maxLines = 1,
                                         overflow = TextOverflow.Ellipsis,
                                     )

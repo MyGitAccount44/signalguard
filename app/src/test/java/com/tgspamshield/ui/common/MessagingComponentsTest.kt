@@ -8,6 +8,7 @@ import androidx.compose.material3.Text
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.lerp
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertHeightIsEqualTo
@@ -24,6 +25,7 @@ import androidx.compose.ui.unit.dp
 import com.tgspamshield.domain.messaging.MessageSource
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -495,6 +497,63 @@ class MessagingComponentsTest {
             .assertHeightIsEqualTo(46.dp)
         composeRule.onNodeWithTag("avatar_online").assertIsDisplayed()
         composeRule.onNodeWithTag("avatar_offline").assertIsDisplayed()
+    }
+
+    @Test
+    fun senderAccentColorIsDeterministicForUserIdAndNormalizedKey() {
+        val firstById = senderAccentColor(senderKey = "Bob Builder", senderUserId = 8002L, isDarkTheme = true)
+        val secondById = senderAccentColor(senderKey = "Bob Builder", senderUserId = 8002L, isDarkTheme = true)
+        val renamedById = senderAccentColor(senderKey = "Different Display Name", senderUserId = 8002L, isDarkTheme = true)
+        assertEquals(firstById, secondById)
+        assertEquals(firstById, renamedById)
+
+        val firstByKey = senderAccentColor(senderKey = "  Alice TG ", senderUserId = null, isDarkTheme = true)
+        val secondByKey = senderAccentColor(senderKey = "alice tg", senderUserId = null, isDarkTheme = true)
+        val zeroIdFallback = senderAccentColor(senderKey = "ALICE TG", senderUserId = 0L, isDarkTheme = true)
+        val negativeIdFallback = senderAccentColor(senderKey = "alice tg", senderUserId = -42L, isDarkTheme = true)
+        assertEquals(firstByKey, secondByKey)
+        assertEquals(firstByKey, zeroIdFallback)
+        assertEquals(firstByKey, negativeIdFallback)
+    }
+
+    @Test
+    fun senderAccentColorReturnsDarkAndLightHighContrastVariantsAndMultipleHues() {
+        val darkPalette = setOf(
+            Color(0xFFFF7066),
+            Color(0xFFF5A623),
+            Color(0xFF4EA8DE),
+            Color(0xFFB07CFF),
+            Color(0xFF34D399),
+            Color(0xFFF472B6),
+            Color(0xFF22D3EE),
+        )
+        val lightPalette = setOf(
+            Color(0xFFD9382E),
+            Color(0xFFC27803),
+            Color(0xFF1D74B3),
+            Color(0xFF7C3AED),
+            Color(0xFF059669),
+            Color(0xFFDB2777),
+            Color(0xFF0891B2),
+        )
+
+        val distinctDarkColors = mutableSetOf<Color>()
+        val distinctLightColors = mutableSetOf<Color>()
+        (1L..50L).forEach { userId ->
+            val darkColor = senderAccentColor(senderKey = "User $userId", senderUserId = userId, isDarkTheme = true)
+            val lightColor = senderAccentColor(senderKey = "User $userId", senderUserId = userId, isDarkTheme = false)
+            assertTrue("Unexpected dark color $darkColor", darkColor in darkPalette)
+            assertTrue("Unexpected light color $lightColor", lightColor in lightPalette)
+            assertNotEquals(darkColor, lightColor)
+            assertTrue(
+                "Expected light variant $lightColor to have lower luminance than dark variant $darkColor",
+                lightColor.luminance() < darkColor.luminance(),
+            )
+            distinctDarkColors.add(darkColor)
+            distinctLightColors.add(lightColor)
+        }
+        assertEquals(7, distinctDarkColors.size)
+        assertEquals(7, distinctLightColors.size)
     }
 }
 
