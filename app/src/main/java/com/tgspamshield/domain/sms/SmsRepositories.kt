@@ -38,6 +38,17 @@ interface SmsStore {
         mimeType: String,
         caption: String = "",
     ): Boolean = false
+
+    suspend fun sendMmsWithResult(
+        address: String,
+        mediaPath: String,
+        mimeType: String,
+        caption: String = "",
+    ): MmsSendResult = if (sendMms(address, mediaPath, mimeType, caption)) {
+        MmsSendResult(true)
+    } else {
+        MmsSendResult(false, "Failed to send MMS.")
+    }
 }
 
 interface IncomingSmsNotifier {

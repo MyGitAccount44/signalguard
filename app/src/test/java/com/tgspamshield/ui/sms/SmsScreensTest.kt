@@ -37,6 +37,7 @@ import com.tgspamshield.data.repository.InMemorySettingsRepository
 import com.tgspamshield.domain.messaging.MessageDeliveryStatus
 import com.tgspamshield.domain.model.AppColorTheme
 import com.tgspamshield.domain.model.ShieldSettings
+import com.tgspamshield.domain.sms.MmsSendResult
 import com.tgspamshield.domain.sms.SmsMessageRecord
 import com.tgspamshield.domain.sms.SmsThreadSummary
 import com.tgspamshield.fakes.FakeIncomingSmsNotifier
@@ -1793,5 +1794,47 @@ class SmsScreensTest {
         assertEquals(listOf(77L, 78L), fakeStore.deletedMessageIds)
         assertTrue(viewModel.uiState.value.messages.isEmpty())
         assertEquals(0, composeRule.onAllNodesWithTag("sms_media_bubble_78", useUnmergedTree = true).fetchSemanticsNodes().size)
+    }
+
+    @Test
+    @Config(qualifiers = "w411dp-h891dp")
+    fun smsThreadShowsCarrierErrorMessageFromMmsSendResultWhenMmsFails() {
+        val app = ApplicationProvider.getApplicationContext<ShieldApplication>()
+        Shadows.shadowOf(app).grantPermissions(Manifest.permission.SEND_SMS)
+
+        val expectedError =
+            "GIF is 2.1 MB, exceeding your carrier's 0.6 MB MMS limit. Try a smaller GIF."
+        val fakeStore = FakeSmsStore().apply {
+            nextMmsSendResult = MmsSendResult(
+                success = false,
+                errorMessage = expectedError,
+            )
+        }
+        val viewModel = SmsThreadViewModel(
+            smsStore = fakeStore,
+            initialThreadId = 42L,
+            initialAddress = "+15550100",
+        )
+
+        composeRule.setContent {
+            TgSpamShieldTheme {
+                SmsThreadRoute(
+                    viewModel = viewModel,
+                    onBack = {},
+                )
+            }
+        }
+
+        composeRule.runOnIdle {
+            viewModel.stageMedia(path = "/tmp/huge.gif", mimeType = "image/gif")
+        }
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithTag("btn_send_sms").assertIsEnabled().performClick()
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithText(expectedError).assertIsDisplayed()
+        assertEquals("/tmp/huge.gif", viewModel.uiState.value.stagedMediaPath)
+        assertEquals(expectedError, viewModel.uiState.value.errorMessage)
     }
 }

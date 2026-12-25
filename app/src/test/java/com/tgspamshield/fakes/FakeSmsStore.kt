@@ -2,6 +2,7 @@ package com.tgspamshield.fakes
 
 import com.tgspamshield.domain.sms.IncomingSms
 import com.tgspamshield.domain.sms.IncomingSmsNotifier
+import com.tgspamshield.domain.sms.MmsSendResult
 import com.tgspamshield.domain.sms.SmsMessageRecord
 import com.tgspamshield.domain.sms.SmsStore
 import com.tgspamshield.domain.sms.SmsThreadSummary
@@ -45,6 +46,7 @@ class FakeSmsStore(
 
     var sendSmsResult: Boolean = true
     var sendMmsResult: Boolean = true
+    var nextMmsSendResult: MmsSendResult? = null
     var insertOutgoingReturnsNull: Boolean = false
     var nextThreadId: Long = 100L
     var getThreadsGate: CompletableDeferred<Unit>? = null
@@ -168,6 +170,37 @@ class FakeSmsStore(
         sentMms += SentMmsRecord(address, mediaPath, mimeType, caption)
         if (!sendMmsResult) return false
 
+        recordSentMmsInFake(address, mediaPath, mimeType, caption)
+        return true
+    }
+
+    override suspend fun sendMmsWithResult(
+        address: String,
+        mediaPath: String,
+        mimeType: String,
+        caption: String,
+    ): MmsSendResult {
+        val overrideResult = nextMmsSendResult
+        if (overrideResult != null) {
+            sentMms += SentMmsRecord(address, mediaPath, mimeType, caption)
+            if (overrideResult.success) {
+                recordSentMmsInFake(address, mediaPath, mimeType, caption)
+            }
+            return overrideResult
+        }
+        return if (sendMms(address, mediaPath, mimeType, caption)) {
+            MmsSendResult(true)
+        } else {
+            MmsSendResult(false, "Failed to send MMS.")
+        }
+    }
+
+    private fun recordSentMmsInFake(
+        address: String,
+        mediaPath: String,
+        mimeType: String,
+        caption: String,
+    ) {
         val existing = threads.firstOrNull { it.address == address }
         val threadId = existing?.threadId ?: nextThreadId++
         val timestampEpochMs = System.currentTimeMillis()
@@ -207,7 +240,6 @@ class FakeSmsStore(
             }
         }
         _cachedThreads.value = threads.toList()
-        return true
     }
 }
 
