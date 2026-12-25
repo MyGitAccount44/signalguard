@@ -5856,4 +5856,82 @@ class TelegramChatScreenTest {
         composeRule.onNodeWithTag("sender_avatar_3").assertIsDisplayed()
         composeRule.onNodeWithTag("sender_avatar_4").assertIsDisplayed()
     }
+
+    @Test
+    fun viewModelResolvesMissingReplyPreviewsAcrossMergedPagesOnLoadOlderAndRefresh() {
+        val chatId = -100778L
+        val fakeClient = FakeTelegramClient().apply {
+            messagesByChat[chatId] = (1L..60L).map { id ->
+                TelegramChatMessage(
+                    id = id,
+                    chatId = chatId,
+                    senderName = if (id == 5L) "Alice TG" else "Bob TG",
+                    senderUserId = if (id == 5L) 9001L else 9002L,
+                    text = if (id == 5L) "Original target 5" else "Message $id",
+                    timestampEpochMs = 1_735_000_000_000L + id * 1_000L,
+                    isOutgoing = false,
+                    replyToMessageId = if (id == 55L) 5L else null,
+                    replyPreview = null,
+                )
+            }.toMutableList()
+        }
+
+        val viewModel = TelegramChatViewModel(
+            telegramClient = fakeClient,
+            chatId = chatId,
+            title = "Team Chat",
+            kind = TelegramChatKind.SUPERGROUP,
+            peerUserId = null,
+        )
+        ShadowLooper.idleMainLooper()
+        composeRule.waitForIdle()
+
+        // Initial page (11..60) does not contain message 5L yet
+        val beforeOlderLoad = viewModel.uiState.value.messages.first { it.id == 55L }
+        assertEquals(5L, beforeOlderLoad.replyToMessageId)
+        assertNull(beforeOlderLoad.replyPreview)
+
+        // Loading older page (1..10) merges message 5L and resolves 55L's replyPreview
+        viewModel.loadOlderMessages()
+        ShadowLooper.idleMainLooper()
+        composeRule.waitForIdle()
+
+        val afterOlderLoad = viewModel.uiState.value.messages.first { it.id == 55L }
+        assertEquals(
+            TelegramReplyPreview(
+                messageId = 5L,
+                senderName = "Alice TG",
+                snippet = "Original target 5",
+            ),
+            afterOlderLoad.replyPreview,
+        )
+
+        // New message 61L arrives in latest page replying to preserved older message 5L without replyPreview
+        fakeClient.messagesByChat[chatId]!!.add(
+            TelegramChatMessage(
+                id = 61L,
+                chatId = chatId,
+                senderName = "Bob TG",
+                senderUserId = 9002L,
+                text = "Late reply to 5",
+                timestampEpochMs = 1_735_000_061_000L,
+                isOutgoing = false,
+                replyToMessageId = 5L,
+                replyPreview = null,
+            ),
+        )
+        viewModel.refresh()
+        ShadowLooper.idleMainLooper()
+        composeRule.waitForIdle()
+
+        val afterRefresh = viewModel.uiState.value.messages.first { it.id == 61L }
+        assertEquals(
+            TelegramReplyPreview(
+                messageId = 5L,
+                senderName = "Alice TG",
+                snippet = "Original target 5",
+            ),
+            afterRefresh.replyPreview,
+        )
+    }
 }
