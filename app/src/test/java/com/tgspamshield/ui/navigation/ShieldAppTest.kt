@@ -1137,6 +1137,84 @@ class ShieldAppTest {
         }
     }
 
+    @Test
+    fun shieldAppShowsShareTargetPickerForApkFiltersSmsAndInvokesSendDocument() {
+        val tempDir = kotlin.io.path.createTempDirectory("shield_app_apk_").toFile()
+        val tempApk = File(tempDir, "signalguard-v1.5.0.apk").apply {
+            writeBytes(ByteArray(1536) { 0x50 })
+        }
+
+        fakeTelegramClient.chats.add(
+            TelegramChatSummary(
+                chatId = 701L,
+                title = "Alice TG",
+                kind = TelegramChatKind.PRIVATE,
+                peerUserId = 9001L,
+                lastMessageText = "Send me the build",
+                lastMessageEpochMs = 1_735_000_005_000L,
+            ),
+        )
+        fakeSmsStore.threads.add(
+            SmsThreadSummary(
+                threadId = 55L,
+                address = "+15550100",
+                displayName = "Alex Neighbor",
+                snippet = "Ping me later",
+                dateEpochMs = 1_735_000_000_000L,
+                unreadCount = 0,
+            ),
+        )
+        val onboardedSettings = InMemorySettingsRepository(
+            ShieldSettings(onboardingCompleted = true),
+        )
+        val onboardedContainer = createContainerWith(onboardedSettings)
+        var sharePayload by mutableStateOf<PendingSharePayload?>(
+            PendingSharePayload(
+                mediaFilePath = tempApk.absolutePath,
+                mimeType = "application/vnd.android.package-archive",
+                fileName = "signalguard-v1.5.0.apk",
+                fileSizeBytes = tempApk.length(),
+            ),
+        )
+        var consumed = 0
+        try {
+            fakeTelegramClient.authStateFlow.value = AuthState.Ready(fakeTelegramClient.currentUser)
+
+            composeRule.setContent {
+                TgSpamShieldTheme {
+                    ShieldApp(
+                        container = onboardedContainer,
+                        pendingSharePayload = sharePayload,
+                        onConsumeSharePayload = {
+                            consumed += 1
+                            sharePayload = null
+                        },
+                    )
+                }
+            }
+
+            composeRule.onNodeWithTag("share_target_picker").assertIsDisplayed()
+            composeRule.onNodeWithText("signalguard-v1.5.0.apk").assertIsDisplayed()
+            composeRule.onNodeWithText("Files & APKs can be shared to Telegram chats").assertIsDisplayed()
+            assertEquals(0, composeRule.onAllNodesWithTag("share_target_sms_55").fetchSemanticsNodes().size)
+
+            composeRule.onNodeWithTag("share_target_tg_701").performClick()
+            composeRule.waitForIdle()
+
+            assertEquals(1, consumed)
+            assertEquals(0, composeRule.onAllNodesWithTag("share_target_picker").fetchSemanticsNodes().size)
+            composeRule.onNodeWithTag("btn_tg_chat_back").assertIsDisplayed()
+            assertEquals(1, fakeTelegramClient.sentDocuments.size)
+            val sentDoc = fakeTelegramClient.sentDocuments.single()
+            assertEquals(701L, sentDoc.chatId)
+            assertEquals(tempApk.absolutePath, sentDoc.filePath)
+            composeRule.onNodeWithText("signalguard-v1.5.0.apk").assertIsDisplayed()
+        } finally {
+            onboardedContainer.close()
+            tempDir.deleteRecursively()
+        }
+    }
+
     private fun createContainerWith(
         settingsRepo: InMemorySettingsRepository,
         serviceController: ShieldServiceController = object : ShieldServiceController {

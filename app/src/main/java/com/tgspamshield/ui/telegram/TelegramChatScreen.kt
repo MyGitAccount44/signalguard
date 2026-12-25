@@ -65,6 +65,8 @@ import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
@@ -143,6 +145,7 @@ import com.tgspamshield.ui.common.MessageDeliveryStatusIcon
 import com.tgspamshield.ui.common.TelegramLinkPreviewCard
 import com.tgspamshield.ui.common.VideoLightboxDialog
 import com.tgspamshield.ui.common.computeBoundedMediaSizeDp
+import com.tgspamshield.ui.common.copyUriToShareCacheAsync
 import com.tgspamshield.ui.common.formatChatDateDivider
 import com.tgspamshield.ui.common.formatChatTime
 import com.tgspamshield.ui.common.modernBubbleShape
@@ -165,6 +168,8 @@ fun TelegramChatRoute(
     onBack: () -> Unit,
     modifier: Modifier = Modifier,
     onOpenChat: ((TelegramChatSummary) -> Unit)? = null,
+    onPickPhotoOverride: (() -> Unit)? = null,
+    onPickDocumentOverride: (((Uri?) -> Unit) -> Unit)? = null,
 ) {
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
     val context = LocalContext.current
@@ -179,6 +184,19 @@ fun TelegramChatRoute(
             }
         }
     }
+    val handlePickedDocumentUri: (Uri?) -> Unit = { uri ->
+        if (uri != null) {
+            scope.launch {
+                copyUriToShareCacheAsync(context, uri)?.let { copied ->
+                    viewModel.sendDocument(copied.file.absolutePath)
+                }
+            }
+        }
+    }
+    val documentPickerLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument(),
+        onResult = handlePickedDocumentUri,
+    )
 
     TelegramChatContent(
         uiState = uiState,
@@ -214,9 +232,20 @@ fun TelegramChatRoute(
         onCancelReply = viewModel::cancelReply,
         onToggleReaction = viewModel::toggleReaction,
         onPickPhoto = {
-            photoPickerLauncher.launch(
-                PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly),
-            )
+            if (onPickPhotoOverride != null) {
+                onPickPhotoOverride()
+            } else {
+                photoPickerLauncher.launch(
+                    PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly),
+                )
+            }
+        },
+        onPickDocument = {
+            if (onPickDocumentOverride != null) {
+                onPickDocumentOverride(handlePickedDocumentUri)
+            } else {
+                documentPickerLauncher.launch(arrayOf("*/*"))
+            }
         },
         onClearPendingPhoto = viewModel::clearPendingPhoto,
         onDoubleTapMessage = viewModel::applyDefaultReaction,
@@ -273,6 +302,7 @@ fun TelegramChatContent(
     onCancelReply: () -> Unit = {},
     onToggleReaction: (TelegramChatMessage, String) -> Unit = { _, _ -> },
     onPickPhoto: () -> Unit = {},
+    onPickDocument: () -> Unit = {},
     onClearPendingPhoto: () -> Unit = {},
     onDoubleTapMessage: (TelegramChatMessage) -> Unit = {},
     onEnterSelectionMode: (Long) -> Unit = {},
@@ -1277,14 +1307,51 @@ fun TelegramChatContent(
                     sendButtonTestTag = "btn_tg_send",
                     leadingAction = if (editingMessage == null) {
                         {
-                            IconButton(
-                                onClick = onPickPhoto,
-                                modifier = Modifier.testTag("btn_attach_photo"),
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Default.Add,
-                                    contentDescription = "Attach photo",
-                                )
+                            var showAttachMenu by remember { mutableStateOf(false) }
+                            Box {
+                                IconButton(
+                                    onClick = { showAttachMenu = true },
+                                    modifier = Modifier.testTag("btn_attach_photo"),
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Default.Add,
+                                        contentDescription = "Attach media",
+                                    )
+                                }
+                                DropdownMenu(
+                                    expanded = showAttachMenu,
+                                    onDismissRequest = { showAttachMenu = false },
+                                    modifier = Modifier.testTag("attach_menu"),
+                                ) {
+                                    DropdownMenuItem(
+                                        text = { Text("Photo / Video") },
+                                        leadingIcon = {
+                                            Icon(
+                                                imageVector = PhotoImageIcon,
+                                                contentDescription = null,
+                                            )
+                                        },
+                                        onClick = {
+                                            showAttachMenu = false
+                                            onPickPhoto()
+                                        },
+                                        modifier = Modifier.testTag("attach_menu_photo"),
+                                    )
+                                    DropdownMenuItem(
+                                        text = { Text("File / Document") },
+                                        leadingIcon = {
+                                            Icon(
+                                                imageVector = DocumentDescriptionIcon,
+                                                contentDescription = null,
+                                            )
+                                        },
+                                        onClick = {
+                                            showAttachMenu = false
+                                            onPickDocument()
+                                        },
+                                        modifier = Modifier.testTag("attach_menu_document"),
+                                    )
+                                }
                             }
                         }
                     } else {
@@ -3816,56 +3883,6 @@ private val DocumentDownloadIcon: ImageVector by lazy {
             reflectiveCurveToRelative(-0.45f, -1.0f, -1.0f, -1.0f)
             horizontalLineTo(6.0f)
             curveToRelative(-0.55f, 0.0f, -1.0f, 0.45f, -1.0f, 1.0f)
-            close()
-        }
-    }.build()
-}
-
-private val DocumentDescriptionIcon: ImageVector by lazy {
-    ImageVector.Builder(
-        name = "DocumentDescription",
-        defaultWidth = 24.dp,
-        defaultHeight = 24.dp,
-        viewportWidth = 24f,
-        viewportHeight = 24f,
-    ).apply {
-        path(
-            fill = SolidColor(Color.Black),
-            pathFillType = PathFillType.EvenOdd,
-        ) {
-            moveTo(14.17f, 2.0f)
-            horizontalLineTo(6.0f)
-            curveToRelative(-1.1f, 0.0f, -2.0f, 0.9f, -2.0f, 2.0f)
-            verticalLineToRelative(16.0f)
-            curveToRelative(0.0f, 1.1f, 0.9f, 2.0f, 2.0f, 2.0f)
-            horizontalLineToRelative(12.0f)
-            curveToRelative(1.1f, 0.0f, 2.0f, -0.9f, 2.0f, -2.0f)
-            verticalLineTo(7.83f)
-            curveToRelative(0.0f, -0.53f, -0.21f, -1.04f, -0.59f, -1.41f)
-            lineToRelative(-3.83f, -3.83f)
-            curveTo(15.21f, 2.21f, 14.7f, 2.0f, 14.17f, 2.0f)
-            close()
-            moveTo(9.0f, 16.0f)
-            horizontalLineToRelative(6.0f)
-            curveToRelative(0.55f, 0.0f, 1.0f, 0.45f, 1.0f, 1.0f)
-            reflectiveCurveToRelative(-0.45f, 1.0f, -1.0f, 1.0f)
-            horizontalLineTo(9.0f)
-            curveToRelative(-0.55f, 0.0f, -1.0f, -0.45f, -1.0f, -1.0f)
-            reflectiveCurveToRelative(0.45f, -1.0f, 1.0f, -1.0f)
-            close()
-            moveTo(9.0f, 12.0f)
-            horizontalLineToRelative(6.0f)
-            curveToRelative(0.55f, 0.0f, 1.0f, 0.45f, 1.0f, 1.0f)
-            reflectiveCurveToRelative(-0.45f, 1.0f, -1.0f, 1.0f)
-            horizontalLineTo(9.0f)
-            curveToRelative(-0.55f, 0.0f, -1.0f, -0.45f, -1.0f, -1.0f)
-            reflectiveCurveToRelative(0.45f, -1.0f, 1.0f, -1.0f)
-            close()
-            moveTo(13.0f, 8.0f)
-            verticalLineTo(3.5f)
-            lineTo(18.5f, 9.0f)
-            horizontalLineTo(14.0f)
-            curveToRelative(-0.55f, 0.0f, -1.0f, -0.45f, -1.0f, -1.0f)
             close()
         }
     }.build()

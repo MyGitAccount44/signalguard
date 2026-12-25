@@ -1,6 +1,15 @@
 package com.tgspamshield.ui.telegram
 
+import android.app.Application
+import android.content.ContentProvider
+import android.content.ContentValues
+import android.content.pm.ProviderInfo
+import android.database.Cursor
+import android.database.MatrixCursor
 import android.graphics.Bitmap
+import android.net.Uri
+import android.os.ParcelFileDescriptor
+import android.provider.OpenableColumns
 import android.provider.Settings
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.text.AnnotatedString
@@ -62,6 +71,7 @@ import com.tgspamshield.ui.common.TelegramLinkPreviewCard
 import com.tgspamshield.ui.theme.TgSpamShieldTheme
 import kotlinx.coroutines.CompletableDeferred
 import org.junit.After
+import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -72,6 +82,7 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
+import org.robolectric.shadows.ShadowContentResolver
 import org.robolectric.shadows.ShadowLooper
 import java.io.File
 import java.time.Instant
@@ -6375,5 +6386,155 @@ class TelegramChatScreenTest {
         composeRule.onNodeWithText("github.com", useUnmergedTree = true).assertIsDisplayed()
         composeRule.onNodeWithText("Repo Title", useUnmergedTree = true).assertIsDisplayed()
         composeRule.onNodeWithText("Repo summary", useUnmergedTree = true).assertIsDisplayed()
+    }
+
+    @Test
+    fun attachButtonOpensMenuWithPhotoAndDocumentOptionsAndPhotoDismissesMenu() {
+        var photoPickerCalls = 0
+        val fakeClient = FakeTelegramClient()
+        val viewModel = TelegramChatViewModel(
+            telegramClient = fakeClient,
+            chatId = 701L,
+            title = "Alice TG",
+            kind = TelegramChatKind.PRIVATE,
+            peerUserId = 9001L,
+        )
+
+        composeRule.setContent {
+            TgSpamShieldTheme {
+                TelegramChatRoute(
+                    viewModel = viewModel,
+                    onBack = {},
+                    onPickPhotoOverride = { photoPickerCalls++ },
+                )
+            }
+        }
+
+        assertEquals(0, composeRule.onAllNodesWithTag("attach_menu").fetchSemanticsNodes().size)
+        composeRule.onNodeWithTag("btn_attach_photo").assertIsDisplayed().performClick()
+
+        composeRule.onNodeWithTag("attach_menu").assertIsDisplayed()
+        composeRule.onNodeWithTag("attach_menu_photo").assertIsDisplayed()
+        composeRule.onNodeWithText("Photo / Video").assertIsDisplayed()
+        composeRule.onNodeWithTag("attach_menu_document").assertIsDisplayed()
+        composeRule.onNodeWithText("File / Document").assertIsDisplayed()
+
+        composeRule.onNodeWithTag("attach_menu_photo").performClick()
+
+        assertEquals(1, photoPickerCalls)
+        assertEquals(0, composeRule.onAllNodesWithTag("attach_menu").fetchSemanticsNodes().size)
+    }
+
+    @Test
+    fun selectingFileDocumentCopiesOriginalFilenameAndSendsDocument() {
+        val context = ApplicationProvider.getApplicationContext<Application>()
+        val pdfBytes = "%PDF-1.7\nQuarterly revenue report".toByteArray()
+        val sourceFile = File.createTempFile("doc_source_", ".bin")
+        sourceFile.writeBytes(pdfBytes)
+        val authority = "com.tgspamshield.test.chat.document"
+        val provider = object : ContentProvider() {
+            override fun onCreate(): Boolean = true
+            override fun query(
+                uri: Uri,
+                projection: Array<out String>?,
+                selection: String?,
+                selectionArgs: Array<out String>?,
+                sortOrder: String?,
+            ): Cursor {
+                val cols = projection ?: arrayOf(OpenableColumns.DISPLAY_NAME, OpenableColumns.SIZE)
+                val cursor = MatrixCursor(cols)
+                val row = cols.map { col ->
+                    when (col) {
+                        OpenableColumns.DISPLAY_NAME -> "quarterly-report.pdf"
+                        OpenableColumns.SIZE -> pdfBytes.size.toLong()
+                        else -> null
+                    }
+                }.toTypedArray()
+                cursor.addRow(row)
+                return cursor
+            }
+
+            override fun getType(uri: Uri): String = "application/pdf"
+            override fun insert(uri: Uri, values: ContentValues?): Uri? = null
+            override fun delete(uri: Uri, selection: String?, selectionArgs: Array<out String>?): Int = 0
+            override fun update(
+                uri: Uri,
+                values: ContentValues?,
+                selection: String?,
+                selectionArgs: Array<out String>?,
+            ): Int = 0
+
+            override fun openFile(uri: Uri, mode: String): ParcelFileDescriptor =
+                ParcelFileDescriptor.open(sourceFile, ParcelFileDescriptor.MODE_READ_ONLY)
+        }.apply {
+            attachInfo(context, ProviderInfo().apply { this.authority = authority })
+        }
+        ShadowContentResolver.registerProviderInternal(authority, provider)
+        val documentUri = Uri.parse("content://$authority/docs/99")
+
+        var copiedFileToDelete: File? = null
+        try {
+            val chatId = 701L
+            val fakeClient = FakeTelegramClient().apply {
+                messagesByChat[chatId] = mutableListOf(
+                    TelegramChatMessage(
+                        id = 1L,
+                        chatId = chatId,
+                        senderName = "Alice TG",
+                        senderUserId = 9001L,
+                        text = "Please send the PDF",
+                        timestampEpochMs = 1_735_000_100_000L,
+                        isOutgoing = false,
+                    ),
+                )
+            }
+            val viewModel = TelegramChatViewModel(
+                telegramClient = fakeClient,
+                chatId = chatId,
+                title = "Alice TG",
+                kind = TelegramChatKind.PRIVATE,
+                peerUserId = 9001L,
+            )
+
+            composeRule.setContent {
+                TgSpamShieldTheme {
+                    TelegramChatRoute(
+                        viewModel = viewModel,
+                        onBack = {},
+                        onPickDocumentOverride = { onUriPicked ->
+                            onUriPicked(documentUri)
+                        },
+                    )
+                }
+            }
+
+            composeRule.onNodeWithTag("btn_attach_photo").assertIsDisplayed().performClick()
+            composeRule.onNodeWithText("Photo / Video").assertIsDisplayed()
+            composeRule.onNodeWithText("File / Document").assertIsDisplayed().performClick()
+
+            assertEquals(0, composeRule.onAllNodesWithTag("attach_menu").fetchSemanticsNodes().size)
+
+            composeRule.waitUntil(timeoutMillis = 5_000) {
+                fakeClient.sentDocuments.isNotEmpty()
+            }
+
+            val sentRecord = fakeClient.sentDocuments.single()
+            assertEquals(chatId, sentRecord.chatId)
+            val copiedFile = File(sentRecord.filePath)
+            copiedFileToDelete = copiedFile
+            assertTrue(copiedFile.exists())
+            assertEquals("quarterly-report.pdf", copiedFile.name)
+            assertEquals("shared", copiedFile.parentFile?.parentFile?.name)
+            assertArrayEquals(pdfBytes, copiedFile.readBytes())
+
+            composeRule.waitUntil(timeoutMillis = 5_000) {
+                composeRule.onAllNodesWithText("quarterly-report.pdf", useUnmergedTree = true)
+                    .fetchSemanticsNodes().isNotEmpty()
+            }
+            composeRule.onNodeWithText("quarterly-report.pdf", useUnmergedTree = true).assertIsDisplayed()
+        } finally {
+            sourceFile.delete()
+            copiedFileToDelete?.parentFile?.deleteRecursively()
+        }
     }
 }

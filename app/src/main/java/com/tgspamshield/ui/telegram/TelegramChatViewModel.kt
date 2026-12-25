@@ -21,6 +21,7 @@ import com.tgspamshield.domain.model.applyMentionSuggestion
 import com.tgspamshield.domain.model.parseTelegramAtQuery
 import com.tgspamshield.domain.notifier.AllowedMessageNotifier
 import com.tgspamshield.domain.repository.SettingsRepository
+import com.tgspamshield.ui.common.isImageMimeType
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -1001,6 +1002,35 @@ class TelegramChatViewModel(
         }
     }
 
+    fun applySharedMedia(
+        filePath: String? = null,
+        mimeType: String? = null,
+        fileName: String? = null,
+        caption: String? = null,
+        shareNonce: Long = 0L,
+    ) {
+        if (shareNonce > 0L && shareNonce == appliedShareNonce) return
+        val cleanMediaPath = filePath?.trim()?.takeIf { it.isNotEmpty() }
+        val cleanCaption = caption?.takeIf { it.isNotBlank() }
+        if (cleanMediaPath == null && cleanCaption == null) return
+
+        if (cleanMediaPath != null && !isImageMimeType(mimeType)) {
+            if (shareNonce > 0L) {
+                appliedShareNonce = shareNonce
+            }
+            sendDocument(
+                filePath = cleanMediaPath,
+                caption = cleanCaption.orEmpty(),
+            )
+        } else {
+            stageSharedContent(
+                text = cleanCaption,
+                mediaFilePath = cleanMediaPath,
+                shareNonce = shareNonce,
+            )
+        }
+    }
+
     fun clearPendingPhoto() {
         _uiState.update { it.copy(pendingPhotoPath = null) }
     }
@@ -1402,6 +1432,55 @@ class TelegramChatViewModel(
                     it.copy(
                         isSending = false,
                         errorMessage = e.message ?: "Failed to send message.",
+                    )
+                }
+            }
+        }
+    }
+
+    fun sendDocument(filePath: String, caption: String = "") {
+        val cleanPath = filePath.trim()
+        if (cleanPath.isEmpty()) return
+        val current = _uiState.value
+        if (current.kind == TelegramChatKind.CHANNEL || current.isSending) {
+            return
+        }
+        val cleanCaption = caption.trim()
+        val replyToId = current.replyingTo?.id ?: 0L
+        _uiState.update { it.copy(isSending = true, errorMessage = null) }
+        viewModelScope.launch {
+            try {
+                val sent = telegramClient.sendDocument(
+                    chatId = chatId,
+                    filePath = cleanPath,
+                    caption = cleanCaption,
+                    replyToMessageId = replyToId,
+                )
+                if (sent) {
+                    _uiState.update {
+                        it.copy(
+                            replyingTo = null,
+                            isSending = false,
+                            errorMessage = null,
+                            scrollToBottomNonce = it.scrollToBottomNonce + 1,
+                        )
+                    }
+                    refresh()
+                } else {
+                    _uiState.update {
+                        it.copy(
+                            isSending = false,
+                            errorMessage = "Failed to send document.",
+                        )
+                    }
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                _uiState.update {
+                    it.copy(
+                        isSending = false,
+                        errorMessage = e.message ?: "Failed to send document.",
                     )
                 }
             }

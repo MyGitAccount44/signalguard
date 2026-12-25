@@ -51,6 +51,12 @@ interface TelegramClient {
         caption: String = "",
         replyToMessageId: Long? = null,
     ): TelegramChatMessage
+    suspend fun sendDocument(
+        chatId: Long,
+        filePath: String,
+        caption: String = "",
+        replyToMessageId: Long = 0L,
+    ): Boolean
     suspend fun downloadFile(fileId: Int): String?
     suspend fun toggleReaction(chatId: Long, messageId: Long, emoji: String, currentlyChosen: Boolean)
     suspend fun getAvailableReactions(chatId: Long, messageId: Long): List<String> =

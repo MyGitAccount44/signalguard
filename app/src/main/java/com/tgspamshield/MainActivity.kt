@@ -15,6 +15,7 @@ import androidx.compose.runtime.setValue
 import com.tgspamshield.domain.messaging.TelegramChatKind
 import com.tgspamshield.service.AndroidAllowedMessageNotifier
 import com.tgspamshield.sms.AndroidIncomingSmsNotifier
+import com.tgspamshield.ui.common.copyUriToShareCache
 import com.tgspamshield.ui.navigation.ShieldApp
 import com.tgspamshield.ui.navigation.SmsDeepLink
 import com.tgspamshield.ui.navigation.TelegramDeepLink
@@ -25,6 +26,8 @@ data class PendingSharePayload(
     val text: String? = null,
     val mediaFilePath: String? = null,
     val mimeType: String? = null,
+    val fileName: String? = null,
+    val fileSizeBytes: Long? = null,
 )
 
 class MainActivity : ComponentActivity() {
@@ -204,27 +207,19 @@ internal fun parseShareIntent(
     }
 
     if (streamUri != null) {
-        val resolvedMimeType = contentResolver.getType(streamUri)
-            ?.takeIf { it.isNotBlank() && it != "image/*" }
-            ?: intent.type?.takeIf { it.isNotBlank() && it != "image/*" }
-            ?: "image/jpeg"
-        val ext = when {
-            resolvedMimeType.contains("gif", ignoreCase = true) -> "gif"
-            resolvedMimeType.contains("png", ignoreCase = true) -> "png"
-            resolvedMimeType.contains("webp", ignoreCase = true) -> "webp"
-            else -> "jpg"
-        }
-        val copiedPath = copySharedStreamToCache(
+        val copied = copyUriToShareCache(
             contentResolver = contentResolver,
             uri = streamUri,
             cacheDir = cacheDir,
-            ext = ext,
+            fallbackMimeType = intent.type,
         )
-        if (copiedPath != null) {
+        if (copied != null) {
             return PendingSharePayload(
                 text = combinedText,
-                mediaFilePath = copiedPath,
-                mimeType = resolvedMimeType,
+                mediaFilePath = copied.file.absolutePath,
+                mimeType = copied.mimeType,
+                fileName = copied.file.name,
+                fileSizeBytes = copied.sizeBytes,
             )
         }
     }
@@ -246,36 +241,5 @@ private fun extractStreamUri(intent: Intent): Uri? {
     } else {
         @Suppress("DEPRECATION")
         intent.getParcelableExtra(Intent.EXTRA_STREAM)
-    }
-}
-
-private fun copySharedStreamToCache(
-    contentResolver: ContentResolver,
-    uri: Uri,
-    cacheDir: File,
-    ext: String,
-): String? {
-    var targetFile: File? = null
-    return try {
-        if (!cacheDir.exists()) {
-            cacheDir.mkdirs()
-        }
-        val file = File(cacheDir, "shared_${System.currentTimeMillis()}.$ext")
-        targetFile = file
-        val inputStream = contentResolver.openInputStream(uri) ?: return null
-        inputStream.use { input ->
-            file.outputStream().use { output ->
-                input.copyTo(output)
-            }
-        }
-        if (file.exists() && file.length() > 0L) {
-            file.absolutePath
-        } else {
-            file.delete()
-            null
-        }
-    } catch (_: Throwable) {
-        targetFile?.delete()
-        null
     }
 }

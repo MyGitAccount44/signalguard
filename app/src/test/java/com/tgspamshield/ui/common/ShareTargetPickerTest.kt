@@ -287,4 +287,86 @@ class ShareTargetPickerTest {
         assertEquals("/tmp/shared_2.png", viewModel.uiState.value.stagedMediaPath)
         assertEquals("image/png", viewModel.uiState.value.stagedMediaMimeType)
     }
+
+    @Test
+    fun shareTargetPickerDisplaysDocumentPreviewAndFiltersTargetsToTelegramOnly() {
+        val tempApk = File.createTempFile("signalguard-v1.5.0_", ".apk")
+        tempApk.deleteOnExit()
+        tempApk.writeBytes(ByteArray(2048))
+
+        composeRule.setContent {
+            TgSpamShieldTheme {
+                ShareTargetPickerDialog(
+                    payload = PendingSharePayload(
+                        mediaFilePath = tempApk.absolutePath,
+                        mimeType = "application/vnd.android.package-archive",
+                        fileName = "signalguard-v1.5.0.apk",
+                        fileSizeBytes = 2048L,
+                    ),
+                    telegramTargets = listOf(
+                        ShareTarget.Telegram(chatId = 701L, title = "Alice TG"),
+                        ShareTarget.Telegram(
+                            chatId = -100702L,
+                            title = "Weekend Crew",
+                            kind = TelegramChatKind.SUPERGROUP,
+                        ),
+                    ),
+                    smsTargets = listOf(
+                        ShareTarget.Sms(threadId = 55L, address = "+15550100", title = "Alex Neighbor"),
+                        ShareTarget.Sms(threadId = 56L, address = "+15559999", title = "+15559999"),
+                    ),
+                    onSelectTelegram = {},
+                    onSelectSms = { _, _ -> },
+                    onDismiss = {},
+                )
+            }
+        }
+
+        composeRule.onNodeWithTag("share_preview_document_icon").assertIsDisplayed()
+        composeRule.onNodeWithText("signalguard-v1.5.0.apk").assertIsDisplayed()
+        composeRule.onNodeWithText("2.0 KB").assertIsDisplayed()
+        composeRule.onNodeWithText("Files & APKs can be shared to Telegram chats").assertIsDisplayed()
+
+        composeRule.onNodeWithTag("share_target_tg_701").assertIsDisplayed()
+        composeRule.onNodeWithTag("share_target_tg_-100702").assertIsDisplayed()
+        assertEquals(0, composeRule.onAllNodesWithTag("share_target_sms_55").fetchSemanticsNodes().size)
+        assertEquals(0, composeRule.onAllNodesWithTag("share_target_sms_56").fetchSemanticsNodes().size)
+    }
+
+    @Test
+    fun shareTargetPickerKeepsBothTelegramAndSmsForImages() {
+        val tempPng = File.createTempFile("share_picker_img_both_", ".png")
+        tempPng.deleteOnExit()
+        val bitmap = Bitmap.createBitmap(16, 16, Bitmap.Config.ARGB_8888)
+        try {
+            tempPng.outputStream().use { out ->
+                assertTrue(bitmap.compress(Bitmap.CompressFormat.PNG, 100, out))
+            }
+        } finally {
+            bitmap.recycle()
+        }
+
+        composeRule.setContent {
+            TgSpamShieldTheme {
+                ShareTargetPickerDialog(
+                    payload = PendingSharePayload(
+                        mediaFilePath = tempPng.absolutePath,
+                        mimeType = "image/png",
+                    ),
+                    telegramTargets = listOf(
+                        ShareTarget.Telegram(chatId = 701L, title = "Alice TG"),
+                    ),
+                    smsTargets = listOf(
+                        ShareTarget.Sms(threadId = 55L, address = "+15550100", title = "Alex Neighbor"),
+                    ),
+                    onSelectTelegram = {},
+                    onSelectSms = { _, _ -> },
+                    onDismiss = {},
+                )
+            }
+        }
+
+        composeRule.onNodeWithTag("share_target_tg_701").assertIsDisplayed()
+        composeRule.onNodeWithTag("share_target_sms_55").assertIsDisplayed()
+    }
 }
