@@ -52,6 +52,7 @@
 | M33: UI Polish — Bottom-Aligned Group Avatars, Online Ring & Scroll-to-Bottom Button (`SignalGuard v1.2.0`, `versionCode = 17`) | `milestone-33-ui-polish` | Completed | PASS (`461/461` tests, `0` lint errors) | `local/git` |
 | M34: Fetch Older/Out-of-Page Replied-To Messages via TDLib `GetRepliedMessage` (`SignalGuard v1.2.1`, `versionCode = 18`) | `milestone-34-older-reply-preview` | Completed | PASS (`466/466` tests, `0` lint errors) | `local/git` |
 | M35: Telegram Visual Parity Upgrade (`SignalGuard v1.3.0`, `versionCode = 19`) | `milestone-35-telegram-visuals` | Completed | PASS (`481/481` tests, `0` lint errors) | `local/git` |
+| M36: SMS/MMS GIF & Photo Messaging (`SignalGuard v1.4.0`, `versionCode = 20`) | `milestone-36-sms-mms-gifs` | Completed | PASS (`494/494` tests, `0` lint errors) | `local/git` |
 
 ## Ticket Board
 | ID | GH Issue / PR | Milestone | Tier | Role | Summary | Status |
@@ -171,6 +172,12 @@
 | `T-3503` | `local/git` | M35 | `flash` | `dev_worker` | Floating pill top bar, bubble tail & link preview polish, and `v1.3.0` (`versionCode = 19`) bump | DONE (Merged `49d19f3` into `milestone-35-telegram-visuals`) |
 | `BUG-3501` | `local/git` | M35 | `flash` | `qa_worker` | Set `Settings.System.TIME_12_24 = "24"` and `Locale.US` (restored in `finally`) in `TelegramChatScreenTest.editedMessagesRenderEditedTimestampInInlineAndBottomMetaWhileUneditedOmitEdited` | DONE (Fixed in `T-3504`) |
 | `T-3504` | `local/git` | M35 | `flash` | `qa_worker` | Mandatory QA & Audit: `BUG-3501` fixed, `TICKETS.md` updated, invariant audit (all PASS) & Gradle QA (`481/481` tests, `0` lint errors, `assembleDebug`/`lintDebug` PASS) | DONE |
+| `T-3601` | `local/git` | M36 | `flash` | `dev_worker` | Pure-Kotlin MMS `SendReq` PDU encoder (`MmsPduEncoder`) & `SmsMessageRecord` media fields | DONE (Merged `9601c5d` into `milestone-36-sms-mms-gifs`) |
+| `T-3602` | `local/git` | M36 | `flash` | `dev_worker` | Android MMS sending (`sendMms`) and MMS media part reading in `AndroidSmsStore` | DONE (Merged `1729ac3` into `milestone-36-sms-mms-gifs`) |
+| `T-3603` | `local/git` | M36 | `flash` | `dev_worker` | SMS/MMS GIF picker, Gboard `contentReceiver`, inline `AnimatedGifImage`, media lightbox & `v1.4.0` (`versionCode = 20`) bump | DONE (Merged `bbde628` into `milestone-36-sms-mms-gifs`) |
+| `BUG-3601` | `N/A` | M36 | `flash` | `qa_worker` | Remove `onDoubleClick` from `sms_media_bubble` `combinedClickable` in `SmsThreadScreen.kt` so single tap opens lightbox immediately without 300ms delay (fixed `SmsScreensTest.smsThreadRendersInlineMmsGifBubbleAndOpensLightboxOnTap`) | DONE (Fixed in `T-3604`) |
+| `BUG-3602` | `N/A` | M36 | `flash` | `qa_worker` | Replace API 29/30-only `Telephony.Mms.Part.CONTENT_URI`, `Part.getPartUriForMessage`, and `Addr.getAddrUriForMessage` in `AndroidSmsStore.kt` with API 26-safe `content://mms/...` URIs (fixed 5 `NewApi` `lintDebug` errors) | DONE (Fixed in `T-3604`) |
+| `T-3604` | `local/git` | M36 | `flash` | `qa_worker` | Mandatory QA & Audit: `BUG-3601` & `BUG-3602` fixed, `TICKETS.md` updated, invariant audit (all PASS) & Gradle QA (`494/494` tests, `0` lint errors, `assembleDebug`/`lintDebug` PASS) | DONE |
 
 ## Bug Tracker (`BUG-*` synced with GitHub Issues)
 | Bug ID | GH Issue | Milestone | Found By | Summary | Status |
@@ -204,3 +211,5 @@
 | `BUG-3201` | `N/A` | M32 | `qa_worker` (`T-3204`) | `TdLibClientImplTest.openChatCloseChatAndViewMessagesSendExpectedTdApiFunctionsAndSkipEmptyViewMessages` failed with `TdLibException (404): No fake handler for OpenChat` due to missing `OpenChat`/`CloseChat`/`ViewMessages` handlers on `FakeTdRawClient` | Fixed in `T-3204` |
 | `BUG-3301` | `N/A` | M33 | `qa_worker` (`T-3303`) | Unqualified `AnimatedVisibility(...)` inside `Box` within `Column` in `SmsThreadScreen.kt:553` and `TelegramChatScreen.kt:985` resolved to `ColumnScope.AnimatedVisibility`, failing `:app:compileDebugKotlin`; qualified with `androidx.compose.animation.AnimatedVisibility` | Fixed (`63423d6`) |
 | `BUG-3501` | `N/A` | M35 | `qa_worker` (`T-3504`) | `TelegramChatScreenTest.editedMessagesRenderEditedTimestampInInlineAndBottomMetaWhileUneditedOmitEdited` failed (`edited 13:18` not found under Robolectric 12h default) after `T-3501` switched `TelegramMessageMeta` to locale-aware `formatChatTime(context, ...)`; configured `Settings.System.TIME_12_24 = "24"` and `Locale.US` with `finally` restore | Fixed in `T-3504` |
+| `BUG-3601` | `N/A` | M36 | `qa_worker` (`T-3604`) | `SmsScreensTest.smsThreadRendersInlineMmsGifBubbleAndOpensLightboxOnTap` failed (`sms_media_lightbox` not displayed) because `sms_media_bubble` `combinedClickable` had `onDoubleClick` delaying single-tap `onClick`; removed `onDoubleClick` from media box in `SmsThreadScreen.kt` | Fixed in `T-3604` |
+| `BUG-3602` | `N/A` | M36 | `qa_worker` (`T-3604`) | 5 `NewApi` `lintDebug` errors in `AndroidSmsStore.kt` from API 29/30-only `Telephony.Mms.Part.CONTENT_URI`, `Part.getPartUriForMessage`, and `Addr.getAddrUriForMessage` (`minSdk = 26`); replaced with API 26-safe `content://mms/...` URIs | Fixed in `T-3604` |

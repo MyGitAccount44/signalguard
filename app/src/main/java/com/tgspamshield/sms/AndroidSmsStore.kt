@@ -646,7 +646,7 @@ class AndroidSmsStore(
         val resolvedThreadId = queryMmsThreadId(insertedMmsUri) ?: threadId
 
         if (mmsId != null) {
-            val partUri = Telephony.Mms.Part.getPartUriForMessage(mmsId.toString())
+            val partUri = Uri.parse("content://mms/$mmsId/part")
 
             val mediaPartValues = ContentValues().apply {
                 put(Telephony.Mms.Part.MSG_ID, mmsId)
@@ -685,7 +685,7 @@ class AndroidSmsStore(
             }
 
             runCatching {
-                val addrUri = Telephony.Mms.Addr.getAddrUriForMessage(mmsId.toString())
+                val addrUri = Uri.parse("content://mms/$mmsId/addr")
                 val addrValues = ContentValues().apply {
                     put(Telephony.Mms.Addr.MSG_ID, mmsId)
                     put(Telephony.Mms.Addr.ADDRESS, address)
@@ -879,7 +879,7 @@ class AndroidSmsStore(
 
         runCatching {
             appContext.contentResolver.query(
-                Telephony.Mms.Part.CONTENT_URI,
+                MMS_PART_CONTENT_URI,
                 arrayOf(
                     Telephony.Mms.Part._ID,
                     Telephony.Mms.Part.CONTENT_TYPE,
@@ -940,14 +940,14 @@ class AndroidSmsStore(
     }
 
     private fun readPartTextFromStream(partId: Long): String? = runCatching {
-        val partUri = Uri.withAppendedPath(Telephony.Mms.Part.CONTENT_URI, partId.toString())
+        val partUri = Uri.withAppendedPath(MMS_PART_CONTENT_URI, partId.toString())
         appContext.contentResolver.openInputStream(partUri)?.use { input ->
             input.bufferedReader(Charsets.UTF_8).readText()
         }
     }.getOrNull()
 
     private fun queryMmsAddress(mmsId: Long): String? = runCatching {
-        val addrUri = Telephony.Mms.Addr.getAddrUriForMessage(mmsId.toString())
+        val addrUri = Uri.parse("content://mms/$mmsId/addr")
         appContext.contentResolver.query(
             addrUri,
             arrayOf(Telephony.Mms.Addr.ADDRESS, Telephony.Mms.Addr.TYPE),
@@ -1107,6 +1107,7 @@ class AndroidSmsStore(
         private const val MMS_DEDUP_WINDOW_MS = 10_000L
         private const val MMS_ADDR_TYPE_FROM = 137
         private const val MMS_ADDR_TYPE_TO = 151
+        private val MMS_PART_CONTENT_URI: Uri = Uri.parse("content://mms/part")
     }
 }
 

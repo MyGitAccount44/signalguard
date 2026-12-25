@@ -977,7 +977,6 @@ private fun SmsMessageBubble(
                                             }
                                         },
                                         onLongClick = onLongClick,
-                                        onDoubleClick = if (isMultiSelectMode) null else onDoubleClick,
                                     )
                                     .testTag("sms_media_bubble_${message.id}"),
                                 contentAlignment = Alignment.Center,
