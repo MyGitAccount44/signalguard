@@ -32,6 +32,12 @@ interface SmsStore {
     suspend fun addSystemBlockedNumber(address: String): Boolean
     suspend fun removeSystemBlockedNumber(address: String): Boolean
     suspend fun sendSms(address: String, body: String): Boolean
+    suspend fun sendMms(
+        address: String,
+        mediaPath: String,
+        mimeType: String,
+        caption: String = "",
+    ): Boolean = false
 }
 
 interface IncomingSmsNotifier {
