@@ -755,9 +755,7 @@ class AndroidSmsStoreTest {
                         putExtra(SmsManager.EXTRA_MMS_HTTP_STATUS, httpStatus)
                     }
                 }
-                MmsSentReceiver().apply {
-                    setResultCode(resultCode)
-                }.onReceive(app, callbackIntent)
+                MmsSentReceiver().onReceiveWithResult(callbackIntent, resultCode)
                 deferred.await()
             },
             carrierConfigProvider = {
