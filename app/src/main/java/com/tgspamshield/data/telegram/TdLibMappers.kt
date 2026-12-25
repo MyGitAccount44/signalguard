@@ -204,6 +204,7 @@ fun TdApi.UserPrivacySettingRules.isContactsOnlyInvitePrivacy(): Boolean {
 
 fun TdApi.Chat.toTelegramChatSummary(
     onlineUserIds: Set<Long> = emptySet(),
+    memberCount: Int? = null,
     resolveSenderName: (TdApi.Message) -> String? = { null },
     resolveDownloadedFilePath: (Int) -> String? = { null },
 ): TelegramChatSummary {
@@ -252,6 +253,7 @@ fun TdApi.Chat.toTelegramChatSummary(
         lastMessageThumbnailPath = resolvedThumbPath,
         lastMessageThumbnailFileId = thumbFileId,
         lastMessageIsMedia = lastContent.isInboxMediaContent(),
+        memberCount = memberCount?.takeIf { it > 0 },
     )
 }
 

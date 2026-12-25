@@ -1332,4 +1332,77 @@ class SmsScreensTest {
             composeRule.onAllNodesWithTag("btn_scroll_to_bottom").fetchSemanticsNodes().isEmpty()
         }
     }
+
+    @Test
+    @Config(qualifiers = "w411dp-h891dp")
+    fun smsThreadShowsFloatingTopBarInNormalModeAndContextualTopBarInMultiSelect() {
+        val fakeStore = FakeSmsStore(
+            initialThreads = listOf(
+                SmsThreadSummary(
+                    threadId = 42L,
+                    address = "+15550100",
+                    displayName = "Alex Neighbor",
+                    snippet = "Hello",
+                    dateEpochMs = 1_735_000_200_000L,
+                    unreadCount = 0,
+                ),
+            ),
+            initialMessages = mapOf(
+                42L to listOf(
+                    SmsMessageRecord(
+                        id = 1L,
+                        threadId = 42L,
+                        address = "+15550100",
+                        body = "First SMS below floating bar",
+                        dateEpochMs = 1_735_000_100_000L,
+                        isIncoming = true,
+                        isRead = true,
+                    ),
+                ),
+            ),
+            initialDisplayNames = mapOf("+15550100" to "Alex Neighbor"),
+        )
+        val viewModel = SmsThreadViewModel(
+            smsStore = fakeStore,
+            initialThreadId = 42L,
+            initialAddress = "+15550100",
+        )
+
+        composeRule.setContent {
+            TgSpamShieldTheme {
+                SmsThreadRoute(
+                    viewModel = viewModel,
+                    onBack = {},
+                )
+            }
+        }
+
+        composeRule.onNodeWithTag("floating_sms_top_bar").assertIsDisplayed()
+        composeRule.onNodeWithTag("btn_sms_thread_back").assertIsDisplayed()
+        composeRule.onNodeWithTag("sms_topbar_avatar", useUnmergedTree = true).assertIsDisplayed()
+        composeRule.onNodeWithTag("btn_delete_sms_thread").assertIsDisplayed()
+        composeRule.onNodeWithText("Alex Neighbor").assertIsDisplayed()
+        composeRule.onNodeWithText("+15550100").assertIsDisplayed()
+        assertEquals(0, composeRule.onAllNodesWithTag("sms_thread_multiselect_bar").fetchSemanticsNodes().size)
+
+        val floatingBarBounds = composeRule.onNodeWithTag("floating_sms_top_bar").fetchSemanticsNode().boundsInRoot
+        val firstMessageBounds = composeRule.onNodeWithTag("sms_message_1").fetchSemanticsNode().boundsInRoot
+        assertTrue(
+            "Expected first SMS bubble top (${firstMessageBounds.top}) to clear floating bar bottom (${floatingBarBounds.bottom})",
+            firstMessageBounds.top >= floatingBarBounds.bottom,
+        )
+
+        // Enter multi-select mode -> solid contextual TopAppBar replaces floating bar
+        composeRule.onNodeWithTag("sms_message_1").performTouchInput { longClick() }
+        composeRule.onNodeWithTag("btn_sms_select_more").performClick()
+
+        composeRule.onNodeWithTag("sms_thread_multiselect_bar").assertIsDisplayed()
+        composeRule.onNodeWithText("1 Selected").assertIsDisplayed()
+        assertEquals(0, composeRule.onAllNodesWithTag("floating_sms_top_bar").fetchSemanticsNodes().size)
+
+        // Clear selection -> floating pill bar returns
+        composeRule.onNodeWithTag("btn_sms_multiselect_close").performClick()
+        composeRule.onNodeWithTag("floating_sms_top_bar").assertIsDisplayed()
+        assertEquals(0, composeRule.onAllNodesWithTag("sms_thread_multiselect_bar").fetchSemanticsNodes().size)
+    }
 }

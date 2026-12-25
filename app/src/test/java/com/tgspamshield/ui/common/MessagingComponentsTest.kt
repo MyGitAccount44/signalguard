@@ -1,13 +1,25 @@
 package com.tgspamshield.ui.common
 
+import android.provider.Settings
+import androidx.test.core.app.ApplicationProvider
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ExitToApp
+import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.lerp
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertHeightIsEqualTo
@@ -20,10 +32,12 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.text.LinkAnnotation
 import androidx.compose.ui.text.style.TextDecoration
+import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
 import com.tgspamshield.domain.messaging.MessageSource
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -31,6 +45,8 @@ import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import java.time.Instant
 import java.time.ZoneId
+import java.util.Locale
+import java.util.TimeZone
 
 @RunWith(RobolectricTestRunner::class)
 class MessagingComponentsTest {
@@ -121,6 +137,48 @@ class MessagingComponentsTest {
             "Nov 5, 2025",
             formatChatDateDivider(previousYearMs, nowMs = nowMs, zoneId = utc),
         )
+    }
+
+    @Test
+    fun formatChatTimeHandles12HourAnd24HourFormatsAndInvalidEpoch() {
+        val utcTz = TimeZone.getTimeZone("UTC")
+        val eveningMs = Instant.parse("2026-12-19T19:43:00Z").toEpochMilli()
+        val morningMs = Instant.parse("2026-12-19T10:03:00Z").toEpochMilli()
+        val midnightMs = Instant.parse("2026-12-19T00:05:00Z").toEpochMilli()
+
+        assertEquals("", formatChatTime(0L, is24Hour = false, locale = Locale.US, timeZone = utcTz))
+        assertEquals("", formatChatTime(-100L, is24Hour = true, locale = Locale.US, timeZone = utcTz))
+
+        assertEquals("7:43 PM", formatChatTime(eveningMs, is24Hour = false, locale = Locale.US, timeZone = utcTz))
+        assertEquals("10:03 AM", formatChatTime(morningMs, is24Hour = false, locale = Locale.US, timeZone = utcTz))
+        assertEquals("12:05 AM", formatChatTime(midnightMs, is24Hour = false, locale = Locale.US, timeZone = utcTz))
+
+        assertEquals("19:43", formatChatTime(eveningMs, is24Hour = true, locale = Locale.US, timeZone = utcTz))
+        assertEquals("10:03", formatChatTime(morningMs, is24Hour = true, locale = Locale.US, timeZone = utcTz))
+        assertEquals("00:05", formatChatTime(midnightMs, is24Hour = true, locale = Locale.US, timeZone = utcTz))
+    }
+
+    @Test
+    fun formatChatTimeWithContextDelegatesToSystem24HourSetting() {
+        val context = ApplicationProvider.getApplicationContext<android.content.Context>()
+        val originalSetting = Settings.System.getString(context.contentResolver, Settings.System.TIME_12_24)
+        val originalTz = TimeZone.getDefault()
+        val originalLocale = Locale.getDefault()
+        try {
+            TimeZone.setDefault(TimeZone.getTimeZone("UTC"))
+            Locale.setDefault(Locale.US)
+            val eveningMs = Instant.parse("2026-12-19T19:43:00Z").toEpochMilli()
+
+            Settings.System.putString(context.contentResolver, Settings.System.TIME_12_24, "12")
+            assertEquals("7:43 PM", formatChatTime(context, eveningMs))
+
+            Settings.System.putString(context.contentResolver, Settings.System.TIME_12_24, "24")
+            assertEquals("19:43", formatChatTime(context, eveningMs))
+        } finally {
+            Settings.System.putString(context.contentResolver, Settings.System.TIME_12_24, originalSetting)
+            TimeZone.setDefault(originalTz)
+            Locale.setDefault(originalLocale)
+        }
     }
 
     @Test
@@ -495,6 +553,161 @@ class MessagingComponentsTest {
             .assertHeightIsEqualTo(46.dp)
         composeRule.onNodeWithTag("avatar_online").assertIsDisplayed()
         composeRule.onNodeWithTag("avatar_offline").assertIsDisplayed()
+    }
+
+    @Test
+    fun senderAccentColorIsDeterministicForUserIdAndNormalizedKey() {
+        val firstById = senderAccentColor(senderKey = "Bob Builder", senderUserId = 8002L, isDarkTheme = true)
+        val secondById = senderAccentColor(senderKey = "Bob Builder", senderUserId = 8002L, isDarkTheme = true)
+        val renamedById = senderAccentColor(senderKey = "Different Display Name", senderUserId = 8002L, isDarkTheme = true)
+        assertEquals(firstById, secondById)
+        assertEquals(firstById, renamedById)
+
+        val firstByKey = senderAccentColor(senderKey = "  Alice TG ", senderUserId = null, isDarkTheme = true)
+        val secondByKey = senderAccentColor(senderKey = "alice tg", senderUserId = null, isDarkTheme = true)
+        val zeroIdFallback = senderAccentColor(senderKey = "ALICE TG", senderUserId = 0L, isDarkTheme = true)
+        val negativeIdFallback = senderAccentColor(senderKey = "alice tg", senderUserId = -42L, isDarkTheme = true)
+        assertEquals(firstByKey, secondByKey)
+        assertEquals(firstByKey, zeroIdFallback)
+        assertEquals(firstByKey, negativeIdFallback)
+    }
+
+    @Test
+    fun senderAccentColorReturnsDarkAndLightHighContrastVariantsAndMultipleHues() {
+        val darkPalette = setOf(
+            Color(0xFFFF7066),
+            Color(0xFFF5A623),
+            Color(0xFF4EA8DE),
+            Color(0xFFB07CFF),
+            Color(0xFF34D399),
+            Color(0xFFF472B6),
+            Color(0xFF22D3EE),
+        )
+        val lightPalette = setOf(
+            Color(0xFFD9382E),
+            Color(0xFFC27803),
+            Color(0xFF1D74B3),
+            Color(0xFF7C3AED),
+            Color(0xFF059669),
+            Color(0xFFDB2777),
+            Color(0xFF0891B2),
+        )
+
+        val distinctDarkColors = mutableSetOf<Color>()
+        val distinctLightColors = mutableSetOf<Color>()
+        (1L..50L).forEach { userId ->
+            val darkColor = senderAccentColor(senderKey = "User $userId", senderUserId = userId, isDarkTheme = true)
+            val lightColor = senderAccentColor(senderKey = "User $userId", senderUserId = userId, isDarkTheme = false)
+            assertTrue("Unexpected dark color $darkColor", darkColor in darkPalette)
+            assertTrue("Unexpected light color $lightColor", lightColor in lightPalette)
+            assertNotEquals(darkColor, lightColor)
+            assertTrue(
+                "Expected light variant $lightColor to have lower luminance than dark variant $darkColor",
+                lightColor.luminance() < darkColor.luminance(),
+            )
+            distinctDarkColors.add(darkColor)
+            distinctLightColors.add(lightColor)
+        }
+        assertEquals(7, distinctDarkColors.size)
+        assertEquals(7, distinctLightColors.size)
+    }
+
+    @Test
+    fun modernBubbleShapeAppliesPointedTailWhenStandaloneOrLastAndSoftGroupedCornersWhenGroupedWithNext() {
+        val density = Density(1f)
+        val size = Size(200f, 100f)
+
+        val outgoingTail = modernBubbleShape(isOutgoing = true, cornerRadiusDp = 18, isGroupedWithNext = false)
+        assertEquals(18f, outgoingTail.topStart.toPx(size, density), 0.01f)
+        assertEquals(18f, outgoingTail.topEnd.toPx(size, density), 0.01f)
+        assertEquals(18f, outgoingTail.bottomStart.toPx(size, density), 0.01f)
+        assertEquals(4f, outgoingTail.bottomEnd.toPx(size, density), 0.01f)
+
+        val incomingTail = modernBubbleShape(isOutgoing = false, cornerRadiusDp = 18, isGroupedWithNext = false)
+        assertEquals(18f, incomingTail.topStart.toPx(size, density), 0.01f)
+        assertEquals(18f, incomingTail.topEnd.toPx(size, density), 0.01f)
+        assertEquals(4f, incomingTail.bottomStart.toPx(size, density), 0.01f)
+        assertEquals(18f, incomingTail.bottomEnd.toPx(size, density), 0.01f)
+
+        val outgoingGrouped = modernBubbleShape(isOutgoing = true, cornerRadiusDp = 18, isGroupedWithNext = true)
+        assertEquals(18f, outgoingGrouped.topStart.toPx(size, density), 0.01f)
+        assertEquals(10f, outgoingGrouped.topEnd.toPx(size, density), 0.01f)
+        assertEquals(18f, outgoingGrouped.bottomStart.toPx(size, density), 0.01f)
+        assertEquals(10f, outgoingGrouped.bottomEnd.toPx(size, density), 0.01f)
+
+        val incomingGrouped = modernBubbleShape(isOutgoing = false, cornerRadiusDp = 18, isGroupedWithNext = true)
+        assertEquals(10f, incomingGrouped.topStart.toPx(size, density), 0.01f)
+        assertEquals(18f, incomingGrouped.topEnd.toPx(size, density), 0.01f)
+        assertEquals(10f, incomingGrouped.bottomStart.toPx(size, density), 0.01f)
+        assertEquals(18f, incomingGrouped.bottomEnd.toPx(size, density), 0.01f)
+
+        val customOutgoingTail = modernBubbleShape(isOutgoing = true, cornerRadiusDp = 14, isGroupedWithNext = false)
+        assertEquals(14f, customOutgoingTail.topStart.toPx(size, density), 0.01f)
+        assertEquals(4f, customOutgoingTail.bottomEnd.toPx(size, density), 0.01f)
+
+        val customIncomingGrouped = modernBubbleShape(isOutgoing = false, cornerRadiusDp = 14, isGroupedWithNext = true)
+        assertEquals(10f, customIncomingGrouped.topStart.toPx(size, density), 0.01f)
+        assertEquals(14f, customIncomingGrouped.topEnd.toPx(size, density), 0.01f)
+        assertEquals(10f, customIncomingGrouped.bottomStart.toPx(size, density), 0.01f)
+        assertEquals(14f, customIncomingGrouped.bottomEnd.toPx(size, density), 0.01f)
+    }
+
+    @Test
+    fun floatingChatTopBarDisplaysBackPillAvatarTitleSubtitleAndTrailingAction() {
+        var backClicks = 0
+        var actionClicks = 0
+
+        composeRule.setContent {
+            MaterialTheme {
+                FloatingChatTopBar(
+                    title = "Alice TG",
+                    subtitle = "Online",
+                    subtitleColor = Color(0xFF22C55E),
+                    avatarTestTag = "test_topbar_avatar",
+                    showOnlineIndicator = true,
+                    onBack = { backClicks++ },
+                    backButtonTestTag = "test_topbar_back",
+                    barTestTag = "test_floating_bar",
+                    trailingAction = { pillColor, _ ->
+                        Surface(
+                            onClick = { actionClicks++ },
+                            shape = CircleShape,
+                            color = pillColor,
+                            modifier = Modifier
+                                .size(42.dp)
+                                .testTag("test_topbar_action"),
+                        ) {
+                            Box(contentAlignment = Alignment.Center) {
+                                Icon(
+                                    imageVector = Icons.AutoMirrored.Filled.ExitToApp,
+                                    contentDescription = "Open in Telegram",
+                                )
+                            }
+                        }
+                    },
+                )
+            }
+        }
+
+        composeRule.onNodeWithTag("test_floating_bar").assertIsDisplayed()
+        composeRule.onNodeWithTag("test_topbar_back")
+            .assertIsDisplayed()
+            .assertWidthIsEqualTo(42.dp)
+            .assertHeightIsEqualTo(42.dp)
+            .performClick()
+        composeRule.onNodeWithTag("test_topbar_avatar", useUnmergedTree = true)
+            .assertIsDisplayed()
+            .assertWidthIsEqualTo(36.dp)
+            .assertHeightIsEqualTo(36.dp)
+        composeRule.onNodeWithTag("online_indicator", useUnmergedTree = true).assertIsDisplayed()
+        composeRule.onNodeWithText("Alice TG").assertIsDisplayed()
+        composeRule.onNodeWithText("Online").assertIsDisplayed()
+        composeRule.onNodeWithTag("test_topbar_action")
+            .assertIsDisplayed()
+            .performClick()
+
+        assertEquals(1, backClicks)
+        assertEquals(1, actionClicks)
     }
 }
 

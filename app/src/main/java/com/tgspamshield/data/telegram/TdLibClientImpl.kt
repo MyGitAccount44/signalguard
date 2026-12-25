@@ -332,12 +332,14 @@ class TdLibClientImpl(
             }
         }
         val onlineIds = _onlineUserIds.value
-        val result = validChats
-            .map { chat -> mapChatSummary(chat, onlineIds) }
-            .sortedWith(
-                compareByDescending<TelegramChatSummary> { it.lastMessageEpochMs }
-                    .thenBy { it.chatId },
-            )
+        val result = coroutineScope {
+            validChats.map { chat ->
+                async { mapChatSummary(chat, onlineIds) }
+            }.awaitAll()
+        }.sortedWith(
+            compareByDescending<TelegramChatSummary> { it.lastMessageEpochMs }
+                .thenBy { it.chatId },
+        )
         _cachedChats.value = result
         enqueueMissingInboxThumbnails(result)
         return result
@@ -943,7 +945,7 @@ class TdLibClientImpl(
         val chat = sendQuery<TdApi.Chat>(TdApi.CreatePrivateChat(userId, false))
         chatCache[chat.id] = chat
         _chatUpdates.tryEmit(chat.id)
-        return chat.toTelegramChatSummary(_onlineUserIds.value)
+        return mapChatSummary(chat, _onlineUserIds.value)
     }
 
     override suspend fun createBasicGroupChat(
@@ -955,7 +957,7 @@ class TdLibClientImpl(
         )
         val chat = getOrFetchChat(created.chatId)
         _chatUpdates.tryEmit(created.chatId)
-        return chat?.toTelegramChatSummary(_onlineUserIds.value) ?: TelegramChatSummary(
+        return chat?.let { mapChatSummary(it, _onlineUserIds.value) } ?: TelegramChatSummary(
             chatId = created.chatId,
             title = title,
             kind = TelegramChatKind.BASIC_GROUP,
@@ -2048,14 +2050,35 @@ class TdLibClientImpl(
         }
     }
 
-    private fun mapChatSummary(
+    private suspend fun mapChatSummary(
         chat: TdApi.Chat,
         onlineIds: Set<Long>,
     ): TelegramChatSummary = chat.toTelegramChatSummary(
         onlineUserIds = onlineIds,
+        memberCount = fetchChatMemberCount(chat),
         resolveSenderName = { msg -> resolveChatLastMessageSenderName(chat, msg) },
         resolveDownloadedFilePath = { fileId -> downloadedFilePathCache[fileId] },
     )
+
+    private suspend fun fetchChatMemberCount(chat: TdApi.Chat): Int? = when (val chatType = chat.type) {
+        is TdApi.ChatTypeBasicGroup -> {
+            runCatching {
+                sendQuery<TdApi.BasicGroup>(TdApi.GetBasicGroup(chatType.basicGroupId)).memberCount
+            }.getOrElse { error ->
+                if (error is CancellationException) throw error
+                null
+            }?.takeIf { it > 0 }
+        }
+        is TdApi.ChatTypeSupergroup -> {
+            runCatching {
+                sendQuery<TdApi.Supergroup>(TdApi.GetSupergroup(chatType.supergroupId)).memberCount
+            }.getOrElse { error ->
+                if (error is CancellationException) throw error
+                null
+            }?.takeIf { it > 0 }
+        }
+        else -> null
+    }
 
     private fun resolveChatLastMessageSenderName(
         chat: TdApi.Chat,

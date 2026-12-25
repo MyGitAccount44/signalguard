@@ -13,6 +13,7 @@ import com.tgspamshield.domain.messaging.TelegramMediaKind
 import com.tgspamshield.domain.messaging.TelegramMessageReactor
 import com.tgspamshield.domain.messaging.TelegramReactionCount
 import com.tgspamshield.domain.messaging.TelegramReplyPreview
+import com.tgspamshield.domain.messaging.formatGroupMemberCount
 import com.tgspamshield.domain.model.TelegramInlineResult
 import com.tgspamshield.domain.model.TelegramMentionQuery
 import com.tgspamshield.domain.model.TelegramMentionSuggestion
@@ -73,6 +74,7 @@ data class TelegramChatUiState(
     val lastReadOutboxMessageId: Long = 0L,
     val chatAvatarLocalPath: String? = null,
     val chatSubtitle: String? = null,
+    val memberCount: Int? = null,
     val isPeerOnline: Boolean = false,
     val inspectingReactionMessageId: Long? = null,
     val inspectingReactionFilterEmoji: String? = null,
@@ -96,6 +98,7 @@ class TelegramChatViewModel(
 
     private val initialResolvedKind: TelegramChatKind = initialCachedSummary?.kind ?: kind
     private val initialResolvedPeerUserId: Long? = peerUserId ?: initialCachedSummary?.peerUserId
+    private val initialResolvedMemberCount: Int? = initialCachedSummary?.memberCount
 
     private val _uiState = MutableStateFlow(
         TelegramChatUiState(
@@ -106,7 +109,8 @@ class TelegramChatViewModel(
             defaultReactionEmoji = settingsRepository?.settings?.value?.defaultReactionEmoji
                 ?.ifBlank { "❤️" } ?: "❤️",
             chatAvatarLocalPath = initialCachedSummary?.avatarLocalPath?.takeIf { it.isNotBlank() },
-            chatSubtitle = defaultSubtitleForKind(initialResolvedKind),
+            chatSubtitle = defaultSubtitleForKind(initialResolvedKind, initialResolvedMemberCount),
+            memberCount = initialResolvedMemberCount,
             isPeerOnline = initialResolvedKind == TelegramChatKind.PRIVATE &&
                 initialResolvedPeerUserId != null &&
                 (
@@ -690,12 +694,14 @@ class TelegramChatViewModel(
             val isPeerOnline = summary.kind == TelegramChatKind.PRIVATE &&
                 resolvedPeerUserId != null &&
                 (resolvedPeerUserId in telegramClient.onlineUserIds.value || summary.isOnline)
+            val resolvedMemberCount = summary.memberCount ?: state.memberCount
             state.copy(
                 title = state.title.ifBlank { summary.title },
                 kind = summary.kind,
                 peerUserId = resolvedPeerUserId,
                 chatAvatarLocalPath = resolvedAvatar,
-                chatSubtitle = defaultSubtitleForKind(summary.kind),
+                chatSubtitle = defaultSubtitleForKind(summary.kind, resolvedMemberCount),
+                memberCount = resolvedMemberCount,
                 isPeerOnline = isPeerOnline,
             )
         }
@@ -1428,9 +1434,12 @@ class TelegramChatViewModel(
     }
 }
 
-private fun defaultSubtitleForKind(kind: TelegramChatKind): String = when (kind) {
+private fun defaultSubtitleForKind(
+    kind: TelegramChatKind,
+    memberCount: Int? = null,
+): String = when (kind) {
     TelegramChatKind.PRIVATE -> "Direct Message"
-    TelegramChatKind.BASIC_GROUP, TelegramChatKind.SUPERGROUP -> "Group"
+    TelegramChatKind.BASIC_GROUP, TelegramChatKind.SUPERGROUP -> formatGroupMemberCount(memberCount)
     TelegramChatKind.CHANNEL -> "Channel"
 }
 

@@ -8,6 +8,7 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
 import androidx.compose.animation.scaleOut
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -21,8 +22,8 @@ import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.consumeWindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -30,6 +31,7 @@ import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
@@ -39,7 +41,6 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Delete
@@ -96,10 +97,11 @@ import com.tgspamshield.ui.common.ChatBubbleBox
 import com.tgspamshield.ui.common.ChatDateDivider
 import com.tgspamshield.ui.common.ChatWallpaperBackground
 import com.tgspamshield.ui.common.CompactMessageTextWithMeta
-import com.tgspamshield.ui.common.ConversationAvatar
+import com.tgspamshield.ui.common.FloatingChatTopBar
 import com.tgspamshield.ui.common.FloatingComposerBar
 import com.tgspamshield.ui.common.MessageDeliveryStatusIcon
 import com.tgspamshield.ui.common.formatChatDateDivider
+import com.tgspamshield.ui.common.formatChatTime
 import com.tgspamshield.ui.common.modernBubbleShape
 import com.tgspamshield.ui.theme.LocalChatAppearance
 import com.tgspamshield.ui.theme.effectiveIncomingGradient
@@ -107,11 +109,6 @@ import com.tgspamshield.ui.theme.effectiveOutgoingGradient
 import kotlinx.coroutines.launch
 import java.time.Instant
 import java.time.ZoneId
-import java.time.format.DateTimeFormatter
-import java.util.Locale
-
-private val MESSAGE_TIMESTAMP_FORMATTER: DateTimeFormatter =
-    DateTimeFormatter.ofPattern("HH:mm", Locale.getDefault())
 
 private val SMS_QUICK_REACTION_EMOJIS = listOf("👍", "❤️", "😂", "😮", "😢", "😠")
 
@@ -355,60 +352,11 @@ fun SmsThreadContent(
                         }
                     },
                 )
-            } else {
-                TopAppBar(
-                    title = {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            ConversationAvatar(
-                                title = headerTitle,
-                                size = 36.dp,
-                                modifier = Modifier.testTag("sms_topbar_avatar"),
-                            )
-                            Spacer(modifier = Modifier.width(10.dp))
-                            Column {
-                                Text(
-                                    text = headerTitle,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
-                                )
-                                if (hasDisplayName && uiState.address.isNotBlank()) {
-                                    Text(
-                                        text = uiState.address,
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis,
-                                    )
-                                }
-                            }
-                        }
-                    },
-                    navigationIcon = {
-                        IconButton(
-                            onClick = onBack,
-                            modifier = Modifier.testTag("btn_sms_thread_back"),
-                        ) {
-                            Icon(
-                                imageVector = Icons.AutoMirrored.Filled.ArrowBack,
-                                contentDescription = "Back",
-                            )
-                        }
-                    },
-                    actions = {
-                        IconButton(
-                            onClick = { showDeleteConfirmDialog = true },
-                            modifier = Modifier.testTag("btn_delete_sms_thread"),
-                        ) {
-                            Icon(
-                                imageVector = Icons.Default.Delete,
-                                contentDescription = "Delete thread",
-                            )
-                        }
-                    },
-                )
             }
         },
     ) { innerPadding ->
+        val statusBarTopPadding = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
+        val topListPadding = if (isMultiSelectMode) 12.dp else statusBarTopPadding + 76.dp
         Column(
             modifier = Modifier
                 .fillMaxSize()
@@ -417,52 +365,6 @@ fun SmsThreadContent(
                 .navigationBarsPadding()
                 .imePadding(),
         ) {
-            Surface(
-                color = MaterialTheme.colorScheme.surfaceVariant,
-                contentColor = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.fillMaxWidth(),
-            ) {
-                val modeNotice = buildString {
-                    append("SMS (including long multipart texts) is supported. MMS/RCS attachments are not supported.")
-                    if (!hasSendPermission) {
-                        append(" Grant SEND_SMS permission to send.")
-                    } else if (!isDefaultSmsApp) {
-                        append(" Set as Default SMS App to save sent texts.")
-                    }
-                }
-                Text(
-                    text = modeNotice,
-                    style = MaterialTheme.typography.labelSmall,
-                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp),
-                )
-            }
-
-            if (uiState.errorMessage != null) {
-                Surface(
-                    color = MaterialTheme.colorScheme.errorContainer,
-                    contentColor = MaterialTheme.colorScheme.onErrorContainer,
-                    shape = MaterialTheme.shapes.medium,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 16.dp, vertical = 6.dp),
-                ) {
-                    Row(
-                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                    ) {
-                        Text(
-                            text = uiState.errorMessage,
-                            style = MaterialTheme.typography.bodySmall,
-                            modifier = Modifier.weight(1f),
-                        )
-                        TextButton(onClick = onDismissError) {
-                            Text("Dismiss")
-                        }
-                    }
-                }
-            }
-
             ChatWallpaperBackground(
                 pattern = appearance.chatBackgroundPattern,
                 modifier = Modifier
@@ -492,7 +394,12 @@ fun SmsThreadContent(
                             modifier = Modifier
                                 .fillMaxSize()
                                 .testTag("sms_thread_message_list"),
-                            contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
+                            contentPadding = PaddingValues(
+                                start = 16.dp,
+                                end = 16.dp,
+                                top = topListPadding,
+                                bottom = 12.dp,
+                            ),
                             verticalArrangement = Arrangement.spacedBy(0.dp),
                         ) {
                             itemsIndexed(
@@ -515,6 +422,17 @@ fun SmsThreadContent(
                                     previousMessage != null &&
                                     previousMessage.isIncoming == message.isIncoming
 
+                                val nextMessage = if (index < uiState.messages.lastIndex) uiState.messages[index + 1] else null
+                                val nextDate = if (nextMessage != null && nextMessage.dateEpochMs > 0L) {
+                                    Instant.ofEpochMilli(nextMessage.dateEpochMs).atZone(zoneId).toLocalDate()
+                                } else {
+                                    null
+                                }
+                                val nextStartsDateDivider = nextDate != null && nextDate != currentDate
+                                val isGroupedWithNext = !nextStartsDateDivider &&
+                                    nextMessage != null &&
+                                    message.isIncoming == nextMessage.isIncoming
+
                                 Column(modifier = Modifier.fillMaxWidth()) {
                                     if (showDateDivider) {
                                         ChatDateDivider(
@@ -526,6 +444,7 @@ fun SmsThreadContent(
                                         message = message,
                                         isMultiSelectMode = isMultiSelectMode,
                                         isSelected = message.id in uiState.selectedMessageIds,
+                                        isGroupedWithNext = isGroupedWithNext,
                                         onToggleSelection = { onToggleMessageSelection(message.id) },
                                         onLongClick = {
                                             if (isMultiSelectMode) {
@@ -583,6 +502,92 @@ fun SmsThreadContent(
                         }
                     }
                 }
+
+                Column(
+                    modifier = Modifier
+                        .align(Alignment.TopCenter)
+                        .fillMaxWidth(),
+                ) {
+                    if (!isMultiSelectMode) {
+                        FloatingChatTopBar(
+                            title = headerTitle,
+                            subtitle = if (hasDisplayName && uiState.address.isNotBlank()) {
+                                uiState.address
+                            } else {
+                                null
+                            },
+                            avatarTestTag = "sms_topbar_avatar",
+                            onBack = onBack,
+                            backButtonTestTag = "btn_sms_thread_back",
+                            barTestTag = "floating_sms_top_bar",
+                            trailingAction = { pillColor, borderColor ->
+                                Surface(
+                                    onClick = { showDeleteConfirmDialog = true },
+                                    shape = CircleShape,
+                                    color = pillColor,
+                                    contentColor = MaterialTheme.colorScheme.onSurface,
+                                    border = BorderStroke(0.5.dp, borderColor),
+                                    modifier = Modifier
+                                        .size(42.dp)
+                                        .testTag("btn_delete_sms_thread"),
+                                ) {
+                                    Box(contentAlignment = Alignment.Center) {
+                                        Icon(
+                                            imageVector = Icons.Default.Delete,
+                                            contentDescription = "Delete thread",
+                                        )
+                                    }
+                                }
+                            },
+                        )
+                    }
+
+                    if (uiState.errorMessage != null) {
+                        Surface(
+                            color = MaterialTheme.colorScheme.errorContainer,
+                            contentColor = MaterialTheme.colorScheme.onErrorContainer,
+                            shape = MaterialTheme.shapes.medium,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 16.dp, vertical = 6.dp),
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                            ) {
+                                Text(
+                                    text = uiState.errorMessage,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    modifier = Modifier.weight(1f),
+                                )
+                                TextButton(onClick = onDismissError) {
+                                    Text("Dismiss")
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            Surface(
+                color = MaterialTheme.colorScheme.surfaceVariant,
+                contentColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                val modeNotice = buildString {
+                    append("SMS (including long multipart texts) is supported. MMS/RCS attachments are not supported.")
+                    if (!hasSendPermission) {
+                        append(" Grant SEND_SMS permission to send.")
+                    } else if (!isDefaultSmsApp) {
+                        append(" Set as Default SMS App to save sent texts.")
+                    }
+                }
+                Text(
+                    text = modeNotice,
+                    style = MaterialTheme.typography.labelSmall,
+                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp),
+                )
             }
 
             FloatingComposerBar(
@@ -706,16 +711,19 @@ private fun SmsMessageBubble(
     message: SmsMessageRecord,
     isMultiSelectMode: Boolean,
     isSelected: Boolean,
+    isGroupedWithNext: Boolean = false,
     onToggleSelection: () -> Unit,
     onLongClick: () -> Unit,
     onDoubleClick: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
+    val context = LocalContext.current
     val appearance = LocalChatAppearance.current
     val alignment = if (message.isIncoming) Alignment.Start else Alignment.End
     val bubbleShape = modernBubbleShape(
         isOutgoing = !message.isIncoming,
         cornerRadiusDp = appearance.messageCornerRadiusDp,
+        isGroupedWithNext = isGroupedWithNext,
     )
     val containerColor = if (message.isIncoming) {
         appearance.bubbleColors.incomingContainer
@@ -835,7 +843,7 @@ private fun SmsMessageBubble(
                             ) {
                                 if (message.dateEpochMs > 0L) {
                                     Text(
-                                        text = formatMessageTimestamp(message.dateEpochMs),
+                                        text = formatChatTime(context, message.dateEpochMs),
                                         style = MaterialTheme.typography.labelSmall,
                                         fontWeight = FontWeight.Normal,
                                         color = contentColor.copy(alpha = 0.75f),
@@ -953,10 +961,4 @@ private fun hasSendSmsPermission(context: Context): Boolean {
         context,
         Manifest.permission.SEND_SMS,
     ) == PackageManager.PERMISSION_GRANTED
-}
-
-private fun formatMessageTimestamp(epochMs: Long): String {
-    return MESSAGE_TIMESTAMP_FORMATTER
-        .withZone(ZoneId.systemDefault())
-        .format(Instant.ofEpochMilli(epochMs))
 }

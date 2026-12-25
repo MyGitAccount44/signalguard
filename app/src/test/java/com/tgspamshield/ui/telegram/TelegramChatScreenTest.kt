@@ -1,11 +1,14 @@
 package com.tgspamshield.ui.telegram
 
 import android.graphics.Bitmap
+import android.provider.Settings
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.text.AnnotatedString
+import androidx.test.core.app.ApplicationProvider
 import androidx.activity.OnBackPressedDispatcher
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.LocalOnBackPressedDispatcherOwner
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
@@ -16,6 +19,8 @@ import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.click
 import androidx.compose.ui.test.doubleClick
+import androidx.compose.ui.test.hasAnyAncestor
+import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.longClick
 import androidx.compose.ui.test.onAllNodesWithContentDescription
@@ -48,6 +53,7 @@ import com.tgspamshield.domain.model.AppColorTheme
 import com.tgspamshield.domain.model.ShieldSettings
 import com.tgspamshield.domain.model.TelegramInlineResult
 import com.tgspamshield.domain.model.TelegramMentionSuggestion
+import com.tgspamshield.domain.model.ThemeMode
 import com.tgspamshield.domain.model.UserProfile
 import com.tgspamshield.domain.notifier.AllowedMessageNotification
 import com.tgspamshield.domain.notifier.AllowedMessageNotifier
@@ -69,6 +75,7 @@ import org.robolectric.annotation.Config
 import org.robolectric.shadows.ShadowLooper
 import java.io.File
 import java.time.Instant
+import java.util.Locale
 import java.util.TimeZone
 import java.util.concurrent.TimeUnit
 
@@ -5375,9 +5382,14 @@ class TelegramChatScreenTest {
 
     @Test
     fun editedMessagesRenderEditedTimestampInInlineAndBottomMetaWhileUneditedOmitEdited() {
+        val context = ApplicationProvider.getApplicationContext<android.content.Context>()
+        val originalSetting = Settings.System.getString(context.contentResolver, Settings.System.TIME_12_24)
         val originalTz = TimeZone.getDefault()
-        TimeZone.setDefault(TimeZone.getTimeZone("UTC"))
+        val originalLocale = Locale.getDefault()
         try {
+            TimeZone.setDefault(TimeZone.getTimeZone("UTC"))
+            Locale.setDefault(Locale.US)
+            Settings.System.putString(context.contentResolver, Settings.System.TIME_12_24, "24")
             val chatId = 701L
             val editedInlineMs = Instant.parse("2026-12-20T13:18:00Z").toEpochMilli()
             val uneditedMs = Instant.parse("2026-12-20T13:19:00Z").toEpochMilli()
@@ -5466,7 +5478,9 @@ class TelegramChatScreenTest {
                 .boundsInRoot
             assertEquals(reply3Bounds.right, meta3Bounds.right, 2f)
         } finally {
+            Settings.System.putString(context.contentResolver, Settings.System.TIME_12_24, originalSetting)
             TimeZone.setDefault(originalTz)
+            Locale.setDefault(originalLocale)
         }
     }
 
@@ -5933,5 +5947,433 @@ class TelegramChatScreenTest {
             ),
             afterRefresh.replyPreview,
         )
+    }
+
+    @Test
+    fun groupChatRendersSenderNameInsideIncomingBubbleAndAboveFramelessWhileHidingGroupedAndOutgoing() {
+        val chatId = -100301L
+        val uiState = TelegramChatUiState(
+            chatId = chatId,
+            title = "Design Review",
+            kind = TelegramChatKind.SUPERGROUP,
+            peerUserId = null,
+            messages = listOf(
+                TelegramChatMessage(
+                    id = 1L,
+                    chatId = chatId,
+                    senderName = "Bob Builder",
+                    senderUserId = 8002L,
+                    text = "First reply",
+                    timestampEpochMs = 1_735_000_100_000L,
+                    isOutgoing = false,
+                    replyToMessageId = 99L,
+                    replyPreview = TelegramReplyPreview(
+                        messageId = 99L,
+                        senderName = "Alice TG",
+                        snippet = "Initial question",
+                    ),
+                ),
+                TelegramChatMessage(
+                    id = 2L,
+                    chatId = chatId,
+                    senderName = "Bob Builder",
+                    senderUserId = 8002L,
+                    text = "Follow-up from Bob",
+                    timestampEpochMs = 1_735_000_110_000L,
+                    isOutgoing = false,
+                ),
+                TelegramChatMessage(
+                    id = 3L,
+                    chatId = chatId,
+                    senderName = "Me",
+                    senderUserId = 1001L,
+                    text = "My outgoing message",
+                    timestampEpochMs = 1_735_000_120_000L,
+                    isOutgoing = true,
+                ),
+                TelegramChatMessage(
+                    id = 4L,
+                    chatId = chatId,
+                    senderName = "Carol Ops",
+                    senderUserId = 8003L,
+                    text = "🔥",
+                    timestampEpochMs = 1_735_000_130_000L,
+                    isOutgoing = false,
+                    isLargeEmoji = true,
+                ),
+                TelegramChatMessage(
+                    id = 5L,
+                    chatId = chatId,
+                    senderName = "Alice TG",
+                    senderUserId = 9001L,
+                    text = "Hello everyone",
+                    timestampEpochMs = 1_735_000_140_000L,
+                    isOutgoing = false,
+                ),
+            ),
+        )
+
+        composeRule.setContent {
+            TgSpamShieldTheme(themeMode = ThemeMode.DARK) {
+                TelegramChatContent(
+                    uiState = uiState,
+                    onBack = {},
+                    onOpenInTelegram = {},
+                    onDraftChange = {},
+                    onSend = {},
+                    onDismissError = {},
+                )
+            }
+        }
+
+        // Non-grouped incoming bubble renders sender name inside ChatBubbleBox above reply quote and body
+        composeRule.onNode(
+            hasTestTag("sender_name_1") and hasAnyAncestor(hasTestTag("tg_bubble_1")),
+            useUnmergedTree = true,
+        ).assertIsDisplayed()
+        val sender1Bounds = composeRule
+            .onNodeWithTag("sender_name_1", useUnmergedTree = true)
+            .fetchSemanticsNode()
+            .boundsInRoot
+        val bubble1Bounds = composeRule
+            .onNodeWithTag("tg_bubble_1", useUnmergedTree = true)
+            .fetchSemanticsNode()
+            .boundsInRoot
+        val reply1Bounds = composeRule
+            .onNodeWithTag("reply_preview_1", useUnmergedTree = true)
+            .fetchSemanticsNode()
+            .boundsInRoot
+        val body1Bounds = composeRule
+            .onNodeWithText("First reply", useUnmergedTree = true)
+            .fetchSemanticsNode()
+            .boundsInRoot
+
+        assertTrue(sender1Bounds.top >= bubble1Bounds.top)
+        assertTrue(sender1Bounds.bottom <= bubble1Bounds.bottom)
+        assertTrue(sender1Bounds.left >= bubble1Bounds.left)
+        assertTrue(sender1Bounds.right <= bubble1Bounds.right)
+        assertTrue(sender1Bounds.bottom <= reply1Bounds.top)
+        assertTrue(reply1Bounds.bottom <= body1Bounds.top)
+
+        // Grouped follow-up from the same sender and outgoing message do not render sender names
+        composeRule.onAllNodesWithTag("sender_name_2", useUnmergedTree = true).assertCountEquals(0)
+        composeRule.onAllNodesWithTag("sender_name_3", useUnmergedTree = true).assertCountEquals(0)
+
+        // Frameless emoji keeps sender name cleanly above the frameless media
+        composeRule.onNodeWithTag("sender_name_4", useUnmergedTree = true).assertIsDisplayed()
+        assertEquals(
+            0,
+            composeRule.onAllNodes(
+                hasTestTag("sender_name_4") and hasAnyAncestor(hasTestTag("frameless_bubble_4")),
+                useUnmergedTree = true,
+            ).fetchSemanticsNodes().size,
+        )
+        val sender4Bounds = composeRule
+            .onNodeWithTag("sender_name_4", useUnmergedTree = true)
+            .fetchSemanticsNode()
+            .boundsInRoot
+        val frameless4Bounds = composeRule
+            .onNodeWithTag("frameless_bubble_4", useUnmergedTree = true)
+            .fetchSemanticsNode()
+            .boundsInRoot
+        assertTrue(sender4Bounds.bottom <= frameless4Bounds.top)
+
+        // Subsequent distinct incoming sender renders sender name inside its bubble above body
+        composeRule.onNode(
+            hasTestTag("sender_name_5") and hasAnyAncestor(hasTestTag("tg_bubble_5")),
+            useUnmergedTree = true,
+        ).assertIsDisplayed()
+        val sender5Bounds = composeRule
+            .onNodeWithTag("sender_name_5", useUnmergedTree = true)
+            .fetchSemanticsNode()
+            .boundsInRoot
+        val bubble5Bounds = composeRule
+            .onNodeWithTag("tg_bubble_5", useUnmergedTree = true)
+            .fetchSemanticsNode()
+            .boundsInRoot
+        val body5Bounds = composeRule
+            .onNodeWithText("Hello everyone", useUnmergedTree = true)
+            .fetchSemanticsNode()
+            .boundsInRoot
+        assertTrue(sender5Bounds.top >= bubble5Bounds.top)
+        assertTrue(sender5Bounds.bottom <= body5Bounds.top)
+    }
+
+    @Test
+    fun groupChatRendersInBubbleSenderNameAndQuotedReplyInLightTheme() {
+        val chatId = -100302L
+        val uiState = TelegramChatUiState(
+            chatId = chatId,
+            title = "Light Mode Group",
+            kind = TelegramChatKind.BASIC_GROUP,
+            peerUserId = null,
+            messages = listOf(
+                TelegramChatMessage(
+                    id = 10L,
+                    chatId = chatId,
+                    senderName = "Dana QA",
+                    senderUserId = 8010L,
+                    text = "Looks good in light mode",
+                    timestampEpochMs = 1_735_000_200_000L,
+                    isOutgoing = false,
+                    replyToMessageId = 9L,
+                    replyPreview = TelegramReplyPreview(
+                        messageId = 9L,
+                        senderName = "Eve Dev",
+                        snippet = "Check contrast",
+                    ),
+                ),
+            ),
+        )
+
+        composeRule.setContent {
+            TgSpamShieldTheme(
+                colorTheme = AppColorTheme.DAYLIGHT_BLUE,
+                themeMode = ThemeMode.LIGHT,
+            ) {
+                TelegramChatContent(
+                    uiState = uiState,
+                    onBack = {},
+                    onOpenInTelegram = {},
+                    onDraftChange = {},
+                    onSend = {},
+                    onDismissError = {},
+                )
+            }
+        }
+
+        composeRule.onNode(
+            hasTestTag("sender_name_10") and hasAnyAncestor(hasTestTag("tg_bubble_10")),
+            useUnmergedTree = true,
+        ).assertIsDisplayed()
+        composeRule.onNodeWithTag("reply_preview_10", useUnmergedTree = true).assertIsDisplayed()
+        composeRule.onNodeWithText("Eve Dev", useUnmergedTree = true).assertIsDisplayed()
+        composeRule.onNodeWithText("Looks good in light mode", useUnmergedTree = true).assertIsDisplayed()
+    }
+
+    @Test
+    fun groupChatTopBarDisplaysRealMemberCountAndSingularPluralFallback() {
+        val chatId = -100990L
+        val fakeClient = FakeTelegramClient().apply {
+            val summary = TelegramChatSummary(
+                chatId = chatId,
+                title = "Core Team",
+                kind = TelegramChatKind.SUPERGROUP,
+                memberCount = 4,
+            )
+            chats.add(summary)
+            cachedChatsFlow.value = listOf(summary)
+        }
+        val viewModel = TelegramChatViewModel(
+            telegramClient = fakeClient,
+            chatId = chatId,
+            title = "Core Team",
+            kind = TelegramChatKind.SUPERGROUP,
+            peerUserId = null,
+        )
+
+        assertEquals(4, viewModel.uiState.value.memberCount)
+        assertEquals("4 members", viewModel.uiState.value.chatSubtitle)
+
+        composeRule.setContent {
+            TgSpamShieldTheme {
+                TelegramChatRoute(
+                    viewModel = viewModel,
+                    onBack = {},
+                )
+            }
+        }
+
+        composeRule.onNodeWithText("Core Team").assertIsDisplayed()
+        composeRule.onNodeWithText("4 members").assertIsDisplayed()
+
+        // Update summary to singular member count -> "1 member"
+        composeRule.runOnIdle {
+            fakeClient.chats.clear()
+            fakeClient.chats.add(
+                TelegramChatSummary(
+                    chatId = chatId,
+                    title = "Core Team",
+                    kind = TelegramChatKind.SUPERGROUP,
+                    memberCount = 1,
+                ),
+            )
+            viewModel.refresh()
+        }
+        composeRule.waitUntil(timeoutMillis = 5_000) {
+            viewModel.uiState.value.memberCount == 1
+        }
+        assertEquals("1 member", viewModel.uiState.value.chatSubtitle)
+        composeRule.onNodeWithText("1 member").assertIsDisplayed()
+    }
+
+    @Test
+    fun telegramChatMessagesFormatTimestampsUsingSystem12hOr24hPreference() {
+        val context = ApplicationProvider.getApplicationContext<android.content.Context>()
+        val originalSetting = Settings.System.getString(context.contentResolver, Settings.System.TIME_12_24)
+        val originalTz = TimeZone.getDefault()
+        val originalLocale = Locale.getDefault()
+        try {
+            TimeZone.setDefault(TimeZone.getTimeZone("UTC"))
+            Locale.setDefault(Locale.US)
+            Settings.System.putString(context.contentResolver, Settings.System.TIME_12_24, "12")
+
+            val eveningMs = Instant.parse("2026-12-19T19:43:00Z").toEpochMilli()
+            val uiState = TelegramChatUiState(
+                chatId = 701L,
+                title = "Alice TG",
+                kind = TelegramChatKind.PRIVATE,
+                peerUserId = 9001L,
+                messages = listOf(
+                    TelegramChatMessage(
+                        id = 1L,
+                        chatId = 701L,
+                        senderName = "Alice TG",
+                        senderUserId = 9001L,
+                        text = "Evening check-in",
+                        timestampEpochMs = eveningMs,
+                        isOutgoing = false,
+                    ),
+                ),
+            )
+
+            composeRule.setContent {
+                TgSpamShieldTheme {
+                    TelegramChatContent(
+                        uiState = uiState,
+                        onBack = {},
+                        onOpenInTelegram = {},
+                        onDraftChange = {},
+                        onSend = {},
+                        onDismissError = {},
+                    )
+                }
+            }
+
+            composeRule.onNodeWithText("7:43 PM", useUnmergedTree = true).assertIsDisplayed()
+        } finally {
+            Settings.System.putString(context.contentResolver, Settings.System.TIME_12_24, originalSetting)
+            TimeZone.setDefault(originalTz)
+            Locale.setDefault(originalLocale)
+        }
+    }
+
+    @Test
+    fun floatingTopBarShowsInNormalModeSwitchesToContextualTopBarInMultiSelectAndRestoresOnClear() {
+        var backClicks = 0
+        var openInTelegramClicks = 0
+        val chatId = 701L
+        val fakeClient = FakeTelegramClient().apply {
+            messagesByChat[chatId] = mutableListOf(
+                TelegramChatMessage(
+                    id = 1L,
+                    chatId = chatId,
+                    senderName = "Alice TG",
+                    senderUserId = 9001L,
+                    text = "First message below floating bar",
+                    timestampEpochMs = 1_735_000_100_000L,
+                    isOutgoing = false,
+                ),
+            )
+        }
+        val viewModel = TelegramChatViewModel(
+            telegramClient = fakeClient,
+            chatId = chatId,
+            title = "Alice TG",
+            kind = TelegramChatKind.PRIVATE,
+            peerUserId = 9001L,
+        )
+
+        composeRule.setContent {
+            val uiState by viewModel.uiState.collectAsState()
+            TgSpamShieldTheme {
+                TelegramChatContent(
+                    uiState = uiState,
+                    onBack = { backClicks++ },
+                    onOpenInTelegram = { openInTelegramClicks++ },
+                    onDraftChange = viewModel::onDraftChange,
+                    onSend = viewModel::sendMessage,
+                    onDismissError = viewModel::dismissError,
+                    onEnterSelectionMode = viewModel::enterSelectionMode,
+                    onToggleMessageSelection = viewModel::toggleMessageSelection,
+                    onClearSelection = viewModel::clearSelection,
+                )
+            }
+        }
+
+        composeRule.onNodeWithTag("floating_chat_top_bar").assertIsDisplayed()
+        composeRule.onNodeWithTag("btn_tg_chat_back").assertIsDisplayed()
+        composeRule.onNodeWithTag("chat_topbar_avatar", useUnmergedTree = true).assertIsDisplayed()
+        composeRule.onNodeWithTag("btn_open_in_telegram").assertIsDisplayed()
+        assertEquals(0, composeRule.onAllNodesWithTag("tg_chat_multiselect_bar").fetchSemanticsNodes().size)
+
+        val floatingBarBounds = composeRule.onNodeWithTag("floating_chat_top_bar").fetchSemanticsNode().boundsInRoot
+        val bubbleBounds = composeRule.onNodeWithTag("tg_bubble_1").fetchSemanticsNode().boundsInRoot
+        assertTrue(
+            "Expected first bubble top (${bubbleBounds.top}) to clear floating bar bottom (${floatingBarBounds.bottom})",
+            bubbleBounds.top >= floatingBarBounds.bottom,
+        )
+
+        composeRule.onNodeWithTag("btn_tg_chat_back").performClick()
+        composeRule.onNodeWithTag("btn_open_in_telegram").performClick()
+        assertEquals(1, backClicks)
+        assertEquals(1, openInTelegramClicks)
+
+        // Enter multi-select mode -> solid contextual TopAppBar replaces floating pill bar
+        composeRule.onNodeWithText("First message below floating bar").performTouchInput { longClick() }
+        composeRule.onNodeWithTag("tg_chat_multiselect_bar").assertIsDisplayed()
+        composeRule.onNodeWithText("1 Selected").assertIsDisplayed()
+        assertEquals(0, composeRule.onAllNodesWithTag("floating_chat_top_bar").fetchSemanticsNodes().size)
+
+        // Clear selection -> floating pill bar returns
+        composeRule.onNodeWithTag("btn_tg_multiselect_close").performClick()
+        composeRule.onNodeWithTag("floating_chat_top_bar").assertIsDisplayed()
+        assertEquals(0, composeRule.onAllNodesWithTag("tg_chat_multiselect_bar").fetchSemanticsNodes().size)
+    }
+
+    @Test
+    fun linkPreviewCardRendersInsideMessageBubbleWithHostFallbackWhenSiteNameBlank() {
+        val uiState = TelegramChatUiState(
+            chatId = 701L,
+            title = "Alice TG",
+            kind = TelegramChatKind.PRIVATE,
+            peerUserId = 9001L,
+            messages = listOf(
+                TelegramChatMessage(
+                    id = 50L,
+                    chatId = 701L,
+                    senderName = "Alice TG",
+                    senderUserId = 9001L,
+                    text = "Check this repo https://www.github.com/org/repo",
+                    timestampEpochMs = 1_735_000_100_000L,
+                    isOutgoing = false,
+                    linkPreview = TelegramLinkPreview(
+                        url = "https://www.github.com/org/repo",
+                        siteName = "",
+                        title = "Repo Title",
+                        description = "Repo summary",
+                        isVideo = false,
+                    ),
+                ),
+            ),
+        )
+
+        composeRule.setContent {
+            TgSpamShieldTheme {
+                TelegramChatContent(
+                    uiState = uiState,
+                    onBack = {},
+                    onOpenInTelegram = {},
+                    onDraftChange = {},
+                    onSend = {},
+                    onDismissError = {},
+                )
+            }
+        }
+
+        composeRule.onNodeWithTag("telegram_link_preview_card", useUnmergedTree = true).assertIsDisplayed()
+        composeRule.onNodeWithText("github.com", useUnmergedTree = true).assertIsDisplayed()
+        composeRule.onNodeWithText("Repo Title", useUnmergedTree = true).assertIsDisplayed()
+        composeRule.onNodeWithText("Repo summary", useUnmergedTree = true).assertIsDisplayed()
     }
 }
