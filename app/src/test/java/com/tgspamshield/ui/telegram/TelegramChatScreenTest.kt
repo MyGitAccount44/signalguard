@@ -8,6 +8,7 @@ import androidx.test.core.app.ApplicationProvider
 import androidx.activity.OnBackPressedDispatcher
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.LocalOnBackPressedDispatcherOwner
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
@@ -6248,5 +6249,124 @@ class TelegramChatScreenTest {
             TimeZone.setDefault(originalTz)
             Locale.setDefault(originalLocale)
         }
+    }
+
+    @Test
+    fun floatingTopBarShowsInNormalModeSwitchesToContextualTopBarInMultiSelectAndRestoresOnClear() {
+        var backClicks = 0
+        var openInTelegramClicks = 0
+        val chatId = 701L
+        val fakeClient = FakeTelegramClient().apply {
+            messagesByChat[chatId] = mutableListOf(
+                TelegramChatMessage(
+                    id = 1L,
+                    chatId = chatId,
+                    senderName = "Alice TG",
+                    senderUserId = 9001L,
+                    text = "First message below floating bar",
+                    timestampEpochMs = 1_735_000_100_000L,
+                    isOutgoing = false,
+                ),
+            )
+        }
+        val viewModel = TelegramChatViewModel(
+            telegramClient = fakeClient,
+            chatId = chatId,
+            title = "Alice TG",
+            kind = TelegramChatKind.PRIVATE,
+            peerUserId = 9001L,
+        )
+
+        composeRule.setContent {
+            val uiState by viewModel.uiState.collectAsState()
+            TgSpamShieldTheme {
+                TelegramChatContent(
+                    uiState = uiState,
+                    onBack = { backClicks++ },
+                    onOpenInTelegram = { openInTelegramClicks++ },
+                    onDraftChange = viewModel::onDraftChange,
+                    onSend = viewModel::sendMessage,
+                    onDismissError = viewModel::dismissError,
+                    onEnterSelectionMode = viewModel::enterSelectionMode,
+                    onToggleMessageSelection = viewModel::toggleMessageSelection,
+                    onClearSelection = viewModel::clearSelection,
+                )
+            }
+        }
+
+        composeRule.onNodeWithTag("floating_chat_top_bar").assertIsDisplayed()
+        composeRule.onNodeWithTag("btn_tg_chat_back").assertIsDisplayed()
+        composeRule.onNodeWithTag("chat_topbar_avatar", useUnmergedTree = true).assertIsDisplayed()
+        composeRule.onNodeWithTag("btn_open_in_telegram").assertIsDisplayed()
+        assertEquals(0, composeRule.onAllNodesWithTag("tg_chat_multiselect_bar").fetchSemanticsNodes().size)
+
+        val floatingBarBounds = composeRule.onNodeWithTag("floating_chat_top_bar").fetchSemanticsNode().boundsInRoot
+        val bubbleBounds = composeRule.onNodeWithTag("tg_bubble_1").fetchSemanticsNode().boundsInRoot
+        assertTrue(
+            "Expected first bubble top (${bubbleBounds.top}) to clear floating bar bottom (${floatingBarBounds.bottom})",
+            bubbleBounds.top >= floatingBarBounds.bottom,
+        )
+
+        composeRule.onNodeWithTag("btn_tg_chat_back").performClick()
+        composeRule.onNodeWithTag("btn_open_in_telegram").performClick()
+        assertEquals(1, backClicks)
+        assertEquals(1, openInTelegramClicks)
+
+        // Enter multi-select mode -> solid contextual TopAppBar replaces floating pill bar
+        composeRule.onNodeWithText("First message below floating bar").performTouchInput { longClick() }
+        composeRule.onNodeWithTag("tg_chat_multiselect_bar").assertIsDisplayed()
+        composeRule.onNodeWithText("1 Selected").assertIsDisplayed()
+        assertEquals(0, composeRule.onAllNodesWithTag("floating_chat_top_bar").fetchSemanticsNodes().size)
+
+        // Clear selection -> floating pill bar returns
+        composeRule.onNodeWithTag("btn_tg_multiselect_close").performClick()
+        composeRule.onNodeWithTag("floating_chat_top_bar").assertIsDisplayed()
+        assertEquals(0, composeRule.onAllNodesWithTag("tg_chat_multiselect_bar").fetchSemanticsNodes().size)
+    }
+
+    @Test
+    fun linkPreviewCardRendersInsideMessageBubbleWithHostFallbackWhenSiteNameBlank() {
+        val uiState = TelegramChatUiState(
+            chatId = 701L,
+            title = "Alice TG",
+            kind = TelegramChatKind.PRIVATE,
+            peerUserId = 9001L,
+            messages = listOf(
+                TelegramChatMessage(
+                    id = 50L,
+                    chatId = 701L,
+                    senderName = "Alice TG",
+                    senderUserId = 9001L,
+                    text = "Check this repo https://www.github.com/org/repo",
+                    timestampEpochMs = 1_735_000_100_000L,
+                    isOutgoing = false,
+                    linkPreview = TelegramLinkPreview(
+                        url = "https://www.github.com/org/repo",
+                        siteName = "",
+                        title = "Repo Title",
+                        description = "Repo summary",
+                        isVideo = false,
+                    ),
+                ),
+            ),
+        )
+
+        composeRule.setContent {
+            TgSpamShieldTheme {
+                TelegramChatContent(
+                    uiState = uiState,
+                    onBack = {},
+                    onOpenInTelegram = {},
+                    onDraftChange = {},
+                    onSend = {},
+                    onDismissError = {},
+                )
+            }
+        }
+
+        composeRule.onNodeWithTag("telegram_link_preview_card", useUnmergedTree = true).assertIsDisplayed()
+        composeRule.onNodeWithText("github.com", useUnmergedTree = true).assertIsDisplayed()
+        composeRule.onNodeWithText("Repo Title", useUnmergedTree = true).assertIsDisplayed()
+        composeRule.onNodeWithText("Repo summary", useUnmergedTree = true).assertIsDisplayed()
     }
 }

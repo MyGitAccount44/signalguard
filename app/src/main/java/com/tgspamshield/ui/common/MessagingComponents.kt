@@ -2,6 +2,7 @@ package com.tgspamshield.ui.common
 
 import android.content.Context
 import android.text.format.DateFormat
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -12,6 +13,7 @@ import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -19,10 +21,12 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.Send
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.PlayArrow
@@ -30,6 +34,7 @@ import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
@@ -438,19 +443,125 @@ fun InboxSearchBar(
     )
 }
 
+@Composable
+fun FloatingChatTopBar(
+    title: String,
+    subtitle: String?,
+    avatarTestTag: String,
+    onBack: () -> Unit,
+    backButtonTestTag: String,
+    barTestTag: String,
+    modifier: Modifier = Modifier,
+    subtitleColor: Color = MaterialTheme.colorScheme.onSurfaceVariant,
+    avatarLocalPath: String? = null,
+    showOnlineIndicator: Boolean = false,
+    backContentDescription: String = "Back",
+    trailingAction: (@Composable (pillColor: Color, borderColor: Color) -> Unit)? = null,
+) {
+    val pillColor = MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.88f)
+    val borderColor = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f)
+    val borderStroke = BorderStroke(0.5.dp, borderColor)
+
+    Row(
+        modifier = modifier
+            .fillMaxWidth()
+            .statusBarsPadding()
+            .padding(horizontal = 10.dp, vertical = 8.dp)
+            .testTag(barTestTag),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        Surface(
+            onClick = onBack,
+            shape = CircleShape,
+            color = pillColor,
+            contentColor = MaterialTheme.colorScheme.onSurface,
+            border = borderStroke,
+            modifier = Modifier
+                .size(42.dp)
+                .testTag(backButtonTestTag),
+        ) {
+            Box(contentAlignment = Alignment.Center) {
+                Icon(
+                    imageVector = Icons.AutoMirrored.Filled.ArrowBack,
+                    contentDescription = backContentDescription,
+                )
+            }
+        }
+
+        Surface(
+            shape = RoundedCornerShape(24.dp),
+            color = pillColor,
+            contentColor = MaterialTheme.colorScheme.onSurface,
+            border = borderStroke,
+            modifier = Modifier
+                .weight(1f)
+                .heightIn(min = 42.dp),
+        ) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 10.dp, vertical = 4.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                ConversationAvatar(
+                    title = title,
+                    avatarLocalPath = avatarLocalPath,
+                    size = 36.dp,
+                    showOnlineIndicator = showOnlineIndicator,
+                    modifier = Modifier.testTag(avatarTestTag),
+                )
+                Spacer(modifier = Modifier.width(10.dp))
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = title,
+                        style = MaterialTheme.typography.titleMedium,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                    if (!subtitle.isNullOrBlank()) {
+                        Text(
+                            text = subtitle,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = subtitleColor,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                }
+            }
+        }
+
+        if (trailingAction != null) {
+            trailingAction(pillColor, borderColor)
+        }
+    }
+}
+
 fun modernBubbleShape(
     isOutgoing: Boolean,
     cornerRadiusDp: Int = DEFAULT_MESSAGE_CORNER_DP,
+    isGroupedWithNext: Boolean = false,
 ): RoundedCornerShape {
     val radius = clampMessageCornerRadiusDp(cornerRadiusDp)
-    val tailRadius = (radius * 0.25f).coerceAtLeast(2f).dp
     val fullRadius = radius.dp
-    return RoundedCornerShape(
-        topStart = fullRadius,
-        topEnd = fullRadius,
-        bottomStart = if (isOutgoing) fullRadius else tailRadius,
-        bottomEnd = if (isOutgoing) tailRadius else fullRadius,
-    )
+    val tailRadius = minOf(4, radius).dp
+    val groupedRadius = minOf(10, radius).dp
+    return if (isGroupedWithNext) {
+        RoundedCornerShape(
+            topStart = if (isOutgoing) fullRadius else groupedRadius,
+            topEnd = if (isOutgoing) groupedRadius else fullRadius,
+            bottomStart = if (isOutgoing) fullRadius else groupedRadius,
+            bottomEnd = if (isOutgoing) groupedRadius else fullRadius,
+        )
+    } else {
+        RoundedCornerShape(
+            topStart = fullRadius,
+            topEnd = fullRadius,
+            bottomStart = if (isOutgoing) fullRadius else tailRadius,
+            bottomEnd = if (isOutgoing) tailRadius else fullRadius,
+        )
+    }
 }
 
 internal fun samplePaletteColor(
@@ -1064,10 +1175,12 @@ fun TelegramLinkPreviewCard(
         }
     }
 
+    val accent = LocalChatAppearance.current.bubbleColors.accent
     Surface(
         onClick = { onOpenUrl(preview.url) },
         shape = RoundedCornerShape(10.dp),
-        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f),
+        color = accent.copy(alpha = 0.12f),
+        contentColor = LocalContentColor.current,
         modifier = modifier.testTag("telegram_link_preview_card"),
     ) {
         Row(
@@ -1079,12 +1192,12 @@ fun TelegramLinkPreviewCard(
                 modifier = Modifier
                     .width(3.dp)
                     .fillMaxHeight()
-                    .background(MaterialTheme.colorScheme.primary),
+                    .background(accent),
             )
             Column(
                 modifier = Modifier
                     .weight(1f)
-                    .padding(horizontal = 10.dp, vertical = 8.dp),
+                    .padding(8.dp),
                 verticalArrangement = Arrangement.spacedBy(4.dp),
             ) {
                 if (siteLabel.isNotBlank()) {
@@ -1092,7 +1205,7 @@ fun TelegramLinkPreviewCard(
                         text = siteLabel,
                         style = MaterialTheme.typography.labelMedium,
                         fontWeight = FontWeight.SemiBold,
-                        color = MaterialTheme.colorScheme.primary,
+                        color = accent,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                     )
@@ -1110,7 +1223,7 @@ fun TelegramLinkPreviewCard(
                     Text(
                         text = preview.description,
                         style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        color = LocalContentColor.current.copy(alpha = 0.78f),
                         maxLines = 3,
                         overflow = TextOverflow.Ellipsis,
                     )
