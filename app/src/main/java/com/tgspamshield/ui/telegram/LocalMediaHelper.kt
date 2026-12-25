@@ -92,7 +92,9 @@ object LocalBitmapCache {
                 val bounds = BitmapFactory.Options().apply {
                     inJustDecodeBounds = true
                 }
-                context.contentResolver.openInputStream(uri)?.use { stream ->
+                val boundsStream = context.contentResolver.openInputStream(uri)
+                    ?: return@withContext null
+                boundsStream.use { stream ->
                     try {
                         BitmapFactory.decodeStream(stream, null, bounds)
                     } finally {
@@ -100,7 +102,7 @@ object LocalBitmapCache {
                             stream.reset()
                         }
                     }
-                } ?: return@withContext null
+                }
 
                 val outWidth = bounds.outWidth
                 val outHeight = bounds.outHeight
@@ -116,7 +118,9 @@ object LocalBitmapCache {
                 val decodeOptions = BitmapFactory.Options().apply {
                     inSampleSize = sampleSize
                 }
-                val bitmap = context.contentResolver.openInputStream(uri)?.use { stream ->
+                val decodeStream = context.contentResolver.openInputStream(uri)
+                    ?: return@withContext null
+                val bitmap = decodeStream.use { stream ->
                     try {
                         BitmapFactory.decodeStream(stream, null, decodeOptions)?.asImageBitmap()
                     } finally {

@@ -2,6 +2,7 @@ package com.tgspamshield.ui.common
 
 import android.content.ContentProvider
 import android.content.ContentValues
+import android.content.pm.ProviderInfo
 import android.database.Cursor
 import android.graphics.Bitmap
 import android.net.Uri
@@ -24,6 +25,7 @@ import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.unit.dp
+import androidx.test.core.app.ApplicationProvider
 import com.tgspamshield.ui.telegram.LocalBitmapCache
 import com.tgspamshield.ui.theme.TgSpamShieldTheme
 import org.junit.Assert.assertEquals
@@ -199,31 +201,34 @@ class GifPlayerTest {
             }
             bitmap.recycle()
 
-            ShadowContentResolver.registerProviderInternal(
-                "mms",
-                object : ContentProvider() {
-                    override fun onCreate(): Boolean = true
-                    override fun query(
-                        uri: Uri,
-                        projection: Array<out String>?,
-                        selection: String?,
-                        selectionArgs: Array<out String>?,
-                        sortOrder: String?,
-                    ): Cursor? = null
-                    override fun getType(uri: Uri): String = "image/png"
-                    override fun insert(uri: Uri, values: ContentValues?): Uri? = null
-                    override fun delete(uri: Uri, selection: String?, selectionArgs: Array<out String>?): Int = 0
-                    override fun update(
-                        uri: Uri,
-                        values: ContentValues?,
-                        selection: String?,
-                        selectionArgs: Array<out String>?,
-                    ): Int = 0
-                    override fun openFile(uri: Uri, mode: String): ParcelFileDescriptor {
-                        return ParcelFileDescriptor.open(tempPng, ParcelFileDescriptor.MODE_READ_ONLY)
-                    }
-                },
-            )
+            val mmsProvider = object : ContentProvider() {
+                override fun onCreate(): Boolean = true
+                override fun query(
+                    uri: Uri,
+                    projection: Array<out String>?,
+                    selection: String?,
+                    selectionArgs: Array<out String>?,
+                    sortOrder: String?,
+                ): Cursor? = null
+                override fun getType(uri: Uri): String = "image/png"
+                override fun insert(uri: Uri, values: ContentValues?): Uri? = null
+                override fun delete(uri: Uri, selection: String?, selectionArgs: Array<out String>?): Int = 0
+                override fun update(
+                    uri: Uri,
+                    values: ContentValues?,
+                    selection: String?,
+                    selectionArgs: Array<out String>?,
+                ): Int = 0
+                override fun openFile(uri: Uri, mode: String): ParcelFileDescriptor {
+                    return ParcelFileDescriptor.open(tempPng, ParcelFileDescriptor.MODE_READ_ONLY)
+                }
+            }.apply {
+                attachInfo(
+                    ApplicationProvider.getApplicationContext(),
+                    ProviderInfo().apply { authority = "mms" },
+                )
+            }
+            ShadowContentResolver.registerProviderInternal("mms", mmsProvider)
 
             composeRule.setContent {
                 TgSpamShieldTheme {
