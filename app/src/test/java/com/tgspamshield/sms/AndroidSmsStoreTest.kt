@@ -270,7 +270,7 @@ class AndroidSmsStoreTest {
     @Test
     fun getMessagesForThreadMergesSmsAndMmsChronologicallyWithMediaFields() = runTest {
         val threadId = 42L
-        val smsRows = listOf(
+        val smsRows = mutableListOf(
             SmsRow(
                 id = 10L,
                 threadId = threadId,
@@ -292,7 +292,7 @@ class AndroidSmsStoreTest {
                 status = Telephony.Sms.STATUS_COMPLETE,
             ),
         )
-        val mmsRows = listOf(
+        val mmsRows = mutableListOf(
             MmsRow(
                 id = 20L,
                 threadId = threadId,
@@ -301,7 +301,7 @@ class AndroidSmsStoreTest {
                 read = 1,
             ),
         )
-        val mmsParts = listOf(
+        val mmsParts = mutableListOf(
             MmsPartRow(
                 partId = 501L,
                 mmsId = 20L,
@@ -351,6 +351,319 @@ class AndroidSmsStoreTest {
         assertEquals(1_735_000_020_000L, messages[2].dateEpochMs)
         assertFalse(messages[2].isIncoming)
         assertNull(messages[2].mediaUri)
+    }
+
+    @Test
+    fun getThreadsMergesTelephonyMmsGifAndPhotoSnippetsAndSortsNewestToTop() = runTest {
+        val smsRows = mutableListOf(
+            SmsRow(
+                id = 1L,
+                threadId = 10L,
+                address = "+15550101",
+                body = "Newest SMS earlier",
+                dateMs = 1_735_000_020_000L,
+                type = Telephony.Sms.MESSAGE_TYPE_INBOX,
+                read = 1,
+                status = Telephony.Sms.STATUS_NONE,
+            ),
+            SmsRow(
+                id = 2L,
+                threadId = 20L,
+                address = "+15550102",
+                body = "Old SMS",
+                dateMs = 1_735_000_010_000L,
+                type = Telephony.Sms.MESSAGE_TYPE_INBOX,
+                read = 1,
+                status = Telephony.Sms.STATUS_NONE,
+            ),
+        )
+        val mmsRows = mutableListOf(
+            // Thread 20 receives a GIF with caption at t = 30s (newer than Thread 10's SMS at t = 20s)
+            MmsRow(
+                id = 100L,
+                threadId = 20L,
+                dateSec = 1_735_000_030L,
+                msgBox = Telephony.Mms.MESSAGE_BOX_INBOX,
+                read = 0,
+            ),
+            // MMS-only thread 30 receives a Photo without caption at t = 40s
+            MmsRow(
+                id = 101L,
+                threadId = 30L,
+                dateSec = 1_735_000_040L,
+                msgBox = Telephony.Mms.MESSAGE_BOX_INBOX,
+                read = 0,
+            ),
+        )
+        val mmsParts = mutableListOf(
+            MmsPartRow(
+                partId = 501L,
+                mmsId = 100L,
+                contentType = "image/gif",
+                text = null,
+            ),
+            MmsPartRow(
+                partId = 502L,
+                mmsId = 100L,
+                contentType = "text/plain",
+                text = "Happy Friday!",
+            ),
+            MmsPartRow(
+                partId = 503L,
+                mmsId = 101L,
+                contentType = "image/jpeg",
+                text = null,
+            ),
+        )
+        val mmsAddrs = mutableListOf(
+            MmsAddrRow(mmsId = 100L, address = "+15550102", type = 137),
+            MmsAddrRow(mmsId = 101L, address = "+15550103", type = 137),
+        )
+
+        ShadowContentResolver.registerProviderInternal("sms", FakeSmsContentProvider(smsRows))
+        ShadowContentResolver.registerProviderInternal(
+            "mms",
+            FakeMmsContentProvider(mmsRows, mmsParts, mmsAddrs),
+        )
+
+        val store = AndroidSmsStore(app, nowEpochMs = { fixedNowMs })
+        val threads = store.getThreads()
+
+        assertEquals(3, threads.size)
+        // Index 0: MMS-only thread 30 (t = 40s)
+        assertEquals(30L, threads[0].threadId)
+        assertEquals("+15550103", threads[0].address)
+        assertEquals("Photo", threads[0].snippet)
+        assertEquals(1_735_000_040_000L, threads[0].dateEpochMs)
+        assertEquals(1, threads[0].unreadCount)
+
+        // Index 1: Thread 20 (t = 30s, GIF with caption)
+        assertEquals(20L, threads[1].threadId)
+        assertEquals("+15550102", threads[1].address)
+        assertEquals("GIF · Happy Friday!", threads[1].snippet)
+        assertEquals(1_735_000_030_000L, threads[1].dateEpochMs)
+        assertEquals(1, threads[1].unreadCount)
+
+        // Index 2: Thread 10 (t = 20s, SMS only)
+        assertEquals(10L, threads[2].threadId)
+        assertEquals("Newest SMS earlier", threads[2].snippet)
+    }
+
+    @Test
+    fun sendMmsUpdatesCachedThreadsImmediatelyAndMovesContactToTopWithGifSnippet() = runTest {
+        val smsRows = mutableListOf(
+            SmsRow(
+                id = 1L,
+                threadId = 10L,
+                address = "+15550101",
+                body = "Recent SMS",
+                dateMs = 1_735_000_020_000L,
+                type = Telephony.Sms.MESSAGE_TYPE_INBOX,
+                read = 1,
+                status = Telephony.Sms.STATUS_NONE,
+            ),
+            SmsRow(
+                id = 2L,
+                threadId = 20L,
+                address = "+15550100",
+                body = "Earlier SMS",
+                dateMs = 1_735_000_010_000L,
+                type = Telephony.Sms.MESSAGE_TYPE_INBOX,
+                read = 1,
+                status = Telephony.Sms.STATUS_NONE,
+            ),
+        )
+        ShadowContentResolver.registerProviderInternal("sms", FakeSmsContentProvider(smsRows))
+
+        val gifFile = File(app.cacheDir, "inbox_top_test.gif").apply {
+            writeBytes(buildValidGifBytes(minSizeBytes = 64))
+        }
+        val store = AndroidSmsStore(app, nowEpochMs = { fixedNowMs })
+
+        // Initial load: thread 10 is at index 0
+        val initial = store.getThreads()
+        assertEquals(10L, initial[0].threadId)
+        assertEquals(20L, initial[1].threadId)
+
+        // Send GIF without caption to +15550100 (thread 20) at fixedNowMs = 30s
+        val sent = store.sendMms(
+            address = "+15550100",
+            mediaPath = gifFile.absolutePath,
+            mimeType = "image/gif",
+            caption = "",
+        )
+        assertTrue(sent)
+
+        // cachedThreads is updated immediately without a manual getThreads() call
+        val cached = store.cachedThreads.value
+        assertEquals(2, cached.size)
+        assertEquals(20L, cached[0].threadId)
+        assertEquals("+15550100", cached[0].address)
+        assertEquals("GIF", cached[0].snippet)
+        assertEquals(fixedNowMs, cached[0].dateEpochMs)
+        assertEquals(10L, cached[1].threadId)
+
+        // Subsequent getThreads() preserves the same ordering and snippet
+        val refreshed = store.getThreads()
+        assertEquals(20L, refreshed[0].threadId)
+        assertEquals("GIF", refreshed[0].snippet)
+    }
+
+    @Test
+    fun deleteMessageRemovesMmsFromSentCacheAndTelephonyAndRevertsThreadSnippet() = runTest {
+        val threadId = 20L
+        val smsRows = mutableListOf(
+            SmsRow(
+                id = 1L,
+                threadId = threadId,
+                address = "+15550100",
+                body = "Original SMS",
+                dateMs = 1_735_000_010_000L,
+                type = Telephony.Sms.MESSAGE_TYPE_INBOX,
+                read = 1,
+                status = Telephony.Sms.STATUS_NONE,
+            ),
+        )
+        val mmsRows = mutableListOf(
+            MmsRow(
+                id = 200L,
+                threadId = threadId,
+                dateSec = 1_735_000_020L,
+                msgBox = Telephony.Mms.MESSAGE_BOX_SENT,
+                read = 1,
+            ),
+        )
+        val mmsParts = mutableListOf(
+            MmsPartRow(
+                partId = 601L,
+                mmsId = 200L,
+                contentType = "image/gif",
+                text = null,
+            ),
+        )
+        val mmsAddrs = mutableListOf(
+            MmsAddrRow(mmsId = 200L, address = "+15550100", type = 151),
+        )
+
+        ShadowContentResolver.registerProviderInternal("sms", FakeSmsContentProvider(smsRows))
+        ShadowContentResolver.registerProviderInternal(
+            "mms",
+            FakeMmsContentProvider(mmsRows, mmsParts, mmsAddrs),
+        )
+
+        val gifFile = File(app.cacheDir, "delete_test.gif").apply {
+            writeBytes(buildValidGifBytes(minSizeBytes = 64))
+        }
+        val store = AndroidSmsStore(app, nowEpochMs = { fixedNowMs })
+
+        assertTrue(
+            store.sendMms(
+                address = "+15550100",
+                mediaPath = gifFile.absolutePath,
+                mimeType = "image/gif",
+                caption = "Delete me",
+            ),
+        )
+        val messagesBeforeDelete = store.getMessagesForThread(threadId)
+        assertEquals(3, messagesBeforeDelete.size)
+        val cachedSentMsg = messagesBeforeDelete.last { it.isMms }
+        val savedFile = File(cachedSentMsg.mediaUri!!)
+        assertTrue(savedFile.exists())
+        assertEquals("GIF · Delete me", store.getThreads().single().snippet)
+
+        // Delete the cached sent MMS
+        assertTrue(store.deleteMessage(cachedSentMsg.id))
+        assertFalse(savedFile.exists())
+
+        // Now thread snippet reverts to Telephony MMS (200L)
+        assertEquals("GIF", store.getThreads().single().snippet)
+        assertEquals(2, store.getMessagesForThread(threadId).size)
+
+        // Delete the Telephony MMS (id = 200L)
+        assertTrue(store.deleteMessage(200L))
+        assertTrue(mmsRows.isEmpty())
+        assertTrue(mmsParts.isEmpty())
+
+        // Both getMessagesForThread and getThreads() revert cleanly to the original SMS
+        val remainingMessages = store.getMessagesForThread(threadId)
+        assertEquals(1, remainingMessages.size)
+        assertEquals("Original SMS", remainingMessages.single().body)
+
+        val threadsAfterDelete = store.getThreads()
+        assertEquals(1, threadsAfterDelete.size)
+        assertEquals("Original SMS", threadsAfterDelete.single().snippet)
+        assertEquals("Original SMS", store.cachedThreads.value.single().snippet)
+    }
+
+    @Test
+    fun deleteThreadRemovesSentMmsCacheAndDeletesFromSmsAndMmsProviders() = runTest {
+        val threadId = 55L
+        val smsRows = mutableListOf(
+            SmsRow(
+                id = 5L,
+                threadId = threadId,
+                address = "+15550155",
+                body = "SMS in thread",
+                dateMs = 1_735_000_010_000L,
+                type = Telephony.Sms.MESSAGE_TYPE_INBOX,
+                read = 1,
+                status = Telephony.Sms.STATUS_NONE,
+            ),
+        )
+        val mmsRows = mutableListOf(
+            MmsRow(
+                id = 300L,
+                threadId = threadId,
+                dateSec = 1_735_000_020L,
+                msgBox = Telephony.Mms.MESSAGE_BOX_INBOX,
+                read = 1,
+            ),
+        )
+        val mmsParts = mutableListOf(
+            MmsPartRow(
+                partId = 701L,
+                mmsId = 300L,
+                contentType = "image/png",
+                text = null,
+            ),
+        )
+        val mmsAddrs = mutableListOf(
+            MmsAddrRow(mmsId = 300L, address = "+15550155", type = 137),
+        )
+
+        ShadowContentResolver.registerProviderInternal("sms", FakeSmsContentProvider(smsRows))
+        ShadowContentResolver.registerProviderInternal(
+            "mms",
+            FakeMmsContentProvider(mmsRows, mmsParts, mmsAddrs),
+        )
+
+        val gifFile = File(app.cacheDir, "thread_delete_test.gif").apply {
+            writeBytes(buildValidGifBytes(minSizeBytes = 64))
+        }
+        val store = AndroidSmsStore(app, nowEpochMs = { fixedNowMs })
+        assertTrue(
+            store.sendMms(
+                address = "+15550155",
+                mediaPath = gifFile.absolutePath,
+                mimeType = "image/gif",
+                caption = "Thread GIF",
+            ),
+        )
+        val cachedSentMsg = store.getMessagesForThread(threadId).last { it.isMms }
+        val savedFile = File(cachedSentMsg.mediaUri!!)
+        assertTrue(savedFile.exists())
+        assertEquals(1, store.cachedThreads.value.size)
+
+        store.deleteThread(threadId)
+
+        assertFalse(savedFile.exists())
+        assertTrue(smsRows.isEmpty())
+        assertTrue(mmsRows.isEmpty())
+        assertTrue(mmsParts.isEmpty())
+        assertTrue(mmsAddrs.isEmpty())
+        assertTrue(store.getMessagesForThread(threadId).isEmpty())
+        assertTrue(store.cachedThreads.value.isEmpty())
+        assertTrue(store.getThreads().isEmpty())
     }
 
     private fun buildValidGifBytes(minSizeBytes: Int): ByteArray {
@@ -417,8 +730,14 @@ class AndroidSmsStoreTest {
         val text: String?,
     )
 
+    private data class MmsAddrRow(
+        val mmsId: Long,
+        val address: String,
+        val type: Int,
+    )
+
     private class FakeSmsContentProvider(
-        private val rows: List<SmsRow>,
+        private val rows: MutableList<SmsRow>,
     ) : ContentProvider() {
         override fun onCreate(): Boolean = true
 
@@ -466,13 +785,27 @@ class AndroidSmsStoreTest {
 
         override fun getType(uri: Uri): String? = null
         override fun insert(uri: Uri, values: ContentValues?): Uri? = null
-        override fun delete(uri: Uri, selection: String?, selectionArgs: Array<out String>?): Int = 0
+        override fun delete(uri: Uri, selection: String?, selectionArgs: Array<out String>?): Int {
+            val targetId = selectionArgs?.firstOrNull()?.toLongOrNull() ?: return 0
+            val before = rows.size
+            when {
+                selection?.contains(Telephony.Sms.THREAD_ID) == true -> {
+                    rows.removeAll { it.threadId == targetId }
+                }
+                selection?.contains(Telephony.Sms._ID) == true -> {
+                    rows.removeAll { it.id == targetId }
+                }
+            }
+            return before - rows.size
+        }
+
         override fun update(uri: Uri, values: ContentValues?, selection: String?, selectionArgs: Array<out String>?): Int = 0
     }
 
     private class FakeMmsContentProvider(
-        private val mmsRows: List<MmsRow>,
-        private val partRows: List<MmsPartRow>,
+        private val mmsRows: MutableList<MmsRow>,
+        private val partRows: MutableList<MmsPartRow>,
+        private val addrRows: MutableList<MmsAddrRow> = mutableListOf(),
     ) : ContentProvider() {
         override fun onCreate(): Boolean = true
 
@@ -499,6 +832,25 @@ class AndroidSmsStoreTest {
                 )
                 for (part in filtered) {
                     cursor.addRow(arrayOf<Any?>(part.partId, part.contentType, part.text))
+                }
+                return cursor
+            }
+
+            if (uri.pathSegments.size == 2 && uri.pathSegments[1] == "addr") {
+                val targetMmsId = uri.pathSegments[0].toLongOrNull()
+                val filtered = if (targetMmsId != null) {
+                    addrRows.filter { it.mmsId == targetMmsId }
+                } else {
+                    emptyList()
+                }
+                val cursor = MatrixCursor(
+                    arrayOf(
+                        Telephony.Mms.Addr.ADDRESS,
+                        Telephony.Mms.Addr.TYPE,
+                    ),
+                )
+                for (addr in filtered) {
+                    cursor.addRow(arrayOf<Any>(addr.address, addr.type))
                 }
                 return cursor
             }
@@ -538,7 +890,28 @@ class AndroidSmsStoreTest {
 
         override fun getType(uri: Uri): String? = null
         override fun insert(uri: Uri, values: ContentValues?): Uri? = null
-        override fun delete(uri: Uri, selection: String?, selectionArgs: Array<out String>?): Int = 0
+        override fun delete(uri: Uri, selection: String?, selectionArgs: Array<out String>?): Int {
+            if (uri != Telephony.Mms.CONTENT_URI) return 0
+            val targetValue = selectionArgs?.firstOrNull()?.toLongOrNull() ?: return 0
+            return when {
+                selection?.contains("thread_id") == true -> {
+                    val removedIds = mmsRows.filter { it.threadId == targetValue }.map { it.id }.toSet()
+                    mmsRows.removeAll { it.threadId == targetValue }
+                    partRows.removeAll { it.mmsId in removedIds }
+                    addrRows.removeAll { it.mmsId in removedIds }
+                    removedIds.size
+                }
+                selection?.contains("_id") == true -> {
+                    val before = mmsRows.size
+                    mmsRows.removeAll { it.id == targetValue }
+                    partRows.removeAll { it.mmsId == targetValue }
+                    addrRows.removeAll { it.mmsId == targetValue }
+                    before - mmsRows.size
+                }
+                else -> 0
+            }
+        }
+
         override fun update(uri: Uri, values: ContentValues?, selection: String?, selectionArgs: Array<out String>?): Int = 0
     }
 }

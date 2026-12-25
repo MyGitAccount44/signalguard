@@ -26,7 +26,7 @@ interface SmsStore {
     suspend fun getMessagesForThread(threadId: Long): List<SmsMessageRecord>
     suspend fun markThreadRead(threadId: Long)
     suspend fun deleteThread(threadId: Long)
-    suspend fun deleteMessage(messageId: Long)
+    suspend fun deleteMessage(messageId: Long): Boolean
     suspend fun isSavedContact(address: String): Boolean
     suspend fun resolveDisplayName(address: String): String?
     suspend fun addSystemBlockedNumber(address: String): Boolean
