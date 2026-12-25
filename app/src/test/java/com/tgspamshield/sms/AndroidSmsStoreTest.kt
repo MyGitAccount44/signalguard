@@ -15,6 +15,7 @@ import android.telephony.SmsManager
 import androidx.core.content.FileProvider
 import androidx.test.core.app.ApplicationProvider
 import com.tgspamshield.ShieldApplication
+import com.tgspamshield.domain.sms.GifCompressor
 import com.tgspamshield.domain.sms.MmsSendResult
 import kotlinx.coroutines.test.runTest
 import org.junit.After
@@ -215,15 +216,56 @@ class AndroidSmsStoreTest {
     }
 
     @Test
+    fun sendMmsWithResultCompressesOversizedAnimatedGifUnderCarrierLimitAndSends() = runTest {
+        val rawGifBytes = buildOversizedAnimatedGifBytes(width = 320, height = 320, frameCount = 6)
+        val carrierMaxBytes = 200 * 1024
+        val maxMediaBytes = carrierMaxBytes - 24 * 1024
+        assertTrue(
+            "Synthetic animated GIF (${rawGifBytes.size} bytes) must exceed maxMediaBytes ($maxMediaBytes)",
+            rawGifBytes.size > maxMediaBytes,
+        )
+
+        val oversizedGif = File(app.cacheDir, "oversized_animated.gif").apply {
+            writeBytes(rawGifBytes)
+        }
+
+        val store = createStoreWithMmsOutcome(carrierMaxMmsBytes = carrierMaxBytes)
+        val result: MmsSendResult = store.sendMmsWithResult(
+            address = "+15550100",
+            mediaPath = oversizedGif.absolutePath,
+            mimeType = "image/gif",
+            caption = "Compressed animation",
+        )
+
+        assertTrue("Expected sendMmsWithResult to succeed, got ${result.errorMessage}", result.success)
+        assertNull(result.errorMessage)
+
+        val smsManager = app.getSystemService(SmsManager::class.java)!!
+        assertNotNull(Shadows.shadowOf(smsManager).lastSentMultimediaMessageParams)
+
+        val messages = store.getMessagesForThread(0L)
+        assertEquals(1, messages.size)
+        val savedFile = File(messages.single().mediaUri!!)
+        assertTrue(savedFile.exists())
+        assertTrue(savedFile.name.endsWith(".gif"))
+        val compressedBytes = savedFile.readBytes()
+        assertTrue(compressedBytes.size <= maxMediaBytes)
+        assertTrue(compressedBytes.size < rawGifBytes.size)
+        val decoded = GifCompressor.decode(compressedBytes)
+        assertNotNull(decoded)
+        assertTrue(decoded!!.frames.size >= 2)
+    }
+
+    @Test
     fun sendMmsRejectsOversizedGifExceedingCarrierLimitWithoutCallingSmsManager() = runTest {
-        val oversizedGif = File(app.cacheDir, "oversized_carrier_limit.gif").apply {
-            writeBytes(buildValidGifBytes(minSizeBytes = 1024 * 1024))
+        val oversizedInvalidGif = File(app.cacheDir, "oversized_carrier_limit.gif").apply {
+            writeBytes(ByteArray(1024 * 1024) { 0x42 })
         }
 
         val store = createStoreWithMmsOutcome(carrierMaxMmsBytes = 600 * 1024)
         val result: MmsSendResult = store.sendMmsWithResult(
             address = "+15550100",
-            mediaPath = oversizedGif.absolutePath,
+            mediaPath = oversizedInvalidGif.absolutePath,
             mimeType = "image/gif",
             caption = "Too big for carrier",
         )
@@ -787,6 +829,27 @@ class AndroidSmsStoreTest {
         return ByteArray(minSizeBytes).also { padded ->
             System.arraycopy(baseGif, 0, padded, 0, baseGif.size)
         }
+    }
+
+    private fun buildOversizedAnimatedGifBytes(
+        width: Int,
+        height: Int,
+        frameCount: Int,
+    ): ByteArray {
+        val frames = List(frameCount) { frameIdx ->
+            val argb = IntArray(width * height)
+            for (y in 0 until height) {
+                for (x in 0 until width) {
+                    val hash = ((x / 2) * 73856093) xor ((y / 2) * 19349663) xor ((frameIdx + 1) * 83492791)
+                    val r = (hash ushr 16) and 0xFF
+                    val g = (hash ushr 8) and 0xFF
+                    val b = hash and 0xFF
+                    argb[y * width + x] = (0xFF shl 24) or (r shl 16) or (g shl 8) or b
+                }
+            }
+            GifCompressor.DecodedFrame(argb = argb, delayCs = 10)
+        }
+        return GifCompressor.encode(width, height, frames)
     }
 
     private fun clearFileProviderCache() {
