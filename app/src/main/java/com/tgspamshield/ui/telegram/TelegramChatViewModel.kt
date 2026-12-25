@@ -91,6 +91,9 @@ class TelegramChatViewModel(
     peerUserId: Long?,
     private val settingsRepository: SettingsRepository? = null,
     private val allowedMessageNotifier: AllowedMessageNotifier? = null,
+    initialDraft: String = "",
+    initialPhotoPath: String? = null,
+    initialShareNonce: Long = 0L,
 ) : ViewModel() {
 
     private val initialCachedSummary: TelegramChatSummary? =
@@ -106,6 +109,8 @@ class TelegramChatViewModel(
             title = title.ifBlank { initialCachedSummary?.title.orEmpty() },
             kind = initialResolvedKind,
             peerUserId = initialResolvedPeerUserId,
+            draft = initialDraft,
+            pendingPhotoPath = initialPhotoPath?.takeIf { it.isNotBlank() },
             defaultReactionEmoji = settingsRepository?.settings?.value?.defaultReactionEmoji
                 ?.ifBlank { "❤️" } ?: "❤️",
             chatAvatarLocalPath = initialCachedSummary?.avatarLocalPath?.takeIf { it.isNotBlank() },
@@ -128,6 +133,7 @@ class TelegramChatViewModel(
     private var mentionSearchJob: Job? = null
     private var inlineQueryJob: Job? = null
     private var chatAvatarFileId: Int? = null
+    private var appliedShareNonce: Long = initialShareNonce
     private val markedReadMessageIds = mutableSetOf<Long>()
     private val viewedMessageIds = mutableSetOf<Long>()
     private val failedDownloadFileIds = mutableSetOf<Int>()
@@ -973,6 +979,28 @@ class TelegramChatViewModel(
         }
     }
 
+    fun stageSharedContent(
+        text: String? = null,
+        mediaFilePath: String? = null,
+        shareNonce: Long = 0L,
+    ) {
+        if (shareNonce > 0L && shareNonce == appliedShareNonce) return
+        if (shareNonce > 0L) {
+            appliedShareNonce = shareNonce
+        }
+        val cleanText = text?.takeIf { it.isNotBlank() }
+        val cleanMediaPath = mediaFilePath?.trim()?.takeIf { it.isNotEmpty() }
+        if (cleanText == null && cleanMediaPath == null) return
+        _uiState.update { state ->
+            state.copy(
+                draft = cleanText ?: state.draft,
+                pendingPhotoPath = cleanMediaPath ?: state.pendingPhotoPath,
+                editingMessage = null,
+                errorMessage = null,
+            )
+        }
+    }
+
     fun clearPendingPhoto() {
         _uiState.update { it.copy(pendingPhotoPath = null) }
     }
@@ -1414,6 +1442,9 @@ class TelegramChatViewModel(
             peerUserId: Long?,
             settingsRepository: SettingsRepository? = null,
             allowedMessageNotifier: AllowedMessageNotifier? = null,
+            initialDraft: String = "",
+            initialPhotoPath: String? = null,
+            initialShareNonce: Long = 0L,
         ): ViewModelProvider.Factory = object : ViewModelProvider.Factory {
             @Suppress("UNCHECKED_CAST")
             override fun <T : ViewModel> create(modelClass: Class<T>): T {
@@ -1428,6 +1459,9 @@ class TelegramChatViewModel(
                     peerUserId = peerUserId,
                     settingsRepository = settingsRepository,
                     allowedMessageNotifier = allowedMessageNotifier,
+                    initialDraft = initialDraft,
+                    initialPhotoPath = initialPhotoPath,
+                    initialShareNonce = initialShareNonce,
                 ) as T
             }
         }

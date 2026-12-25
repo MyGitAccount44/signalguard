@@ -191,6 +191,9 @@
 | `T-3902` | `local/git` | M39 | `flash` | `dev_worker` | Carrier max MMS size check (`SmsManager.MMS_CONFIG_MAX_MESSAGE_SIZE`) & async `MmsSentReceiver` confirmation (`AndroidSmsStore`, `SmsThreadViewModel`, `AndroidManifest.xml`) | DONE (Merged `3cb22c0` into `milestone-39-carrier-mms-delivery`) |
 | `BUG-3901` | `N/A` | M39 | `flash` | `dev_worker` | Fix `MmsSentReceiver` `resultCode` invocation in `AndroidSmsStoreTest` (`onReceiveWithResult`) | DONE (Merged `f0445ef` into `milestone-39-carrier-mms-delivery`) |
 | `T-3903` | `local/git` | M39 | `flash` | `qa_worker` | Mandatory QA & Audit (re-verification after `BUG-3901`): `TICKETS.md` updated, invariant audit (all PASS) & Gradle QA (`516/516` tests, `0` lint errors, `assembleDebug`/`lintDebug` PASS) | DONE |
+| `T-4001` | `local/git` | M40 | `flash` | `dev_worker` | Pure-Kotlin GIF89a compressor (`GifCompressor`, `GifCompressorTest`) and carrier MMS auto-compression in `AndroidSmsStore` | DONE (Merged `bed27e0` into `milestone-40-share-and-gif-compress`) |
+| `T-4002` | `local/git` | M40 | `flash` | `dev_worker` | Android `ACTION_SEND` share target (`AndroidManifest.xml`, `MainActivity.kt`, `ShareIntentParserTest`), in-app `ShareTargetPickerDialog` (`ShieldApp`, `TelegramChatViewModel`, `SmsThreadViewModel`), & `v1.5.0` (`versionCode = 23`) bump | DONE (Merged `ddcb42f` into `milestone-40-share-and-gif-compress`) |
+| `T-4003` | `local/git` | M40 | `flash` | `qa_worker` | Mandatory QA & Audit: `TICKETS.md` updated, invariant audit (all PASS) & Gradle QA (`535/535` tests, `0` lint errors, `assembleDebug`/`lintDebug` PASS) | DONE |
 
 ## Bug Tracker (`BUG-*` synced with GitHub Issues)
 | Bug ID | GH Issue | Milestone | Found By | Summary | Status |

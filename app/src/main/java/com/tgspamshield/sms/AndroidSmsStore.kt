@@ -22,6 +22,7 @@ import android.webkit.MimeTypeMap
 import androidx.core.content.ContextCompat
 import androidx.core.content.FileProvider
 import com.tgspamshield.domain.messaging.MessageDeliveryStatus
+import com.tgspamshield.domain.sms.GifCompressor
 import com.tgspamshield.domain.sms.IncomingSms
 import com.tgspamshield.domain.sms.MmsPduEncoder
 import com.tgspamshield.domain.sms.MmsSendResult
@@ -604,19 +605,6 @@ class AndroidSmsStore(
         val maxMediaBytes = (carrierMaxBytes - MMS_PDU_OVERHEAD_BYTES).coerceAtLeast(MIN_MEDIA_BYTES)
 
         val normalizedMime = mimeType.trim().lowercase().ifEmpty { "application/octet-stream" }
-        if (normalizedMime.equals("image/gif", ignoreCase = true) && rawBytes.size > maxMediaBytes) {
-            val errorMessage = String.format(
-                Locale.US,
-                "GIF is %.1f MB, exceeding your carrier's %.1f MB MMS limit. Try a smaller GIF.",
-                rawBytes.size / (1024.0 * 1024.0),
-                carrierMaxBytes / (1024.0 * 1024.0),
-            )
-            Log.w(
-                TAG,
-                "sendMms aborted: $errorMessage (rawBytes=${rawBytes.size}, maxMediaBytes=$maxMediaBytes)",
-            )
-            return@withContext MmsSendResult(false, errorMessage)
-        }
 
         val prepared = runCatching {
             prepareMmsPayload(rawBytes, normalizedMime, maxMediaBytes)
@@ -628,15 +616,26 @@ class AndroidSmsStore(
             )
         }.getOrNull()
         if (prepared == null) {
+            val errorMessage = when {
+                normalizedMime.equals("image/gif", ignoreCase = true) && rawBytes.size > maxMediaBytes -> {
+                    String.format(
+                        Locale.US,
+                        "GIF is %.1f MB, exceeding your carrier's %.1f MB MMS limit. Try a smaller GIF.",
+                        rawBytes.size / (1024.0 * 1024.0),
+                        carrierMaxBytes / (1024.0 * 1024.0),
+                    )
+                }
+                normalizedMime.startsWith("image/", ignoreCase = true) -> {
+                    "Unable to compress image to fit carrier MMS size limit."
+                }
+                else -> {
+                    "Attachment exceeds carrier MMS size limit."
+                }
+            }
             Log.w(
                 TAG,
-                "sendMms aborted: payload preparation failed for mimeType=$normalizedMime size=${rawBytes.size}",
+                "sendMms aborted: $errorMessage (mimeType=$normalizedMime, rawBytes=${rawBytes.size}, maxMediaBytes=$maxMediaBytes)",
             )
-            val errorMessage = if (normalizedMime.startsWith("image/", ignoreCase = true)) {
-                "Unable to compress image to fit carrier MMS size limit."
-            } else {
-                "Attachment exceeds carrier MMS size limit."
-            }
             return@withContext MmsSendResult(false, errorMessage)
         }
 
@@ -806,7 +805,12 @@ class AndroidSmsStore(
                     extension = "gif",
                 )
             }
-            return null
+            val compressed = GifCompressor.compressToFit(rawBytes, maxMediaBytes) ?: return null
+            return PreparedMmsPayload(
+                bytes = compressed,
+                mimeType = "image/gif",
+                extension = "gif",
+            )
         }
 
         if (mimeType.startsWith("image/", ignoreCase = true) && rawBytes.size > maxMediaBytes) {

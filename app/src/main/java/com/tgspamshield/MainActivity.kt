@@ -1,7 +1,9 @@
 package com.tgspamshield
 
+import android.content.ContentResolver
 import android.content.Intent
 import android.net.Uri
+import android.os.Build
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
@@ -17,11 +19,19 @@ import com.tgspamshield.ui.navigation.ShieldApp
 import com.tgspamshield.ui.navigation.SmsDeepLink
 import com.tgspamshield.ui.navigation.TelegramDeepLink
 import com.tgspamshield.ui.theme.TgSpamShieldTheme
+import java.io.File
+
+data class PendingSharePayload(
+    val text: String? = null,
+    val mediaFilePath: String? = null,
+    val mimeType: String? = null,
+)
 
 class MainActivity : ComponentActivity() {
 
     private var pendingSmsDeepLink by mutableStateOf<SmsDeepLink?>(null)
     private var pendingTelegramDeepLink by mutableStateOf<TelegramDeepLink?>(null)
+    private var pendingSharePayload by mutableStateOf<PendingSharePayload?>(null)
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -29,6 +39,9 @@ class MainActivity : ComponentActivity() {
         if (savedInstanceState == null) {
             pendingSmsDeepLink = parseSmsDeepLink(intent)
             pendingTelegramDeepLink = parseTelegramDeepLink(intent)
+            if (pendingSmsDeepLink == null && pendingTelegramDeepLink == null) {
+                pendingSharePayload = parseShareIntent(intent, contentResolver, cacheDir)
+            }
         }
         val container = (application as ShieldApplication).container
         setContent {
@@ -47,6 +60,8 @@ class MainActivity : ComponentActivity() {
                     onConsumeSmsDeepLink = { pendingSmsDeepLink = null },
                     pendingTelegramDeepLink = pendingTelegramDeepLink,
                     onConsumeTelegramDeepLink = { pendingTelegramDeepLink = null },
+                    pendingSharePayload = pendingSharePayload,
+                    onConsumeSharePayload = { pendingSharePayload = null },
                 )
             }
         }
@@ -55,11 +70,18 @@ class MainActivity : ComponentActivity() {
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
-        parseSmsDeepLink(intent)?.let { deepLink ->
-            pendingSmsDeepLink = deepLink
+        val smsDeepLink = parseSmsDeepLink(intent)
+        val telegramDeepLink = parseTelegramDeepLink(intent)
+        if (smsDeepLink != null) {
+            pendingSmsDeepLink = smsDeepLink
         }
-        parseTelegramDeepLink(intent)?.let { deepLink ->
-            pendingTelegramDeepLink = deepLink
+        if (telegramDeepLink != null) {
+            pendingTelegramDeepLink = telegramDeepLink
+        }
+        if (smsDeepLink == null && telegramDeepLink == null) {
+            parseShareIntent(intent, contentResolver, cacheDir)?.let { payload ->
+                pendingSharePayload = payload
+            }
         }
     }
 }
@@ -156,3 +178,104 @@ private fun extractQueryParam(queryString: String, targetKey: String): String? {
     }
 }
 
+internal fun parseShareIntent(
+    intent: Intent?,
+    contentResolver: ContentResolver,
+    cacheDir: File,
+): PendingSharePayload? {
+    if (intent == null || intent.action != Intent.ACTION_SEND) return null
+    if (intent.data?.scheme?.lowercase() in SMS_URI_SCHEMES) return null
+
+    val streamUri = extractStreamUri(intent)
+    val rawText = intent.getStringExtra(Intent.EXTRA_TEXT)
+        ?: intent.getCharSequenceExtra(Intent.EXTRA_TEXT)?.toString()
+    val trimmedText = rawText?.trim()?.takeIf { it.isNotEmpty() }
+    val rawSubject = intent.getStringExtra(Intent.EXTRA_SUBJECT)
+        ?: intent.getCharSequenceExtra(Intent.EXTRA_SUBJECT)?.toString()
+    val trimmedSubject = rawSubject?.trim()?.takeIf { it.isNotEmpty() }
+
+    val combinedText = when {
+        trimmedText != null && trimmedSubject != null &&
+            !trimmedText.contains(trimmedSubject, ignoreCase = true) ->
+            "$trimmedSubject\n$trimmedText"
+        trimmedText != null -> trimmedText
+        trimmedSubject != null && streamUri == null -> trimmedSubject
+        else -> null
+    }
+
+    if (streamUri != null) {
+        val resolvedMimeType = contentResolver.getType(streamUri)
+            ?.takeIf { it.isNotBlank() && it != "image/*" }
+            ?: intent.type?.takeIf { it.isNotBlank() && it != "image/*" }
+            ?: "image/jpeg"
+        val ext = when {
+            resolvedMimeType.contains("gif", ignoreCase = true) -> "gif"
+            resolvedMimeType.contains("png", ignoreCase = true) -> "png"
+            resolvedMimeType.contains("webp", ignoreCase = true) -> "webp"
+            else -> "jpg"
+        }
+        val copiedPath = copySharedStreamToCache(
+            contentResolver = contentResolver,
+            uri = streamUri,
+            cacheDir = cacheDir,
+            ext = ext,
+        )
+        if (copiedPath != null) {
+            return PendingSharePayload(
+                text = combinedText,
+                mediaFilePath = copiedPath,
+                mimeType = resolvedMimeType,
+            )
+        }
+    }
+
+    if (combinedText != null) {
+        return PendingSharePayload(
+            text = combinedText,
+            mediaFilePath = null,
+            mimeType = intent.type?.takeIf { it.isNotBlank() } ?: "text/plain",
+        )
+    }
+
+    return null
+}
+
+private fun extractStreamUri(intent: Intent): Uri? {
+    return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+        intent.getParcelableExtra(Intent.EXTRA_STREAM, Uri::class.java)
+    } else {
+        @Suppress("DEPRECATION")
+        intent.getParcelableExtra(Intent.EXTRA_STREAM)
+    }
+}
+
+private fun copySharedStreamToCache(
+    contentResolver: ContentResolver,
+    uri: Uri,
+    cacheDir: File,
+    ext: String,
+): String? {
+    var targetFile: File? = null
+    return try {
+        if (!cacheDir.exists()) {
+            cacheDir.mkdirs()
+        }
+        val file = File(cacheDir, "shared_${System.currentTimeMillis()}.$ext")
+        targetFile = file
+        val inputStream = contentResolver.openInputStream(uri) ?: return null
+        inputStream.use { input ->
+            file.outputStream().use { output ->
+                input.copyTo(output)
+            }
+        }
+        if (file.exists() && file.length() > 0L) {
+            file.absolutePath
+        } else {
+            file.delete()
+            null
+        }
+    } catch (_: Throwable) {
+        targetFile?.delete()
+        null
+    }
+}
