@@ -12,13 +12,18 @@ object MmsPduEncoder {
     private const val HEADER_MMS_MESSAGE_TYPE = 0x8C
     private const val HEADER_MMS_TRANSACTION_ID = 0x98
     private const val HEADER_MMS_VERSION = 0x8D
+    private const val HEADER_DATE = 0x85
     private const val HEADER_TO = 0x97
     private const val HEADER_FROM = 0x89
+    private const val HEADER_MMS_MESSAGE_CLASS = 0x8A
+    private const val HEADER_MMS_PRIORITY = 0x8F
     private const val HEADER_CONTENT_TYPE = 0x84
 
     private const val VALUE_MESSAGE_TYPE_SEND_REQ = 0x80
     private const val VALUE_MMS_VERSION_1_2 = 0x92
     private const val VALUE_FROM_INSERT_ADDRESS_TOKEN = 0x81
+    private const val VALUE_MESSAGE_CLASS_PERSONAL = 0x80
+    private const val VALUE_PRIORITY_NORMAL = 0x81
 
     private const val CONTENT_TYPE_MULTIPART_RELATED = 0xB3 // 0x33 | 0x80
     private const val CONTENT_TYPE_TEXT_PLAIN = 0x83 // 0x03 | 0x80
@@ -37,6 +42,7 @@ object MmsPduEncoder {
     private const val PART_HEADER_CONTENT_ID = 0xC0 // 0x40 | 0x80
 
     private const val WSP_LENGTH_QUOTE = 0x1F
+    private const val WSP_QUOTED_STRING = 0x22
     private const val WSP_TEXT_QUOTE = 0x7F
 
     fun encodeSendReq(
@@ -46,6 +52,7 @@ object MmsPduEncoder {
         fileName: String,
         caption: String = "",
         transactionId: String = "sg_${System.currentTimeMillis()}",
+        dateEpochSec: Long = System.currentTimeMillis() / 1000L,
     ): ByteArray {
         val safeRecipient = sanitizeRecipient(recipientAddress)
         val safeFileName = fileName.trim().ifEmpty { "media" }
@@ -73,7 +80,19 @@ object MmsPduEncoder {
         out.write(0x01)
         out.write(VALUE_FROM_INSERT_ADDRESS_TOKEN)
 
-        // 6. Content-Type: application/vnd.wap.multipart.related; type="application/smil"; start="<smil>"
+        // 6. Date (WAP-230-WSP Long-integer epoch seconds)
+        out.write(HEADER_DATE)
+        out.write(encodeLongInteger(dateEpochSec))
+
+        // 7. X-Mms-Message-Class: Personal
+        out.write(HEADER_MMS_MESSAGE_CLASS)
+        out.write(VALUE_MESSAGE_CLASS_PERSONAL)
+
+        // 8. X-Mms-Priority: Normal
+        out.write(HEADER_MMS_PRIORITY)
+        out.write(VALUE_PRIORITY_NORMAL)
+
+        // 9. Content-Type: application/vnd.wap.multipart.related; type="application/smil"; start="<smil>"
         val contentTypeParams = ByteArrayOutputStream().apply {
             write(CONTENT_TYPE_MULTIPART_RELATED)
             write(PARAM_TYPE)
@@ -85,7 +104,7 @@ object MmsPduEncoder {
         out.write(encodeValueLength(contentTypeParams.size))
         out.write(contentTypeParams)
 
-        // 7. Multipart entries count
+        // 10. Multipart entries count
         val partCount = if (hasCaption) 3 else 2
         out.write(encodeUintVar(partCount))
 
@@ -96,7 +115,7 @@ object MmsPduEncoder {
             contentTypeBytes = encodeTextString("application/smil"),
             extraHeadersBytes = ByteArrayOutputStream().apply {
                 write(PART_HEADER_CONTENT_ID)
-                write(encodeTextString("<smil>"))
+                write(encodeQuotedString("<smil>"))
             }.toByteArray(),
             dataBytes = smilXml.toByteArray(Charsets.UTF_8),
         )
@@ -107,7 +126,7 @@ object MmsPduEncoder {
             contentTypeBytes = encodePartContentType(mimeType),
             extraHeadersBytes = ByteArrayOutputStream().apply {
                 write(PART_HEADER_CONTENT_ID)
-                write(encodeTextString("<$safeFileName>"))
+                write(encodeQuotedString("<$safeFileName>"))
                 write(PART_HEADER_CONTENT_LOCATION)
                 write(encodeTextString(safeFileName))
             }.toByteArray(),
@@ -127,7 +146,7 @@ object MmsPduEncoder {
                 contentTypeBytes = textContentType,
                 extraHeadersBytes = ByteArrayOutputStream().apply {
                     write(PART_HEADER_CONTENT_ID)
-                    write(encodeTextString("<text_0.txt>"))
+                    write(encodeQuotedString("<text_0.txt>"))
                     write(PART_HEADER_CONTENT_LOCATION)
                     write(encodeTextString("text_0.txt"))
                 }.toByteArray(),
@@ -171,6 +190,32 @@ object MmsPduEncoder {
         out.write(raw)
         out.write(0x00)
         return out.toByteArray()
+    }
+
+    internal fun encodeQuotedString(value: String): ByteArray {
+        val raw = value.toByteArray(Charsets.UTF_8)
+        val out = ByteArrayOutputStream(raw.size + 2)
+        out.write(WSP_QUOTED_STRING)
+        out.write(raw)
+        out.write(0x00)
+        return out.toByteArray()
+    }
+
+    internal fun encodeLongInteger(value: Long): ByteArray {
+        require(value >= 0L) { "long-integer value must be non-negative: $value" }
+        if (value == 0L) return byteArrayOf(0x01, 0x00)
+        val buffer = ByteArray(8)
+        var pos = 8
+        var remaining = value
+        while (remaining != 0L) {
+            buffer[--pos] = (remaining and 0xFFL).toByte()
+            remaining = remaining ushr 8
+        }
+        val length = 8 - pos
+        val out = ByteArray(1 + length)
+        out[0] = length.toByte()
+        buffer.copyInto(out, destinationOffset = 1, startIndex = pos, endIndex = 8)
+        return out
     }
 
     internal fun sanitizeRecipient(recipientAddress: String): String {
