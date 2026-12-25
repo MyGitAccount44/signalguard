@@ -8,6 +8,9 @@ import android.os.Looper
 import android.os.PowerManager
 import android.view.ViewGroup
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsOff
 import androidx.compose.ui.test.assertIsOn
@@ -51,6 +54,7 @@ import com.tgspamshield.domain.sms.SmsThreadSummary
 import com.tgspamshield.fakes.FakeIncomingSmsNotifier
 import com.tgspamshield.fakes.FakeSmsStore
 import com.tgspamshield.fakes.FakeTelegramClient
+import com.tgspamshield.PendingSharePayload
 import com.tgspamshield.parseSmsDeepLink
 import com.tgspamshield.parseTelegramDeepLink
 import com.tgspamshield.service.AndroidAllowedMessageNotifier
@@ -75,6 +79,7 @@ import org.robolectric.Robolectric
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.Shadows
 import org.robolectric.annotation.Config
+import java.io.File
 
 @RunWith(RobolectricTestRunner::class)
 @Config(qualifiers = "w411dp-h891dp")
@@ -1009,6 +1014,126 @@ class ShieldAppTest {
             assertNull(fakeSmsNotifier.activeThreadId)
         } finally {
             customContainer.close()
+        }
+    }
+
+    @Test
+    fun shieldAppShowsShareTargetPickerAndNavigatesToTelegramWithPrefilledText() {
+        fakeTelegramClient.chats.add(
+            TelegramChatSummary(
+                chatId = 701L,
+                title = "Alice TG",
+                kind = TelegramChatKind.PRIVATE,
+                peerUserId = 9001L,
+                lastMessageText = "Hey from Telegram",
+                lastMessageEpochMs = 1_735_000_005_000L,
+            ),
+        )
+        fakeSmsStore.threads.add(
+            SmsThreadSummary(
+                threadId = 55L,
+                address = "+15550100",
+                displayName = "Alex Neighbor",
+                snippet = "Ping me later",
+                dateEpochMs = 1_735_000_000_000L,
+                unreadCount = 0,
+            ),
+        )
+        val onboardedSettings = InMemorySettingsRepository(
+            ShieldSettings(onboardingCompleted = true),
+        )
+        val onboardedContainer = createContainerWith(onboardedSettings)
+        var sharePayload by mutableStateOf<PendingSharePayload?>(
+            PendingSharePayload(
+                text = "https://example.com/shared",
+                mimeType = "text/plain",
+            ),
+        )
+        var consumed = 0
+        try {
+            fakeTelegramClient.authStateFlow.value = AuthState.Ready(fakeTelegramClient.currentUser)
+
+            composeRule.setContent {
+                TgSpamShieldTheme {
+                    ShieldApp(
+                        container = onboardedContainer,
+                        pendingSharePayload = sharePayload,
+                        onConsumeSharePayload = {
+                            consumed += 1
+                            sharePayload = null
+                        },
+                    )
+                }
+            }
+
+            composeRule.onNodeWithTag("share_target_picker").assertIsDisplayed()
+            composeRule.onNodeWithText("Share to…").assertIsDisplayed()
+            composeRule.onNodeWithTag("share_target_tg_701").performClick()
+
+            assertEquals(1, consumed)
+            assertEquals(0, composeRule.onAllNodesWithTag("share_target_picker").fetchSemanticsNodes().size)
+            composeRule.onNodeWithTag("btn_tg_chat_back").assertIsDisplayed()
+            composeRule.onNodeWithText("https://example.com/shared").assertIsDisplayed()
+        } finally {
+            onboardedContainer.close()
+        }
+    }
+
+    @Test
+    fun shieldAppShowsShareTargetPickerAndNavigatesToSmsWithStagedMedia() {
+        val tempGif = File.createTempFile("shield_app_share_", ".gif")
+        tempGif.deleteOnExit()
+        tempGif.writeBytes("GIF89a\u0001\u0000\u0001\u0000\u0000\u0000\u0000;".toByteArray())
+
+        fakeSmsStore.threads.add(
+            SmsThreadSummary(
+                threadId = 55L,
+                address = "+15550100",
+                displayName = "Alex Neighbor",
+                snippet = "Ping me later",
+                dateEpochMs = 1_735_000_000_000L,
+                unreadCount = 0,
+            ),
+        )
+        fakeSmsStore.displayNames["+15550100"] = "Alex Neighbor"
+        val onboardedSettings = InMemorySettingsRepository(
+            ShieldSettings(onboardingCompleted = true),
+        )
+        val onboardedContainer = createContainerWith(onboardedSettings)
+        var sharePayload by mutableStateOf<PendingSharePayload?>(
+            PendingSharePayload(
+                text = "Check this GIF",
+                mediaFilePath = tempGif.absolutePath,
+                mimeType = "image/gif",
+            ),
+        )
+        var consumed = 0
+        try {
+            fakeTelegramClient.authStateFlow.value = AuthState.Ready(fakeTelegramClient.currentUser)
+
+            composeRule.setContent {
+                TgSpamShieldTheme {
+                    ShieldApp(
+                        container = onboardedContainer,
+                        pendingSharePayload = sharePayload,
+                        onConsumeSharePayload = {
+                            consumed += 1
+                            sharePayload = null
+                        },
+                    )
+                }
+            }
+
+            composeRule.onNodeWithTag("share_target_picker").assertIsDisplayed()
+            composeRule.onNodeWithTag("share_target_sms_55").performClick()
+
+            assertEquals(1, consumed)
+            assertEquals(0, composeRule.onAllNodesWithTag("share_target_picker").fetchSemanticsNodes().size)
+            composeRule.onNodeWithTag("btn_sms_thread_back").assertIsDisplayed()
+            composeRule.onNodeWithTag("sms_staged_media_preview").assertIsDisplayed()
+            composeRule.onNodeWithText("Check this GIF").assertIsDisplayed()
+        } finally {
+            onboardedContainer.close()
         }
     }
 
