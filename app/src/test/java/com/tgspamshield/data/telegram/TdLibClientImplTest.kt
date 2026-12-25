@@ -5126,4 +5126,58 @@ class TdLibClientImplTest {
 
         collectJob.cancel()
     }
+
+    @Test
+    fun getChatsAndGetChatSummaryPopulateMemberCountForBasicGroupsAndSupergroupsWithSafeFallback() = runTest {
+        val fakeRaw = FakeTdRawClient()
+        val client = createClient(fakeRaw = fakeRaw)
+        bringClientToReady(client = client, fakeRaw = fakeRaw)
+
+        val privateChat = tdChat(id = 301L, type = TdApi.ChatTypePrivate(301L), title = "Alice")
+        val basicGroupChat = tdChat(id = -501L, type = TdApi.ChatTypeBasicGroup(501L), title = "Squad")
+        val supergroupChat = tdChat(id = -100502L, type = TdApi.ChatTypeSupergroup(502L, false), title = "Core Team")
+        val failingGroupChat = tdChat(id = -503L, type = TdApi.ChatTypeBasicGroup(503L), title = "Broken Group")
+
+        fakeRaw.registerHandler<TdApi.GetChats> {
+            TdApi.Chats(4, longArrayOf(301L, -501L, -100502L, -503L))
+        }
+        fakeRaw.registerHandler<TdApi.GetChat> { query ->
+            when (query.chatId) {
+                301L -> privateChat
+                -501L -> basicGroupChat
+                -100502L -> supergroupChat
+                -503L -> failingGroupChat
+                else -> TdApi.Error(404, "Not found")
+            }
+        }
+        fakeRaw.registerHandler<TdApi.GetBasicGroup> { query ->
+            when (query.basicGroupId) {
+                501L -> TdApi.BasicGroup().apply {
+                    id = 501L
+                    memberCount = 4
+                }
+                else -> TdApi.Error(500, "BASIC_GROUP_ERROR")
+            }
+        }
+        fakeRaw.registerHandler<TdApi.GetSupergroup> { query ->
+            when (query.supergroupId) {
+                502L -> TdApi.Supergroup().apply {
+                    id = 502L
+                    memberCount = 42
+                }
+                else -> TdApi.Error(404, "SUPERGROUP_NOT_FOUND")
+            }
+        }
+
+        val summaries = client.getChats(10).associateBy { it.chatId }
+        assertNull(summaries[301L]?.memberCount)
+        assertEquals(4, summaries[-501L]?.memberCount)
+        assertEquals(42, summaries[-100502L]?.memberCount)
+        assertNull(summaries[-503L]?.memberCount)
+
+        assertEquals(4, client.getChatSummary(-501L)?.memberCount)
+        assertEquals(42, client.getChatSummary(-100502L)?.memberCount)
+        assertNull(client.getChatSummary(-503L)?.memberCount)
+        assertNull(client.getChatSummary(301L)?.memberCount)
+    }
 }

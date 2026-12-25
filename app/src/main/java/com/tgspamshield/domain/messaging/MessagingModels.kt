@@ -62,6 +62,7 @@ data class TelegramChatSummary(
     val lastMessageThumbnailPath: String? = null,
     val lastMessageThumbnailFileId: Int? = null,
     val lastMessageIsMedia: Boolean = false,
+    val memberCount: Int? = null,
 )
 
 data class TelegramChatMessage(
@@ -265,5 +266,11 @@ fun isMediaPreviewLabel(
         trimmed == "Contact" ||
         trimmed == "Poll" ||
         trimmed.startsWith("Poll · ")
+}
+
+fun formatGroupMemberCount(memberCount: Int?): String = when {
+    memberCount == 1 -> "1 member"
+    memberCount != null && memberCount > 1 -> "$memberCount members"
+    else -> "Group"
 }
 

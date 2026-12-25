@@ -1,5 +1,7 @@
 package com.tgspamshield.ui.common
 
+import android.provider.Settings
+import androidx.test.core.app.ApplicationProvider
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -33,6 +35,8 @@ import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import java.time.Instant
 import java.time.ZoneId
+import java.util.Locale
+import java.util.TimeZone
 
 @RunWith(RobolectricTestRunner::class)
 class MessagingComponentsTest {
@@ -123,6 +127,48 @@ class MessagingComponentsTest {
             "Nov 5, 2025",
             formatChatDateDivider(previousYearMs, nowMs = nowMs, zoneId = utc),
         )
+    }
+
+    @Test
+    fun formatChatTimeHandles12HourAnd24HourFormatsAndInvalidEpoch() {
+        val utcTz = TimeZone.getTimeZone("UTC")
+        val eveningMs = Instant.parse("2026-12-19T19:43:00Z").toEpochMilli()
+        val morningMs = Instant.parse("2026-12-19T10:03:00Z").toEpochMilli()
+        val midnightMs = Instant.parse("2026-12-19T00:05:00Z").toEpochMilli()
+
+        assertEquals("", formatChatTime(0L, is24Hour = false, locale = Locale.US, timeZone = utcTz))
+        assertEquals("", formatChatTime(-100L, is24Hour = true, locale = Locale.US, timeZone = utcTz))
+
+        assertEquals("7:43 PM", formatChatTime(eveningMs, is24Hour = false, locale = Locale.US, timeZone = utcTz))
+        assertEquals("10:03 AM", formatChatTime(morningMs, is24Hour = false, locale = Locale.US, timeZone = utcTz))
+        assertEquals("12:05 AM", formatChatTime(midnightMs, is24Hour = false, locale = Locale.US, timeZone = utcTz))
+
+        assertEquals("19:43", formatChatTime(eveningMs, is24Hour = true, locale = Locale.US, timeZone = utcTz))
+        assertEquals("10:03", formatChatTime(morningMs, is24Hour = true, locale = Locale.US, timeZone = utcTz))
+        assertEquals("00:05", formatChatTime(midnightMs, is24Hour = true, locale = Locale.US, timeZone = utcTz))
+    }
+
+    @Test
+    fun formatChatTimeWithContextDelegatesToSystem24HourSetting() {
+        val context = ApplicationProvider.getApplicationContext<android.content.Context>()
+        val originalSetting = Settings.System.getString(context.contentResolver, Settings.System.TIME_12_24)
+        val originalTz = TimeZone.getDefault()
+        val originalLocale = Locale.getDefault()
+        try {
+            TimeZone.setDefault(TimeZone.getTimeZone("UTC"))
+            Locale.setDefault(Locale.US)
+            val eveningMs = Instant.parse("2026-12-19T19:43:00Z").toEpochMilli()
+
+            Settings.System.putString(context.contentResolver, Settings.System.TIME_12_24, "12")
+            assertEquals("7:43 PM", formatChatTime(context, eveningMs))
+
+            Settings.System.putString(context.contentResolver, Settings.System.TIME_12_24, "24")
+            assertEquals("19:43", formatChatTime(context, eveningMs))
+        } finally {
+            Settings.System.putString(context.contentResolver, Settings.System.TIME_12_24, originalSetting)
+            TimeZone.setDefault(originalTz)
+            Locale.setDefault(originalLocale)
+        }
     }
 
     @Test

@@ -46,11 +46,13 @@ import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -74,6 +76,7 @@ import com.tgspamshield.domain.model.clampMessageTextSizeSp
 import com.tgspamshield.domain.repository.SettingsRepository
 import com.tgspamshield.ui.common.ChatWallpaperBackground
 import com.tgspamshield.ui.common.MessageDeliveryStatusIcon
+import com.tgspamshield.ui.common.formatChatTime
 import com.tgspamshield.ui.common.modernBubbleShape
 import com.tgspamshield.ui.theme.ChatAppearanceConfig
 import com.tgspamshield.ui.theme.ChatBubbleColors
@@ -82,6 +85,8 @@ import com.tgspamshield.ui.theme.bubbleColorsFor
 import com.tgspamshield.ui.theme.effectiveIncomingGradient
 import com.tgspamshield.ui.theme.effectiveOutgoingGradient
 import com.tgspamshield.ui.theme.isDarkThemeFor
+import java.time.LocalDate
+import java.time.ZoneId
 import kotlin.math.roundToInt
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.launch
@@ -539,6 +544,16 @@ private fun LiveChatPreviewCard(
     textSizeSp: Int,
     cornerRadiusDp: Int,
 ) {
+    val context = LocalContext.current
+    val previewBaseMs = remember {
+        LocalDate.of(2026, 1, 15)
+            .atTime(9, 41)
+            .atZone(ZoneId.systemDefault())
+            .toInstant()
+            .toEpochMilli()
+    }
+    val previewIncomingTime = formatChatTime(context, previewBaseMs)
+    val previewOutgoingTime = formatChatTime(context, previewBaseMs + 60_000L)
     val bodyStyle = MaterialTheme.typography.bodyMedium.copy(
         fontSize = textSizeSp.sp,
         lineHeight = (textSizeSp * 1.32f).sp,
@@ -631,7 +646,7 @@ private fun LiveChatPreviewCard(
                                     color = bubbleColors.incomingContent,
                                 )
                                 Text(
-                                    text = "09:41",
+                                    text = previewIncomingTime,
                                     style = MaterialTheme.typography.labelSmall,
                                     color = bubbleColors.incomingContent.copy(alpha = 0.7f),
                                     modifier = Modifier.align(Alignment.End),
@@ -685,7 +700,7 @@ private fun LiveChatPreviewCard(
                                     horizontalArrangement = Arrangement.spacedBy(4.dp),
                                 ) {
                                     Text(
-                                        text = "09:42",
+                                        text = previewOutgoingTime,
                                         style = MaterialTheme.typography.labelSmall,
                                         color = bubbleColors.outgoingContent.copy(alpha = 0.75f),
                                     )
