@@ -1,6 +1,12 @@
 package com.tgspamshield.ui.sms
 
 import android.Manifest
+import android.content.ContentProvider
+import android.content.ContentValues
+import android.database.Cursor
+import android.graphics.Bitmap
+import android.net.Uri
+import android.os.ParcelFileDescriptor
 import android.provider.Telephony
 import androidx.activity.OnBackPressedDispatcher
 import androidx.activity.compose.BackHandler
@@ -15,6 +21,7 @@ import androidx.compose.ui.test.longClick
 import androidx.compose.ui.test.onAllNodesWithContentDescription
 import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
@@ -34,6 +41,7 @@ import com.tgspamshield.domain.sms.SmsThreadSummary
 import com.tgspamshield.fakes.FakeIncomingSmsNotifier
 import com.tgspamshield.fakes.FakeSmsStore
 import com.tgspamshield.sms.mapSmsDeliveryStatus
+import com.tgspamshield.ui.telegram.LocalBitmapCache
 import com.tgspamshield.ui.theme.TgSpamShieldTheme
 import kotlinx.coroutines.CompletableDeferred
 import org.junit.Assert.assertEquals
@@ -45,6 +53,8 @@ import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.Shadows
 import org.robolectric.annotation.Config
+import org.robolectric.shadows.ShadowContentResolver
+import java.io.File
 
 @RunWith(RobolectricTestRunner::class)
 class SmsScreensTest {
@@ -1586,5 +1596,115 @@ class SmsScreensTest {
         composeRule.onNodeWithTag("btn_close_sms_lightbox").performClick()
         composeRule.waitForIdle()
         assertEquals(0, composeRule.onAllNodesWithTag("sms_media_lightbox").fetchSemanticsNodes().size)
+    }
+
+    @Test
+    @Config(qualifiers = "w411dp-h891dp")
+    fun smsThreadRendersContentUriMmsImageBubbleAndLightboxWithoutFallbackEmoji() {
+        LocalBitmapCache.clear()
+        val tempPng = File.createTempFile("mms_part_42_", ".png")
+        try {
+            val bitmap = Bitmap.createBitmap(64, 48, Bitmap.Config.ARGB_8888)
+            tempPng.outputStream().use { out ->
+                assertTrue(bitmap.compress(Bitmap.CompressFormat.PNG, 100, out))
+            }
+            bitmap.recycle()
+
+            ShadowContentResolver.registerProviderInternal(
+                "mms",
+                object : ContentProvider() {
+                    override fun onCreate(): Boolean = true
+                    override fun query(
+                        uri: Uri,
+                        projection: Array<out String>?,
+                        selection: String?,
+                        selectionArgs: Array<out String>?,
+                        sortOrder: String?,
+                    ): Cursor? = null
+                    override fun getType(uri: Uri): String = "image/png"
+                    override fun insert(uri: Uri, values: ContentValues?): Uri? = null
+                    override fun delete(uri: Uri, selection: String?, selectionArgs: Array<out String>?): Int = 0
+                    override fun update(
+                        uri: Uri,
+                        values: ContentValues?,
+                        selection: String?,
+                        selectionArgs: Array<out String>?,
+                    ): Int = 0
+                    override fun openFile(uri: Uri, mode: String): ParcelFileDescriptor {
+                        return ParcelFileDescriptor.open(tempPng, ParcelFileDescriptor.MODE_READ_ONLY)
+                    }
+                },
+            )
+
+            val fakeStore = FakeSmsStore(
+                initialThreads = listOf(
+                    SmsThreadSummary(
+                        threadId = 42L,
+                        address = "+15550100",
+                        displayName = "Alex Neighbor",
+                        snippet = "[Photo]",
+                        dateEpochMs = 1_735_000_200_000L,
+                        unreadCount = 0,
+                    ),
+                ),
+                initialMessages = mapOf(
+                    42L to listOf(
+                        SmsMessageRecord(
+                            id = 78L,
+                            threadId = 42L,
+                            address = "+15550100",
+                            body = "",
+                            dateEpochMs = 1_735_000_200_000L,
+                            isIncoming = true,
+                            isRead = true,
+                            mediaUri = "content://mms/part/42",
+                            mediaMimeType = "image/png",
+                            isMms = true,
+                        ),
+                    ),
+                ),
+                initialDisplayNames = mapOf("+15550100" to "Alex Neighbor"),
+            )
+            val viewModel = SmsThreadViewModel(
+                smsStore = fakeStore,
+                initialThreadId = 42L,
+                initialAddress = "+15550100",
+            )
+
+            composeRule.setContent {
+                TgSpamShieldTheme {
+                    SmsThreadRoute(
+                        viewModel = viewModel,
+                        onBack = {},
+                    )
+                }
+            }
+
+            composeRule.waitUntil(timeoutMillis = 5_000) {
+                composeRule.onAllNodesWithContentDescription("Photo attachment", useUnmergedTree = true)
+                    .fetchSemanticsNodes().isNotEmpty()
+            }
+            composeRule.onNodeWithContentDescription("Photo attachment", useUnmergedTree = true)
+                .assertIsDisplayed()
+            assertEquals(
+                0,
+                composeRule.onAllNodesWithText("📷", useUnmergedTree = true).fetchSemanticsNodes().size,
+            )
+
+            composeRule.onNodeWithTag("sms_media_bubble_78", useUnmergedTree = true).performClick()
+            composeRule.waitUntil(timeoutMillis = 5_000) {
+                composeRule.onAllNodesWithContentDescription("Photo preview", useUnmergedTree = true)
+                    .fetchSemanticsNodes().isNotEmpty()
+            }
+            composeRule.onNodeWithTag("sms_media_lightbox").assertIsDisplayed()
+            composeRule.onNodeWithTag("sms_lightbox_image", useUnmergedTree = true).assertIsDisplayed()
+            assertEquals(
+                0,
+                composeRule.onAllNodesWithText("📷", useUnmergedTree = true).fetchSemanticsNodes().size,
+            )
+        } finally {
+            LocalBitmapCache.clear()
+            tempPng.delete()
+        }
     }
 }
