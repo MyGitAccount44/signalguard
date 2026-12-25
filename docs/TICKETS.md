@@ -55,6 +55,7 @@
 | M36: SMS/MMS GIF & Photo Messaging (`SignalGuard v1.4.0`, `versionCode = 20`) | `milestone-36-sms-mms-gifs` | Completed | PASS (`494/494` tests, `0` lint errors) | `local/git` |
 | M38: Hotfix v1.4.2 — MMS Thread Inbox Previews/Sorting & MMS Message Deletion (`versionCode = 22`) | `milestone-38-mms-inbox-delete-fix` | Completed | PASS (`508/508` tests, `0` lint errors) | `local/git` |
 | M39: Carrier MMS Delivery — WAP-230-WSP Quoted-String `Content-ID`, Carrier Max MMS Size Check & Async `MmsSentReceiver` Confirmation (`v1.4.2`, `versionCode = 22`) | `milestone-39-carrier-mms-delivery` | Completed | PASS (`516/516` tests, `0` lint errors) | `local/git` |
+| M41: Share & Attach Any File/APK to Telegram (`SignalGuard v1.5.1`, `versionCode = 24`) | `milestone-41-share-any-file` | Completed | PASS (`543/543` tests, `0` lint errors) | `local/git` |
 
 ## Ticket Board
 | ID | GH Issue / PR | Milestone | Tier | Role | Summary | Status |
@@ -194,6 +195,9 @@
 | `T-4001` | `local/git` | M40 | `flash` | `dev_worker` | Pure-Kotlin GIF89a compressor (`GifCompressor`, `GifCompressorTest`) and carrier MMS auto-compression in `AndroidSmsStore` | DONE (Merged `bed27e0` into `milestone-40-share-and-gif-compress`) |
 | `T-4002` | `local/git` | M40 | `flash` | `dev_worker` | Android `ACTION_SEND` share target (`AndroidManifest.xml`, `MainActivity.kt`, `ShareIntentParserTest`), in-app `ShareTargetPickerDialog` (`ShieldApp`, `TelegramChatViewModel`, `SmsThreadViewModel`), & `v1.5.0` (`versionCode = 23`) bump | DONE (Merged `ddcb42f` into `milestone-40-share-and-gif-compress`) |
 | `T-4003` | `local/git` | M40 | `flash` | `qa_worker` | Mandatory QA & Audit: `TICKETS.md` updated, invariant audit (all PASS) & Gradle QA (`535/535` tests, `0` lint errors, `assembleDebug`/`lintDebug` PASS) | DONE |
+| `T-4101` | `local/git` | M41 | `flash` | `dev_worker` | Accept `*/*` `ACTION_SEND` in `AndroidManifest.xml`, preserve sanitized filename/size, add `TelegramClient.sendDocument` (`TdLibClientImpl`), Telegram-only share picker for non-images (`ShareTargetPicker`, `ShieldApp`, `TelegramChatViewModel`), & `v1.5.1` (`versionCode = 24`) bump | DONE (Merged `1e6678e` into `milestone-41-share-any-file`) |
+| `T-4101b` | `local/git` | M41 | `flash` | `dev_worker` | Extract `SharedFileHelper` (`copyUriToShareCacheAsync`), add `Photo / Video` & `File / Document` attach menu with `OpenDocument` launcher in `TelegramChatScreen` (`TelegramChatScreenTest`) | DONE (Committed `5994989` on `milestone-41-share-any-file`) |
+| `T-4102` | `local/git` | M41 | `flash` | `qa_worker` | Mandatory QA & Audit: `TICKETS.md` updated, invariant audit (all PASS) & Gradle QA (`543/543` tests, `0` lint errors, `assembleDebug`/`lintDebug` PASS) | DONE |
 
 ## Bug Tracker (`BUG-*` synced with GitHub Issues)
 | Bug ID | GH Issue | Milestone | Found By | Summary | Status |
