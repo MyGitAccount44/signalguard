@@ -60,3 +60,9 @@ sealed interface SmsFilterDecision {
         val matchedPattern: String? = null,
     ) : SmsFilterDecision
 }
+
+data class MmsSendResult(
+    val success: Boolean,
+    val errorMessage: String? = null,
+)
+

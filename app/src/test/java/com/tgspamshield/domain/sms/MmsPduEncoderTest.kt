@@ -59,10 +59,158 @@ class MmsPduEncoderTest {
         assertEquals(0x92, parsed.mmsVersion)
         assertEquals("+15551234567/TYPE=PLMN", parsed.to)
         assertEquals(0x81, parsed.fromToken)
+        assertTrue(parsed.dateEpochSec > 0L)
+        assertEquals(0x80, parsed.messageClass)
+        assertEquals(0x81, parsed.priority)
         assertEquals(0xB3, parsed.contentTypeShortInt)
         assertEquals("application/smil", parsed.contentTypeParamType)
         assertEquals("<smil>", parsed.contentTypeParamStart)
         assertEquals(2, parsed.parts.size)
+    }
+
+    @Test
+    fun encodeQuotedStringWritesQuotePrefixUtf8AndNullTerminator() {
+        assertArrayEquals(
+            byteArrayOf(0x22, '<'.code.toByte(), 's'.code.toByte(), 'm'.code.toByte(), 'i'.code.toByte(), 'l'.code.toByte(), '>'.code.toByte(), 0x00),
+            MmsPduEncoder.encodeQuotedString("<smil>"),
+        )
+        assertArrayEquals(
+            byteArrayOf(0x22, 0x00),
+            MmsPduEncoder.encodeQuotedString(""),
+        )
+        val utf8Sample = "café"
+        assertArrayEquals(
+            byteArrayOf(0x22) + utf8Sample.toByteArray(Charsets.UTF_8) + byteArrayOf(0x00),
+            MmsPduEncoder.encodeQuotedString(utf8Sample),
+        )
+        val highFirstByte = "\u00E9abc"
+        assertArrayEquals(
+            byteArrayOf(0x22) + highFirstByte.toByteArray(Charsets.UTF_8) + byteArrayOf(0x00),
+            MmsPduEncoder.encodeQuotedString(highFirstByte),
+        )
+    }
+
+    @Test
+    fun encodeLongIntegerHandlesZeroSingleByteEpochAndMultiByteValues() {
+        assertArrayEquals(byteArrayOf(0x01, 0x00), MmsPduEncoder.encodeLongInteger(0L))
+        assertArrayEquals(byteArrayOf(0x01, 0x01), MmsPduEncoder.encodeLongInteger(1L))
+        assertArrayEquals(byteArrayOf(0x01, 0x7F), MmsPduEncoder.encodeLongInteger(127L))
+        assertArrayEquals(byteArrayOf(0x01, 0xFF.toByte()), MmsPduEncoder.encodeLongInteger(255L))
+        assertArrayEquals(byteArrayOf(0x02, 0x01, 0x00), MmsPduEncoder.encodeLongInteger(256L))
+        assertArrayEquals(
+            byteArrayOf(0x04, 0x65, 0x53, 0xF1.toByte(), 0x00),
+            MmsPduEncoder.encodeLongInteger(1_700_000_000L),
+        )
+        assertArrayEquals(
+            byteArrayOf(0x05, 0x01, 0x00, 0x00, 0x00, 0x00),
+            MmsPduEncoder.encodeLongInteger(0x01_00_00_00_00L),
+        )
+        assertArrayEquals(
+            byteArrayOf(
+                0x08,
+                0x01,
+                0x23,
+                0x45,
+                0x67,
+                0x89.toByte(),
+                0xAB.toByte(),
+                0xCD.toByte(),
+                0xEF.toByte(),
+            ),
+            MmsPduEncoder.encodeLongInteger(0x01_23_45_67_89_AB_CD_EFL),
+        )
+        assertArrayEquals(
+            byteArrayOf(
+                0x08,
+                0x7F,
+                0xFF.toByte(),
+                0xFF.toByte(),
+                0xFF.toByte(),
+                0xFF.toByte(),
+                0xFF.toByte(),
+                0xFF.toByte(),
+                0xFF.toByte(),
+            ),
+            MmsPduEncoder.encodeLongInteger(Long.MAX_VALUE),
+        )
+        assertThrows(IllegalArgumentException::class.java) {
+            MmsPduEncoder.encodeLongInteger(-1L)
+        }
+    }
+
+    @Test
+    fun encodeSendReqEncodesDateMessageClassAndPriorityBeforeContentType() {
+        val pdu = MmsPduEncoder.encodeSendReq(
+            recipientAddress = "+15550100",
+            mediaBytes = byteArrayOf(0x01, 0x02),
+            mimeType = "image/png",
+            fileName = "pic.png",
+            caption = "",
+            transactionId = "txn_hdr",
+            dateEpochSec = 1_700_000_000L,
+        )
+
+        val parsed = parsePdu(pdu)
+        assertEquals(1_700_000_000L, parsed.dateEpochSec)
+        assertEquals(0x80, parsed.messageClass)
+        assertEquals(0x81, parsed.priority)
+
+        val expectedHeaderBytes = byteArrayOf(
+            0x85.toByte(), 0x04, 0x65, 0x53, 0xF1.toByte(), 0x00, // Date = 1700000000
+            0x8A.toByte(), 0x80.toByte(), // X-Mms-Message-Class = Personal
+            0x8F.toByte(), 0x81.toByte(), // X-Mms-Priority = Normal
+            0x84.toByte(), // Content-Type follows immediately
+        )
+        assertTrue(containsSubsequence(pdu, expectedHeaderBytes))
+
+        assertThrows(IllegalArgumentException::class.java) {
+            MmsPduEncoder.encodeSendReq(
+                recipientAddress = "+15550100",
+                mediaBytes = byteArrayOf(0x01),
+                mimeType = "image/png",
+                fileName = "pic.png",
+                transactionId = "txn_neg_date",
+                dateEpochSec = -1L,
+            )
+        }
+    }
+
+    @Test
+    fun encodeSendReqUsesQuotedStringContentIdOnSmilMediaAndTextParts() {
+        val pdu = MmsPduEncoder.encodeSendReq(
+            recipientAddress = "+15550123",
+            mediaBytes = byteArrayOf(0x47, 0x49, 0x46),
+            mimeType = "image/gif",
+            fileName = "photo.gif",
+            caption = "hello",
+            transactionId = "txn_cid",
+            dateEpochSec = 1_700_000_000L,
+        )
+
+        val parsed = parsePdu(pdu)
+        assertEquals(3, parsed.parts.size)
+        assertEquals("<smil>", parsed.parts[0].contentId)
+        assertEquals("<photo.gif>", parsed.parts[1].contentId)
+        assertEquals("<text_0.txt>", parsed.parts[2].contentId)
+
+        assertTrue(
+            containsSubsequence(
+                pdu,
+                byteArrayOf(0xC0.toByte(), 0x22) + "<smil>".toByteArray(Charsets.UTF_8) + byteArrayOf(0x00),
+            ),
+        )
+        assertTrue(
+            containsSubsequence(
+                pdu,
+                byteArrayOf(0xC0.toByte(), 0x22) + "<photo.gif>".toByteArray(Charsets.UTF_8) + byteArrayOf(0x00),
+            ),
+        )
+        assertTrue(
+            containsSubsequence(
+                pdu,
+                byteArrayOf(0xC0.toByte(), 0x22) + "<text_0.txt>".toByteArray(Charsets.UTF_8) + byteArrayOf(0x00),
+            ),
+        )
     }
 
     @Test
@@ -173,12 +321,26 @@ class MmsPduEncoderTest {
         val data: ByteArray = ByteArray(0),
     )
 
+    private fun containsSubsequence(haystack: ByteArray, needle: ByteArray): Boolean {
+        if (needle.isEmpty()) return true
+        outer@ for (i in 0..(haystack.size - needle.size)) {
+            for (j in needle.indices) {
+                if (haystack[i + j] != needle[j]) continue@outer
+            }
+            return true
+        }
+        return false
+    }
+
     private data class ParsedSendReq(
         val messageType: Int,
         val transactionId: String,
         val mmsVersion: Int,
         val to: String,
         val fromToken: Int,
+        val dateEpochSec: Long,
+        val messageClass: Int,
+        val priority: Int,
         val contentTypeShortInt: Int,
         val contentTypeParamType: String,
         val contentTypeParamStart: String,
@@ -195,6 +357,23 @@ class MmsPduEncoderTest {
             val s = String(pdu, start, idx - start, Charsets.UTF_8)
             idx++ // consume 0x00
             return s
+        }
+        fun readQuotedString(): String {
+            assertEquals(0x22, nextU8())
+            val start = idx
+            while ((pdu[idx].toInt() and 0xFF) != 0) idx++
+            val s = String(pdu, start, idx - start, Charsets.UTF_8)
+            idx++ // consume 0x00
+            return s
+        }
+        fun readLongInteger(): Long {
+            val len = nextU8()
+            assertTrue("long-integer length must be 1..8, was $len", len in 1..8)
+            var value = 0L
+            repeat(len) {
+                value = (value shl 8) or nextU8().toLong()
+            }
+            return value
         }
         fun readUintVar(): Int {
             var value = 0
@@ -229,6 +408,18 @@ class MmsPduEncoderTest {
         assertEquals(0x89, nextU8())
         assertEquals(0x01, nextU8())
         val fromToken = nextU8()
+
+        // Date
+        assertEquals(0x85, nextU8())
+        val dateEpochSec = readLongInteger()
+
+        // X-Mms-Message-Class
+        assertEquals(0x8A, nextU8())
+        val messageClass = nextU8()
+
+        // X-Mms-Priority
+        assertEquals(0x8F, nextU8())
+        val priority = nextU8()
 
         // Content-Type
         assertEquals(0x84, nextU8())
@@ -280,7 +471,7 @@ class MmsPduEncoderTest {
             var contentLocation: String? = null
             while (idx < headersEnd) {
                 when (val h = nextU8()) {
-                    0xC0 -> contentId = readCString()
+                    0xC0 -> contentId = readQuotedString()
                     0x8E -> contentLocation = readCString()
                     else -> throw AssertionError("Unexpected part header: 0x${h.toString(16)}")
                 }
@@ -307,6 +498,9 @@ class MmsPduEncoderTest {
             mmsVersion = version,
             to = to,
             fromToken = fromToken,
+            dateEpochSec = dateEpochSec,
+            messageClass = messageClass,
+            priority = priority,
             contentTypeShortInt = ctShortInt,
             contentTypeParamType = paramType,
             contentTypeParamStart = paramStart,

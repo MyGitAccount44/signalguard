@@ -223,17 +223,17 @@ class SmsThreadViewModel(
         viewModelScope.launch {
             try {
                 if (!stagedPath.isNullOrBlank()) {
-                    val sent = smsStore.sendMms(
+                    val result = smsStore.sendMmsWithResult(
                         address = address,
                         mediaPath = stagedPath,
                         mimeType = stagedMime ?: "image/jpeg",
                         caption = body,
                     )
-                    if (!sent) {
+                    if (!result.success) {
                         _uiState.update {
                             it.copy(
                                 isSending = false,
-                                errorMessage = "Failed to send MMS. Check signal and MMS permissions.",
+                                errorMessage = result.errorMessage ?: "Failed to send MMS.",
                             )
                         }
                         return@launch
