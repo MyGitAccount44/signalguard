@@ -16,6 +16,8 @@ import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.click
 import androidx.compose.ui.test.doubleClick
+import androidx.compose.ui.test.hasAnyAncestor
+import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.longClick
 import androidx.compose.ui.test.onAllNodesWithContentDescription
@@ -48,6 +50,7 @@ import com.tgspamshield.domain.model.AppColorTheme
 import com.tgspamshield.domain.model.ShieldSettings
 import com.tgspamshield.domain.model.TelegramInlineResult
 import com.tgspamshield.domain.model.TelegramMentionSuggestion
+import com.tgspamshield.domain.model.ThemeMode
 import com.tgspamshield.domain.model.UserProfile
 import com.tgspamshield.domain.notifier.AllowedMessageNotification
 import com.tgspamshield.domain.notifier.AllowedMessageNotifier
@@ -5933,5 +5936,207 @@ class TelegramChatScreenTest {
             ),
             afterRefresh.replyPreview,
         )
+    }
+
+    @Test
+    fun groupChatRendersSenderNameInsideIncomingBubbleAndAboveFramelessWhileHidingGroupedAndOutgoing() {
+        val chatId = -100301L
+        val uiState = TelegramChatUiState(
+            chatId = chatId,
+            title = "Design Review",
+            kind = TelegramChatKind.SUPERGROUP,
+            peerUserId = null,
+            messages = listOf(
+                TelegramChatMessage(
+                    id = 1L,
+                    chatId = chatId,
+                    senderName = "Bob Builder",
+                    senderUserId = 8002L,
+                    text = "First reply",
+                    timestampEpochMs = 1_735_000_100_000L,
+                    isOutgoing = false,
+                    replyToMessageId = 99L,
+                    replyPreview = TelegramReplyPreview(
+                        messageId = 99L,
+                        senderName = "Alice TG",
+                        snippet = "Initial question",
+                    ),
+                ),
+                TelegramChatMessage(
+                    id = 2L,
+                    chatId = chatId,
+                    senderName = "Bob Builder",
+                    senderUserId = 8002L,
+                    text = "Follow-up from Bob",
+                    timestampEpochMs = 1_735_000_110_000L,
+                    isOutgoing = false,
+                ),
+                TelegramChatMessage(
+                    id = 3L,
+                    chatId = chatId,
+                    senderName = "Me",
+                    senderUserId = 1001L,
+                    text = "My outgoing message",
+                    timestampEpochMs = 1_735_000_120_000L,
+                    isOutgoing = true,
+                ),
+                TelegramChatMessage(
+                    id = 4L,
+                    chatId = chatId,
+                    senderName = "Carol Ops",
+                    senderUserId = 8003L,
+                    text = "🔥",
+                    timestampEpochMs = 1_735_000_130_000L,
+                    isOutgoing = false,
+                    isLargeEmoji = true,
+                ),
+                TelegramChatMessage(
+                    id = 5L,
+                    chatId = chatId,
+                    senderName = "Alice TG",
+                    senderUserId = 9001L,
+                    text = "Hello everyone",
+                    timestampEpochMs = 1_735_000_140_000L,
+                    isOutgoing = false,
+                ),
+            ),
+        )
+
+        composeRule.setContent {
+            TgSpamShieldTheme(themeMode = ThemeMode.DARK) {
+                TelegramChatContent(
+                    uiState = uiState,
+                    onBack = {},
+                    onOpenInTelegram = {},
+                    onDraftChange = {},
+                    onSend = {},
+                    onDismissError = {},
+                )
+            }
+        }
+
+        // Non-grouped incoming bubble renders sender name inside ChatBubbleBox above reply quote and body
+        composeRule.onNode(
+            hasTestTag("sender_name_1") and hasAnyAncestor(hasTestTag("tg_bubble_1")),
+            useUnmergedTree = true,
+        ).assertIsDisplayed()
+        val sender1Bounds = composeRule
+            .onNodeWithTag("sender_name_1", useUnmergedTree = true)
+            .fetchSemanticsNode()
+            .boundsInRoot
+        val bubble1Bounds = composeRule
+            .onNodeWithTag("tg_bubble_1", useUnmergedTree = true)
+            .fetchSemanticsNode()
+            .boundsInRoot
+        val reply1Bounds = composeRule
+            .onNodeWithTag("reply_preview_1", useUnmergedTree = true)
+            .fetchSemanticsNode()
+            .boundsInRoot
+        val body1Bounds = composeRule
+            .onNodeWithText("First reply", useUnmergedTree = true)
+            .fetchSemanticsNode()
+            .boundsInRoot
+
+        assertTrue(sender1Bounds.top >= bubble1Bounds.top)
+        assertTrue(sender1Bounds.bottom <= bubble1Bounds.bottom)
+        assertTrue(sender1Bounds.left >= bubble1Bounds.left)
+        assertTrue(sender1Bounds.right <= bubble1Bounds.right)
+        assertTrue(sender1Bounds.bottom <= reply1Bounds.top)
+        assertTrue(reply1Bounds.bottom <= body1Bounds.top)
+
+        // Grouped follow-up from the same sender and outgoing message do not render sender names
+        composeRule.onAllNodesWithTag("sender_name_2", useUnmergedTree = true).assertCountEquals(0)
+        composeRule.onAllNodesWithTag("sender_name_3", useUnmergedTree = true).assertCountEquals(0)
+
+        // Frameless emoji keeps sender name cleanly above the frameless media
+        composeRule.onNodeWithTag("sender_name_4", useUnmergedTree = true).assertIsDisplayed()
+        assertEquals(
+            0,
+            composeRule.onAllNodes(
+                hasTestTag("sender_name_4") and hasAnyAncestor(hasTestTag("frameless_bubble_4")),
+                useUnmergedTree = true,
+            ).fetchSemanticsNodes().size,
+        )
+        val sender4Bounds = composeRule
+            .onNodeWithTag("sender_name_4", useUnmergedTree = true)
+            .fetchSemanticsNode()
+            .boundsInRoot
+        val frameless4Bounds = composeRule
+            .onNodeWithTag("frameless_bubble_4", useUnmergedTree = true)
+            .fetchSemanticsNode()
+            .boundsInRoot
+        assertTrue(sender4Bounds.bottom <= frameless4Bounds.top)
+
+        // Subsequent distinct incoming sender renders sender name inside its bubble above body
+        composeRule.onNode(
+            hasTestTag("sender_name_5") and hasAnyAncestor(hasTestTag("tg_bubble_5")),
+            useUnmergedTree = true,
+        ).assertIsDisplayed()
+        val sender5Bounds = composeRule
+            .onNodeWithTag("sender_name_5", useUnmergedTree = true)
+            .fetchSemanticsNode()
+            .boundsInRoot
+        val bubble5Bounds = composeRule
+            .onNodeWithTag("tg_bubble_5", useUnmergedTree = true)
+            .fetchSemanticsNode()
+            .boundsInRoot
+        val body5Bounds = composeRule
+            .onNodeWithText("Hello everyone", useUnmergedTree = true)
+            .fetchSemanticsNode()
+            .boundsInRoot
+        assertTrue(sender5Bounds.top >= bubble5Bounds.top)
+        assertTrue(sender5Bounds.bottom <= body5Bounds.top)
+    }
+
+    @Test
+    fun groupChatRendersInBubbleSenderNameAndQuotedReplyInLightTheme() {
+        val chatId = -100302L
+        val uiState = TelegramChatUiState(
+            chatId = chatId,
+            title = "Light Mode Group",
+            kind = TelegramChatKind.BASIC_GROUP,
+            peerUserId = null,
+            messages = listOf(
+                TelegramChatMessage(
+                    id = 10L,
+                    chatId = chatId,
+                    senderName = "Dana QA",
+                    senderUserId = 8010L,
+                    text = "Looks good in light mode",
+                    timestampEpochMs = 1_735_000_200_000L,
+                    isOutgoing = false,
+                    replyToMessageId = 9L,
+                    replyPreview = TelegramReplyPreview(
+                        messageId = 9L,
+                        senderName = "Eve Dev",
+                        snippet = "Check contrast",
+                    ),
+                ),
+            ),
+        )
+
+        composeRule.setContent {
+            TgSpamShieldTheme(
+                colorTheme = AppColorTheme.DAYLIGHT_BLUE,
+                themeMode = ThemeMode.LIGHT,
+            ) {
+                TelegramChatContent(
+                    uiState = uiState,
+                    onBack = {},
+                    onOpenInTelegram = {},
+                    onDraftChange = {},
+                    onSend = {},
+                    onDismissError = {},
+                )
+            }
+        }
+
+        composeRule.onNode(
+            hasTestTag("sender_name_10") and hasAnyAncestor(hasTestTag("tg_bubble_10")),
+            useUnmergedTree = true,
+        ).assertIsDisplayed()
+        composeRule.onNodeWithTag("reply_preview_10", useUnmergedTree = true).assertIsDisplayed()
+        composeRule.onNodeWithText("Eve Dev", useUnmergedTree = true).assertIsDisplayed()
+        composeRule.onNodeWithText("Looks good in light mode", useUnmergedTree = true).assertIsDisplayed()
     }
 }
