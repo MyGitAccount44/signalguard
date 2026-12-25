@@ -1,5 +1,11 @@
 package com.tgspamshield.ui.common
 
+import android.content.ContentProvider
+import android.content.ContentValues
+import android.database.Cursor
+import android.graphics.Bitmap
+import android.net.Uri
+import android.os.ParcelFileDescriptor
 import android.view.TextureView
 import android.view.View
 import android.view.ViewGroup
@@ -12,10 +18,13 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onAllNodesWithContentDescription
 import androidx.compose.ui.test.onAllNodesWithTag
+import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.unit.dp
+import com.tgspamshield.ui.telegram.LocalBitmapCache
 import com.tgspamshield.ui.theme.TgSpamShieldTheme
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
@@ -26,6 +35,7 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
+import org.robolectric.shadows.ShadowContentResolver
 import java.io.File
 
 @RunWith(RobolectricTestRunner::class)
@@ -175,6 +185,65 @@ class GifPlayerTest {
             )
         } finally {
             mp4File.delete()
+        }
+    }
+
+    @Test
+    fun animatedGifImageLoadsContentUriViaStaticBitmapFallback() {
+        LocalBitmapCache.clear()
+        val tempPng = File.createTempFile("mms_gif_fallback_", ".png")
+        try {
+            val bitmap = Bitmap.createBitmap(48, 48, Bitmap.Config.ARGB_8888)
+            tempPng.outputStream().use { out ->
+                assertTrue(bitmap.compress(Bitmap.CompressFormat.PNG, 100, out))
+            }
+            bitmap.recycle()
+
+            ShadowContentResolver.registerProviderInternal(
+                "mms",
+                object : ContentProvider() {
+                    override fun onCreate(): Boolean = true
+                    override fun query(
+                        uri: Uri,
+                        projection: Array<out String>?,
+                        selection: String?,
+                        selectionArgs: Array<out String>?,
+                        sortOrder: String?,
+                    ): Cursor? = null
+                    override fun getType(uri: Uri): String = "image/png"
+                    override fun insert(uri: Uri, values: ContentValues?): Uri? = null
+                    override fun delete(uri: Uri, selection: String?, selectionArgs: Array<out String>?): Int = 0
+                    override fun update(
+                        uri: Uri,
+                        values: ContentValues?,
+                        selection: String?,
+                        selectionArgs: Array<out String>?,
+                    ): Int = 0
+                    override fun openFile(uri: Uri, mode: String): ParcelFileDescriptor {
+                        return ParcelFileDescriptor.open(tempPng, ParcelFileDescriptor.MODE_READ_ONLY)
+                    }
+                },
+            )
+
+            composeRule.setContent {
+                TgSpamShieldTheme {
+                    AnimatedGifImage(
+                        source = "content://mms/part/43",
+                        contentDescription = "GIF attachment",
+                        modifier = Modifier.size(120.dp),
+                    )
+                }
+            }
+
+            composeRule.waitUntil(timeoutMillis = 5_000) {
+                composeRule.onAllNodesWithContentDescription("GIF attachment")
+                    .fetchSemanticsNodes().isNotEmpty()
+            }
+            composeRule.onNodeWithContentDescription("GIF attachment").assertIsDisplayed()
+            assertNotNull(LocalBitmapCache.getCached("content://mms/part/43", 512))
+        } finally {
+            LocalBitmapCache.clear()
+            tempPng.delete()
         }
     }
 

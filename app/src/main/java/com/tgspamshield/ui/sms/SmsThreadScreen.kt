@@ -84,7 +84,6 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
-import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
@@ -125,6 +124,7 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import java.io.ByteArrayInputStream
 import java.io.File
 import java.time.Instant
 import java.time.ZoneId
@@ -1087,17 +1087,13 @@ private fun SmsStaticImage(
     val context = LocalContext.current
     var bitmap by remember(source, maxDimensionPx) {
         mutableStateOf<ImageBitmap?>(
-            if (source.isNotBlank() && !source.startsWith("content://") && !source.startsWith("file://")) {
-                LocalBitmapCache.getCached(source, maxDimensionPx)
-            } else {
-                null
-            },
+            LocalBitmapCache.getCached(source, maxDimensionPx),
         )
     }
 
     LaunchedEffect(source, maxDimensionPx) {
         if (source.isNotBlank() && bitmap == null) {
-            bitmap = loadSmsBitmap(
+            bitmap = LocalBitmapCache.loadDownsampledBitmapFromSource(
                 context = context,
                 source = source,
                 maxDimensionPx = maxDimensionPx,
@@ -1194,7 +1190,13 @@ private suspend fun resolveSmsMediaDimensions(
             }
             if (source.startsWith("content://") || source.startsWith("file://")) {
                 context.contentResolver.openInputStream(Uri.parse(source))?.use { stream ->
-                    BitmapFactory.decodeStream(stream, null, bounds)
+                    try {
+                        BitmapFactory.decodeStream(stream, null, bounds)
+                    } finally {
+                        if (stream is ByteArrayInputStream) {
+                            stream.reset()
+                        }
+                    }
                 }
             } else {
                 val file = File(source)
@@ -1206,50 +1208,6 @@ private suspend fun resolveSmsMediaDimensions(
                 bounds.outWidth to bounds.outHeight
             } else {
                 null
-            }
-        } catch (ce: CancellationException) {
-            throw ce
-        } catch (_: Throwable) {
-            null
-        }
-    }
-}
-
-private suspend fun loadSmsBitmap(
-    context: Context,
-    source: String,
-    maxDimensionPx: Int,
-): ImageBitmap? {
-    if (source.isBlank() || maxDimensionPx <= 0) return null
-    if (!source.startsWith("content://") && !source.startsWith("file://")) {
-        return LocalBitmapCache.loadDownsampledBitmap(source, maxDimensionPx = maxDimensionPx)
-    }
-    return withContext(Dispatchers.IO) {
-        try {
-            val uri = Uri.parse(source)
-            val bounds = BitmapFactory.Options().apply {
-                inJustDecodeBounds = true
-            }
-            context.contentResolver.openInputStream(uri)?.use { stream ->
-                BitmapFactory.decodeStream(stream, null, bounds)
-            } ?: return@withContext null
-
-            val outWidth = bounds.outWidth
-            val outHeight = bounds.outHeight
-            if (outWidth <= 0 || outHeight <= 0) {
-                return@withContext null
-            }
-
-            var sampleSize = 1
-            while (outWidth / sampleSize > maxDimensionPx || outHeight / sampleSize > maxDimensionPx) {
-                sampleSize *= 2
-            }
-
-            val decodeOptions = BitmapFactory.Options().apply {
-                inSampleSize = sampleSize
-            }
-            context.contentResolver.openInputStream(uri)?.use { stream ->
-                BitmapFactory.decodeStream(stream, null, decodeOptions)?.asImageBitmap()
             }
         } catch (ce: CancellationException) {
             throw ce

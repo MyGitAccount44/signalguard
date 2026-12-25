@@ -1,7 +1,6 @@
 package com.tgspamshield.ui.common
 
 import android.content.Context
-import android.graphics.BitmapFactory
 import android.graphics.ImageDecoder
 import android.graphics.Matrix
 import android.graphics.Outline
@@ -55,7 +54,6 @@ import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.SolidColor
-import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.graphics.vector.path
 import androidx.compose.ui.layout.ContentScale
@@ -84,11 +82,7 @@ fun AnimatedGifImage(
     var animatedDrawable by remember(source) { mutableStateOf<Drawable?>(null) }
     var fallbackBitmap by remember(source) {
         mutableStateOf<ImageBitmap?>(
-            if (source.isNotBlank() && !source.startsWith("content://") && !source.startsWith("file://")) {
-                LocalBitmapCache.getCached(source, 512)
-            } else {
-                null
-            },
+            LocalBitmapCache.getCached(source, 512),
         )
     }
 
@@ -101,7 +95,7 @@ fun AnimatedGifImage(
 
         val decodedDrawable: Drawable? = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
             withContext(Dispatchers.IO) {
-                runCatching {
+                try {
                     val imageSource = when {
                         source.startsWith("content://") || source.startsWith("file://") -> {
                             ImageDecoder.createSource(context.contentResolver, Uri.parse(source))
@@ -116,7 +110,11 @@ fun AnimatedGifImage(
                         }
                     }
                     imageSource?.let { ImageDecoder.decodeDrawable(it) }
-                }.getOrNull()
+                } catch (ce: CancellationException) {
+                    throw ce
+                } catch (_: Throwable) {
+                    null
+                }
             }
         } else {
             null
@@ -127,7 +125,7 @@ fun AnimatedGifImage(
         } else {
             animatedDrawable = null
             if (fallbackBitmap == null) {
-                fallbackBitmap = loadStaticSourceBitmap(
+                fallbackBitmap = LocalBitmapCache.loadDownsampledBitmapFromSource(
                     context = context,
                     source = source,
                     maxDimensionPx = 512,
@@ -191,50 +189,6 @@ fun AnimatedGifImage(
             Box(
                 modifier = modifier.background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f)),
             )
-        }
-    }
-}
-
-private suspend fun loadStaticSourceBitmap(
-    context: Context,
-    source: String,
-    maxDimensionPx: Int = 512,
-): ImageBitmap? {
-    if (source.isBlank() || maxDimensionPx <= 0) return null
-    if (!source.startsWith("content://") && !source.startsWith("file://")) {
-        return LocalBitmapCache.loadDownsampledBitmap(source, maxDimensionPx = maxDimensionPx)
-    }
-    return withContext(Dispatchers.IO) {
-        try {
-            val uri = Uri.parse(source)
-            val bounds = BitmapFactory.Options().apply {
-                inJustDecodeBounds = true
-            }
-            context.contentResolver.openInputStream(uri)?.use { stream ->
-                BitmapFactory.decodeStream(stream, null, bounds)
-            } ?: return@withContext null
-
-            val outWidth = bounds.outWidth
-            val outHeight = bounds.outHeight
-            if (outWidth <= 0 || outHeight <= 0) {
-                return@withContext null
-            }
-
-            var sampleSize = 1
-            while (outWidth / sampleSize > maxDimensionPx || outHeight / sampleSize > maxDimensionPx) {
-                sampleSize *= 2
-            }
-
-            val decodeOptions = BitmapFactory.Options().apply {
-                inSampleSize = sampleSize
-            }
-            context.contentResolver.openInputStream(uri)?.use { stream ->
-                BitmapFactory.decodeStream(stream, null, decodeOptions)?.asImageBitmap()
-            }
-        } catch (ce: CancellationException) {
-            throw ce
-        } catch (_: Throwable) {
-            null
         }
     }
 }
