@@ -56,6 +56,7 @@ import com.tgspamshield.ui.auth.AuthOnboardingRoute
 import com.tgspamshield.ui.auth.AuthViewModel
 import com.tgspamshield.ui.common.ShareTarget
 import com.tgspamshield.ui.common.ShareTargetPickerDialog
+import com.tgspamshield.ui.common.isImageMimeType
 import com.tgspamshield.ui.dashboard.DashboardRoute
 import com.tgspamshield.ui.dashboard.DashboardViewModel
 import com.tgspamshield.ui.inbox.UnifiedInboxRoute
@@ -110,7 +111,7 @@ private const val APPEARANCE_ROUTE = "appearance"
 private const val SMS_THREAD_ROUTE_PATTERN =
     "sms_thread/{threadId}?address={address}&draft={draft}&mediaPath={mediaPath}&mediaMimeType={mediaMimeType}&shareNonce={shareNonce}"
 private const val TELEGRAM_CHAT_ROUTE_PATTERN =
-    "telegram_chat/{chatId}?title={title}&kind={kind}&peerUserId={peerUserId}&draft={draft}&mediaPath={mediaPath}&shareNonce={shareNonce}"
+    "telegram_chat/{chatId}?title={title}&kind={kind}&peerUserId={peerUserId}&draft={draft}&mediaPath={mediaPath}&mediaMimeType={mediaMimeType}&shareNonce={shareNonce}"
 
 internal fun smsThreadRoute(
     threadId: Long,
@@ -132,6 +133,7 @@ internal fun telegramChatRoute(
     peerUserId: Long? = null,
     draft: String = "",
     mediaPath: String = "",
+    mediaMimeType: String = "",
     shareNonce: Long = 0L,
 ): String {
     val encodedTitle = Uri.encode(title)
@@ -141,6 +143,7 @@ internal fun telegramChatRoute(
         "&peerUserId=$peerIdArg" +
         "&draft=${Uri.encode(draft)}" +
         "&mediaPath=${Uri.encode(mediaPath)}" +
+        "&mediaMimeType=${Uri.encode(mediaMimeType)}" +
         "&shareNonce=$shareNonce"
 }
 
@@ -506,6 +509,10 @@ private fun MainShell(
                         type = NavType.StringType
                         defaultValue = ""
                     },
+                    navArgument("mediaMimeType") {
+                        type = NavType.StringType
+                        defaultValue = ""
+                    },
                     navArgument("shareNonce") {
                         type = NavType.LongType
                         defaultValue = 0L
@@ -522,7 +529,9 @@ private fun MainShell(
                     ?.takeIf { it > 0L }
                 val draft = backStackEntry.arguments?.getString("draft").orEmpty()
                 val mediaPath = backStackEntry.arguments?.getString("mediaPath").orEmpty()
+                val mediaMimeType = backStackEntry.arguments?.getString("mediaMimeType").orEmpty()
                 val shareNonce = backStackEntry.arguments?.getLong("shareNonce") ?: 0L
+                val isSharedDocument = mediaPath.isNotBlank() && !isImageMimeType(mediaMimeType)
                 val telegramChatViewModel: TelegramChatViewModel = viewModel(
                     key = "tg_chat_${chatId}_${backStackEntry.id}",
                     factory = TelegramChatViewModel.factory(
@@ -533,16 +542,17 @@ private fun MainShell(
                         peerUserId = peerUserId,
                         settingsRepository = container.settingsRepository,
                         allowedMessageNotifier = container.allowedMessageNotifier,
-                        initialDraft = draft,
-                        initialPhotoPath = mediaPath.ifBlank { null },
-                        initialShareNonce = shareNonce,
+                        initialDraft = if (isSharedDocument) "" else draft,
+                        initialPhotoPath = if (isSharedDocument) null else mediaPath.ifBlank { null },
+                        initialShareNonce = if (isSharedDocument) 0L else shareNonce,
                     ),
                 )
                 LaunchedEffect(shareNonce) {
                     if (shareNonce > 0L) {
-                        telegramChatViewModel.stageSharedContent(
-                            text = draft.takeIf { it.isNotBlank() },
-                            mediaFilePath = mediaPath.takeIf { it.isNotBlank() },
+                        telegramChatViewModel.applySharedMedia(
+                            filePath = mediaPath.takeIf { it.isNotBlank() },
+                            mimeType = mediaMimeType.takeIf { it.isNotBlank() },
+                            caption = draft.takeIf { it.isNotBlank() },
                             shareNonce = shareNonce,
                         )
                     }
@@ -800,6 +810,7 @@ private fun MainShell(
                         peerUserId = selectedChat?.peerUserId,
                         draft = pendingSharePayload.text.orEmpty(),
                         mediaPath = pendingSharePayload.mediaFilePath.orEmpty(),
+                        mediaMimeType = pendingSharePayload.mimeType.orEmpty(),
                         shareNonce = nonce,
                     ),
                 ) {

@@ -1,5 +1,11 @@
 package com.tgspamshield.ui.telegram
 
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.PathFillType
+import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.graphics.vector.path
+import androidx.compose.ui.unit.dp
 import java.util.Locale
 
 fun formatFileSize(bytes: Long): String {
@@ -86,3 +92,53 @@ private val MIME_TO_EXTENSION = mapOf(
     "audio/mpeg" to "MP3",
     "audio/ogg" to "OGG",
 )
+
+internal val DocumentDescriptionIcon: ImageVector by lazy {
+    ImageVector.Builder(
+        name = "DocumentDescription",
+        defaultWidth = 24.dp,
+        defaultHeight = 24.dp,
+        viewportWidth = 24f,
+        viewportHeight = 24f,
+    ).apply {
+        path(
+            fill = SolidColor(Color.Black),
+            pathFillType = PathFillType.EvenOdd,
+        ) {
+            moveTo(14.17f, 2.0f)
+            horizontalLineTo(6.0f)
+            curveToRelative(-1.1f, 0.0f, -2.0f, 0.9f, -2.0f, 2.0f)
+            verticalLineToRelative(16.0f)
+            curveToRelative(0.0f, 1.1f, 0.9f, 2.0f, 2.0f, 2.0f)
+            horizontalLineToRelative(12.0f)
+            curveToRelative(1.1f, 0.0f, 2.0f, -0.9f, 2.0f, -2.0f)
+            verticalLineTo(7.83f)
+            curveToRelative(0.0f, -0.53f, -0.21f, -1.04f, -0.59f, -1.41f)
+            lineToRelative(-3.83f, -3.83f)
+            curveTo(15.21f, 2.21f, 14.7f, 2.0f, 14.17f, 2.0f)
+            close()
+            moveTo(9.0f, 16.0f)
+            horizontalLineToRelative(6.0f)
+            curveToRelative(0.55f, 0.0f, 1.0f, 0.45f, 1.0f, 1.0f)
+            reflectiveCurveToRelative(-0.45f, 1.0f, -1.0f, 1.0f)
+            horizontalLineTo(9.0f)
+            curveToRelative(-0.55f, 0.0f, -1.0f, -0.45f, -1.0f, -1.0f)
+            reflectiveCurveToRelative(0.45f, -1.0f, 1.0f, -1.0f)
+            close()
+            moveTo(9.0f, 12.0f)
+            horizontalLineToRelative(6.0f)
+            curveToRelative(0.55f, 0.0f, 1.0f, 0.45f, 1.0f, 1.0f)
+            reflectiveCurveToRelative(-0.45f, 1.0f, -1.0f, 1.0f)
+            horizontalLineTo(9.0f)
+            curveToRelative(-0.55f, 0.0f, -1.0f, -0.45f, -1.0f, -1.0f)
+            reflectiveCurveToRelative(0.45f, -1.0f, 1.0f, -1.0f)
+            close()
+            moveTo(13.0f, 8.0f)
+            verticalLineTo(3.5f)
+            lineTo(18.5f, 9.0f)
+            horizontalLineTo(14.0f)
+            curveToRelative(-0.55f, 0.0f, -1.0f, -0.45f, -1.0f, -1.0f)
+            close()
+        }
+    }.build()
+}

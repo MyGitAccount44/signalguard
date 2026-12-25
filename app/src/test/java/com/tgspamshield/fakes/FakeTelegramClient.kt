@@ -69,6 +69,13 @@ class FakeTelegramClient(
         val replyToMessageId: Long?,
     )
 
+    data class SentDocumentRecord(
+        val chatId: Long,
+        val filePath: String,
+        val caption: String,
+        val replyToMessageId: Long,
+    )
+
     data class ToggledReactionRecord(
         val chatId: Long,
         val messageId: Long,
@@ -100,6 +107,8 @@ class FakeTelegramClient(
     val sentMessages: MutableList<Pair<Long, String>> = mutableListOf()
     val sentReplies: MutableList<Triple<Long, String, Long?>> = mutableListOf()
     val sentPhotos: MutableList<SentPhotoRecord> = mutableListOf()
+    val sentDocuments: MutableList<SentDocumentRecord> = mutableListOf()
+    var sendDocumentSuccess: Boolean = true
     val downloadedFileIds: MutableList<Int> = mutableListOf()
     val downloadableFiles: MutableMap<Int, String> = mutableMapOf()
     val toggledReactions: MutableList<ToggledReactionRecord> = mutableListOf()
@@ -459,6 +468,64 @@ class FakeTelegramClient(
         chatMessages.add(message)
         chatUpdatesFlow.tryEmit(chatId)
         return message
+    }
+
+    override suspend fun sendDocument(
+        chatId: Long,
+        filePath: String,
+        caption: String,
+        replyToMessageId: Long,
+    ): Boolean {
+        record("sendDocument", chatId)
+        if (!sendDocumentSuccess) return false
+        sentDocuments.add(
+            SentDocumentRecord(
+                chatId = chatId,
+                filePath = filePath,
+                caption = caption,
+                replyToMessageId = replyToMessageId,
+            ),
+        )
+        val chatMessages = messagesByChat.getOrPut(chatId) { mutableListOf() }
+        val nextId = (chatMessages.maxOfOrNull { it.id } ?: 0L) + 1L
+        val nextTimestamp = maxOf(
+            System.currentTimeMillis(),
+            (chatMessages.maxOfOrNull { it.timestampEpochMs } ?: 0L) + 1L,
+        )
+        val senderName = formatCurrentUserName()
+        val effectiveReplyId = replyToMessageId.takeIf { it > 0L }
+        val replyPreview = effectiveReplyId?.let { targetId ->
+            chatMessages.find { it.id == targetId }?.let { target ->
+                TelegramReplyPreview(
+                    messageId = target.id,
+                    senderName = target.senderName,
+                    snippet = target.text,
+                )
+            }
+        }
+        val docFile = java.io.File(filePath)
+        val message = TelegramChatMessage(
+            id = nextId,
+            chatId = chatId,
+            senderName = senderName,
+            senderUserId = currentUser.id,
+            text = caption.ifBlank { "[Document]" },
+            timestampEpochMs = nextTimestamp,
+            isOutgoing = true,
+            isMediaPlaceholder = true,
+            media = TelegramMediaInfo(
+                kind = TelegramMediaKind.DOCUMENT,
+                fileId = nextId.toInt(),
+                localPath = filePath,
+                fileName = docFile.name.takeIf { it.isNotBlank() },
+                fileSizeBytes = docFile.takeIf { it.exists() }?.length()?.takeIf { it > 0L },
+            ),
+            replyToMessageId = effectiveReplyId,
+            replyPreview = replyPreview,
+        )
+        chatMessages.add(message)
+        chatUpdatesFlow.tryEmit(chatId)
+        return true
     }
 
     override suspend fun downloadFile(fileId: Int): String? {

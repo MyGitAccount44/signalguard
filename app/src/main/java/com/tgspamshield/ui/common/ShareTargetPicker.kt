@@ -52,7 +52,13 @@ import androidx.compose.ui.window.DialogProperties
 import com.tgspamshield.PendingSharePayload
 import com.tgspamshield.domain.messaging.MessageSource
 import com.tgspamshield.domain.messaging.TelegramChatKind
+import com.tgspamshield.ui.telegram.DocumentDescriptionIcon
 import com.tgspamshield.ui.telegram.LocalBitmapCache
+import com.tgspamshield.ui.telegram.formatFileSize
+import java.io.File
+
+internal fun isImageMimeType(mimeType: String?): Boolean =
+    mimeType?.trim()?.startsWith("image/", ignoreCase = true) == true
 
 sealed interface ShareTarget {
     val title: String
@@ -89,8 +95,9 @@ fun ShareTargetPickerDialog(
 ) {
     var searchQuery by remember(payload) { mutableStateOf("") }
     val trimmedQuery = searchQuery.trim()
+    val isDocumentShare = !payload.mediaFilePath.isNullOrBlank() && !isImageMimeType(payload.mimeType)
 
-    val filteredTargets = remember(telegramTargets, smsTargets, trimmedQuery) {
+    val filteredTargets = remember(telegramTargets, smsTargets, trimmedQuery, isDocumentShare) {
         val matchingTelegram = if (trimmedQuery.isEmpty()) {
             telegramTargets
         } else {
@@ -98,7 +105,9 @@ fun ShareTargetPickerDialog(
                 target.title.contains(trimmedQuery, ignoreCase = true)
             }
         }
-        val matchingSms = if (trimmedQuery.isEmpty()) {
+        val matchingSms = if (isDocumentShare) {
+            emptyList()
+        } else if (trimmedQuery.isEmpty()) {
             smsTargets
         } else {
             smsTargets.filter { target ->
@@ -262,7 +271,8 @@ private fun SharePayloadPreviewCard(
 ) {
     val mediaPath = payload.mediaFilePath?.takeIf { it.isNotBlank() }
     val shareText = payload.text?.takeIf { it.isNotBlank() }
-    val isGif = mediaPath != null && (
+    val isDocument = mediaPath != null && !isImageMimeType(payload.mimeType)
+    val isGif = mediaPath != null && !isDocument && (
         payload.mimeType?.contains("gif", ignoreCase = true) == true ||
             mediaPath.endsWith(".gif", ignoreCase = true)
         )
@@ -280,7 +290,23 @@ private fun SharePayloadPreviewCard(
             horizontalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             if (mediaPath != null) {
-                if (isGif) {
+                if (isDocument) {
+                    Box(
+                        modifier = Modifier
+                            .size(48.dp)
+                            .clip(RoundedCornerShape(10.dp))
+                            .background(MaterialTheme.colorScheme.primaryContainer)
+                            .testTag("share_preview_document_icon"),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Icon(
+                            imageVector = DocumentDescriptionIcon,
+                            contentDescription = "Shared document",
+                            tint = MaterialTheme.colorScheme.onPrimaryContainer,
+                            modifier = Modifier.size(26.dp),
+                        )
+                    }
+                } else if (isGif) {
                     AnimatedGifImage(
                         source = mediaPath,
                         contentDescription = "Shared GIF",
@@ -338,14 +364,60 @@ private fun SharePayloadPreviewCard(
                 verticalArrangement = Arrangement.spacedBy(2.dp),
             ) {
                 if (mediaPath != null) {
-                    Text(
-                        text = if (isGif) "GIF" else "Photo",
-                        style = MaterialTheme.typography.labelLarge,
-                        fontWeight = FontWeight.SemiBold,
-                        color = MaterialTheme.colorScheme.primary,
-                    )
-                }
-                if (shareText != null) {
+                    if (isDocument) {
+                        val displayFileName = payload.fileName?.takeIf { it.isNotBlank() }
+                            ?: File(mediaPath).name.ifBlank { "Document" }
+                        val resolvedSizeBytes = payload.fileSizeBytes?.takeIf { it > 0L }
+                            ?: File(mediaPath).takeIf { it.exists() }?.length()?.takeIf { it > 0L }
+                        Text(
+                            text = displayFileName,
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.SemiBold,
+                            color = MaterialTheme.colorScheme.onSurface,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.testTag("share_preview_document_name"),
+                        )
+                        if (resolvedSizeBytes != null) {
+                            Text(
+                                text = formatFileSize(resolvedSizeBytes),
+                                style = MaterialTheme.typography.labelMedium,
+                                color = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.testTag("share_preview_document_size"),
+                            )
+                        }
+                        if (shareText != null) {
+                            Text(
+                                text = shareText,
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = MaterialTheme.colorScheme.onSurface,
+                                maxLines = 2,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+                        Text(
+                            text = "Files & APKs can be shared to Telegram chats",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    } else {
+                        Text(
+                            text = if (isGif) "GIF" else "Photo",
+                            style = MaterialTheme.typography.labelLarge,
+                            fontWeight = FontWeight.SemiBold,
+                            color = MaterialTheme.colorScheme.primary,
+                        )
+                        if (shareText != null) {
+                            Text(
+                                text = shareText,
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = MaterialTheme.colorScheme.onSurface,
+                                maxLines = 2,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+                    }
+                } else if (shareText != null) {
                     Text(
                         text = shareText,
                         style = MaterialTheme.typography.bodyMedium,

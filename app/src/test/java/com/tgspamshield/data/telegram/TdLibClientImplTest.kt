@@ -2553,6 +2553,78 @@ class TdLibClientImplTest {
     }
 
     @Test
+    fun sendDocumentSendsInputMessageDocumentWithCaptionAndReplyTo() = runTest {
+        val fakeRaw = FakeTdRawClient()
+        val client = createClient(fakeRaw = fakeRaw)
+        bringClientToReady(client = client, fakeRaw = fakeRaw)
+
+        fakeRaw.registerHandler<TdApi.SendMessage> { query ->
+            val inputDoc = query.inputMessageContent as TdApi.InputMessageDocument
+            tdMessage(
+                id = 911L,
+                chatId = query.chatId,
+                senderUserId = 1001L,
+                date = 1_700_000_860,
+                isOutgoing = true,
+                content = TdApi.MessageDocument(
+                    TdApi.Document(
+                        "signalguard-v1.5.0.apk",
+                        "application/vnd.android.package-archive",
+                        null,
+                        null,
+                        tdFile(
+                            id = 56,
+                            localPath = (inputDoc.document as TdApi.InputFileLocal).path,
+                            isDownloadingCompleted = true,
+                        ),
+                    ),
+                    inputDoc.caption,
+                ),
+            )
+        }
+
+        val withCaptionAndReply = client.sendDocument(
+            chatId = 200L,
+            filePath = "/tmp/signalguard-v1.5.0.apk",
+            caption = "New release build",
+            replyToMessageId = 77L,
+        )
+        assertTrue(withCaptionAndReply)
+
+        val firstQuery = fakeRaw.queriesOfType<TdApi.SendMessage>().last()
+        assertEquals(200L, firstQuery.chatId)
+        assertNull(firstQuery.topicId)
+        assertTrue(firstQuery.replyTo is TdApi.InputMessageReplyToMessage)
+        assertEquals(77L, (firstQuery.replyTo as TdApi.InputMessageReplyToMessage).messageId)
+        assertTrue(firstQuery.inputMessageContent is TdApi.InputMessageDocument)
+        val firstDoc = firstQuery.inputMessageContent as TdApi.InputMessageDocument
+        assertTrue(firstDoc.document is TdApi.InputFileLocal)
+        assertEquals("/tmp/signalguard-v1.5.0.apk", (firstDoc.document as TdApi.InputFileLocal).path)
+        assertFalse(firstDoc.disableContentTypeDetection)
+        assertEquals("New release build", firstDoc.caption.text)
+        assertEquals(0, firstDoc.caption.entities.size)
+
+        val withoutCaptionOrReply = client.sendDocument(
+            chatId = 200L,
+            filePath = "/tmp/report.pdf",
+        )
+        assertTrue(withoutCaptionOrReply)
+
+        val secondQuery = fakeRaw.queriesOfType<TdApi.SendMessage>().last()
+        assertNull(secondQuery.replyTo)
+        val secondDoc = secondQuery.inputMessageContent as TdApi.InputMessageDocument
+        assertEquals("/tmp/report.pdf", (secondDoc.document as TdApi.InputFileLocal).path)
+        assertEquals("", secondDoc.caption.text)
+
+        fakeRaw.clearSentQueries()
+        assertFalse(client.sendDocument(chatId = 200L, filePath = "  "))
+        assertTrue(fakeRaw.queriesOfType<TdApi.SendMessage>().isEmpty())
+
+        fakeRaw.registerHandler<TdApi.SendMessage> { TdApi.Error(400, "FILE_NOT_FOUND") }
+        assertFalse(client.sendDocument(chatId = 200L, filePath = "/tmp/missing.apk"))
+    }
+
+    @Test
     fun toggleReactionSendsAddOrRemoveAndEmitsChatIdOnChatUpdates() = runTest {
         val fakeRaw = FakeTdRawClient()
         val client = createClient(fakeRaw = fakeRaw)
