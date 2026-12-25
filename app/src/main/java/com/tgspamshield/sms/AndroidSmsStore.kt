@@ -1,6 +1,8 @@
 package com.tgspamshield.sms
 
 import android.Manifest
+import android.app.Activity
+import android.app.PendingIntent
 import android.content.ContentUris
 import android.content.ContentValues
 import android.content.Context
@@ -10,6 +12,7 @@ import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.net.Uri
 import android.os.Build
+import android.os.Bundle
 import android.provider.BlockedNumberContract
 import android.provider.ContactsContract
 import android.provider.Telephony
@@ -21,25 +24,38 @@ import androidx.core.content.FileProvider
 import com.tgspamshield.domain.messaging.MessageDeliveryStatus
 import com.tgspamshield.domain.sms.IncomingSms
 import com.tgspamshield.domain.sms.MmsPduEncoder
+import com.tgspamshield.domain.sms.MmsSendResult
 import com.tgspamshield.domain.sms.SmsAddressNormalizer
 import com.tgspamshield.domain.sms.SmsMessageRecord
 import com.tgspamshield.domain.sms.SmsStore
 import com.tgspamshield.domain.sms.SmsThreadSummary
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import java.io.ByteArrayOutputStream
 import java.io.File
+import java.util.Locale
+import java.util.UUID
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.CopyOnWriteArrayList
+import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicLong
 import kotlin.math.abs
 
 class AndroidSmsStore(
     context: Context,
     private val nowEpochMs: () -> Long = { System.currentTimeMillis() },
+    private val mmsSendTimeoutMs: Long = DEFAULT_MMS_SEND_TIMEOUT_MS,
+    private val awaitMmsSent: suspend (String, CompletableDeferred<MmsSentOutcome>) -> MmsSentOutcome? = { _, deferred ->
+        withTimeoutOrNull(mmsSendTimeoutMs) { deferred.await() }
+    },
+    private val carrierConfigProvider: (SmsManager) -> Bundle? = { manager ->
+        runCatching { manager.carrierConfigValues }.getOrNull()
+    },
 ) : SmsStore {
 
     private val appContext: Context = context.applicationContext
@@ -51,6 +67,7 @@ class AndroidSmsStore(
     private val savedContactCache = ConcurrentHashMap<String, CacheEntry<Boolean>>()
     private val sentMmsCache = CopyOnWriteArrayList<CachedSentMms>()
     private val nextCachedMmsId = AtomicLong(-1L)
+    private val nextPendingIntentRequestCode = AtomicInteger(1)
 
     override suspend fun insertIncoming(sms: IncomingSms, markSeen: Boolean): Long? =
         withContext(Dispatchers.IO) {
@@ -554,22 +571,55 @@ class AndroidSmsStore(
         mediaPath: String,
         mimeType: String,
         caption: String,
-    ): Boolean = withContext(Dispatchers.IO) {
+    ): Boolean = sendMmsWithResult(address, mediaPath, mimeType, caption).success
+
+    override suspend fun sendMmsWithResult(
+        address: String,
+        mediaPath: String,
+        mimeType: String,
+        caption: String,
+    ): MmsSendResult = withContext(Dispatchers.IO) {
         val trimmedAddress = address.trim()
         if (trimmedAddress.isBlank() || mediaPath.isBlank()) {
             Log.w(TAG, "sendMms aborted: blank address or mediaPath")
-            return@withContext false
+            return@withContext MmsSendResult(false, "Invalid recipient or media attachment.")
         }
 
         val rawBytes = readMediaBytes(mediaPath)
         if (rawBytes == null || rawBytes.isEmpty()) {
             Log.w(TAG, "sendMms aborted: unable to read media bytes from $mediaPath")
-            return@withContext false
+            return@withContext MmsSendResult(false, "Unable to read the selected media file.")
         }
 
+        val manager = getSmsManager()
+        if (manager == null) {
+            Log.w(TAG, "sendMms aborted: SmsManager unavailable")
+            return@withContext MmsSendResult(false, "MMS service is unavailable on this device.")
+        }
+
+        val carrierMaxBytes = carrierConfigProvider(manager)
+            ?.getInt(SmsManager.MMS_CONFIG_MAX_MESSAGE_SIZE, DEFAULT_CARRIER_MAX_MMS_BYTES)
+            ?.takeIf { it > MIN_VALID_CARRIER_MMS_BYTES }
+            ?: DEFAULT_CARRIER_MAX_MMS_BYTES
+        val maxMediaBytes = (carrierMaxBytes - MMS_PDU_OVERHEAD_BYTES).coerceAtLeast(MIN_MEDIA_BYTES)
+
         val normalizedMime = mimeType.trim().lowercase().ifEmpty { "application/octet-stream" }
+        if (normalizedMime.equals("image/gif", ignoreCase = true) && rawBytes.size > maxMediaBytes) {
+            val errorMessage = String.format(
+                Locale.US,
+                "GIF is %.1f MB, exceeding your carrier's %.1f MB MMS limit. Try a smaller GIF.",
+                rawBytes.size / (1024.0 * 1024.0),
+                carrierMaxBytes / (1024.0 * 1024.0),
+            )
+            Log.w(
+                TAG,
+                "sendMms aborted: $errorMessage (rawBytes=${rawBytes.size}, maxMediaBytes=$maxMediaBytes)",
+            )
+            return@withContext MmsSendResult(false, errorMessage)
+        }
+
         val prepared = runCatching {
-            prepareMmsPayload(rawBytes, normalizedMime)
+            prepareMmsPayload(rawBytes, normalizedMime, maxMediaBytes)
         }.onFailure { err ->
             Log.e(
                 TAG,
@@ -582,7 +632,12 @@ class AndroidSmsStore(
                 TAG,
                 "sendMms aborted: payload preparation failed for mimeType=$normalizedMime size=${rawBytes.size}",
             )
-            return@withContext false
+            val errorMessage = if (normalizedMime.startsWith("image/", ignoreCase = true)) {
+                "Unable to compress image to fit carrier MMS size limit."
+            } else {
+                "Attachment exceeds carrier MMS size limit."
+            }
+            return@withContext MmsSendResult(false, errorMessage)
         }
 
         val nowMs = nowEpochMs()
@@ -599,7 +654,7 @@ class AndroidSmsStore(
             )
         }.onFailure { err ->
             Log.w(TAG, "Failed to encode MMS SendReq PDU: ${err::class.java.name}: ${err.message}", err)
-        }.getOrNull() ?: return@withContext false
+        }.getOrNull() ?: return@withContext MmsSendResult(false, "Failed to prepare MMS message.")
 
         val pduFile = File(appContext.cacheDir, "mms_out_$fileTimestamp.pdu")
         val pduUri = runCatching {
@@ -615,13 +670,7 @@ class AndroidSmsStore(
                 "Failed to write MMS PDU or create FileProvider URI: ${err::class.java.name}: ${err.message}",
                 err,
             )
-        }.getOrNull() ?: return@withContext false
-
-        val manager = getSmsManager()
-        if (manager == null) {
-            Log.w(TAG, "sendMms aborted: SmsManager unavailable")
-            return@withContext false
-        }
+        }.getOrNull() ?: return@withContext MmsSendResult(false, "Failed to prepare MMS attachment URI.")
 
         for (pkg in MMS_URI_GRANT_PACKAGES) {
             runCatching {
@@ -638,17 +687,47 @@ class AndroidSmsStore(
             }
         }
 
-        val sendResult = runCatching {
-            manager.sendMultimediaMessage(appContext, pduUri, null, null, null)
-        }.onFailure { err ->
-            Log.e(
-                TAG,
-                "sendMultimediaMessage failed: ${err::class.java.name}: ${err.message}",
-                err,
-            )
+        val requestId = UUID.randomUUID().toString()
+        val sentIntent = Intent(appContext, MmsSentReceiver::class.java)
+            .putExtra(MmsSentReceiver.EXTRA_REQUEST_ID, requestId)
+        val pendingFlags = PendingIntent.FLAG_UPDATE_CURRENT or
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) PendingIntent.FLAG_MUTABLE else 0
+        val sentPendingIntent = PendingIntent.getBroadcast(
+            appContext,
+            nextPendingIntentRequestCode.getAndIncrement(),
+            sentIntent,
+            pendingFlags,
+        )
+
+        val deferred = MmsSentReceiver.register(requestId)
+        val outcome: MmsSentOutcome? = try {
+            val sendResult = runCatching {
+                manager.sendMultimediaMessage(appContext, pduUri, null, null, sentPendingIntent)
+            }.onFailure { err ->
+                Log.e(
+                    TAG,
+                    "sendMultimediaMessage failed: ${err::class.java.name}: ${err.message}",
+                    err,
+                )
+            }
+            if (sendResult.isFailure) {
+                return@withContext MmsSendResult(
+                    false,
+                    "Failed to send MMS. Check signal and MMS permissions.",
+                )
+            }
+            awaitMmsSent(requestId, deferred)
+        } finally {
+            MmsSentReceiver.unregister(requestId)
         }
-        if (sendResult.isFailure) {
-            return@withContext false
+
+        if (outcome == null || outcome.resultCode != Activity.RESULT_OK) {
+            val errorMessage = humanReadableMmsError(outcome?.resultCode, outcome?.httpStatus ?: 0)
+            Log.w(
+                TAG,
+                "sendMms failed via MmsSentReceiver: resultCode=${outcome?.resultCode} httpStatus=${outcome?.httpStatus} error=$errorMessage",
+            )
+            return@withContext MmsSendResult(false, errorMessage)
         }
 
         val savedMediaFile = runCatching {
@@ -693,7 +772,7 @@ class AndroidSmsStore(
         )
 
         getThreads()
-        true
+        MmsSendResult(true)
     }
 
     private fun getSmsManager(): SmsManager? = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
@@ -714,24 +793,28 @@ class AndroidSmsStore(
         Log.w(TAG, "Error reading media bytes from $mediaPath", err)
     }.getOrNull()
 
-    private fun prepareMmsPayload(rawBytes: ByteArray, mimeType: String): PreparedMmsPayload? {
+    private fun prepareMmsPayload(
+        rawBytes: ByteArray,
+        mimeType: String,
+        maxMediaBytes: Int,
+    ): PreparedMmsPayload? {
         if (mimeType.equals("image/gif", ignoreCase = true)) {
-            if (rawBytes.size <= MAX_MMS_GIF_BYTES) {
+            if (rawBytes.size <= maxMediaBytes) {
                 return PreparedMmsPayload(
                     bytes = rawBytes,
                     mimeType = "image/gif",
                     extension = "gif",
                 )
             }
-            Log.w(
-                TAG,
-                "GIF exceeds 3 MB MMS limit (${rawBytes.size} bytes); falling back to first-frame JPEG compression",
-            )
-            return compressImageToJpegPayload(rawBytes, mimeType)
+            return null
         }
 
-        if (mimeType.startsWith("image/", ignoreCase = true) && rawBytes.size > MAX_MMS_IMAGE_BYTES) {
-            return compressImageToJpegPayload(rawBytes, mimeType)
+        if (mimeType.startsWith("image/", ignoreCase = true) && rawBytes.size > maxMediaBytes) {
+            return compressImageToJpegPayload(rawBytes, mimeType, maxMediaBytes)
+        }
+
+        if (rawBytes.size > maxMediaBytes) {
+            return null
         }
 
         return PreparedMmsPayload(
@@ -741,7 +824,11 @@ class AndroidSmsStore(
         )
     }
 
-    private fun compressImageToJpegPayload(rawBytes: ByteArray, mimeType: String): PreparedMmsPayload? {
+    private fun compressImageToJpegPayload(
+        rawBytes: ByteArray,
+        mimeType: String,
+        maxMediaBytes: Int,
+    ): PreparedMmsPayload? {
         val decoded = runCatching {
             BitmapFactory.decodeByteArray(rawBytes, 0, rawBytes.size)
         }.onFailure { err ->
@@ -780,7 +867,7 @@ class AndroidSmsStore(
                     val compressed = currentBitmap.compress(Bitmap.CompressFormat.JPEG, quality, baos)
                     if (compressed) {
                         val candidate = baos.toByteArray()
-                        if (candidate.size <= MAX_MMS_IMAGE_BYTES) {
+                        if (candidate.size <= maxMediaBytes) {
                             return PreparedMmsPayload(
                                 bytes = candidate,
                                 mimeType = "image/jpeg",
@@ -806,7 +893,7 @@ class AndroidSmsStore(
             }
         }
 
-        Log.w(TAG, "Unable to compress image under $MAX_MMS_IMAGE_BYTES bytes for MMS")
+        Log.w(TAG, "Unable to compress image under $maxMediaBytes bytes for MMS")
         return null
     }
 
@@ -1388,8 +1475,11 @@ class AndroidSmsStore(
     private companion object {
         private const val TAG = "AndroidSmsStore"
         private const val CONTACT_CACHE_TTL_MS = 5 * 60 * 1000L
-        private const val MAX_MMS_IMAGE_BYTES = 614_400
-        private const val MAX_MMS_GIF_BYTES = 3 * 1024 * 1024
+        private const val DEFAULT_MMS_SEND_TIMEOUT_MS = 30_000L
+        private const val DEFAULT_CARRIER_MAX_MMS_BYTES = 600 * 1024
+        private const val MIN_VALID_CARRIER_MMS_BYTES = 64 * 1024
+        private const val MMS_PDU_OVERHEAD_BYTES = 24 * 1024
+        private const val MIN_MEDIA_BYTES = 100 * 1024
         private val MMS_URI_GRANT_PACKAGES = listOf(
             "com.android.mms.service",
             "com.android.phone",
@@ -1406,6 +1496,21 @@ class AndroidSmsStore(
         private const val MMS_COL_MSG_BOX = "msg_box"
         private const val MMS_COL_READ = "read"
     }
+}
+
+internal fun humanReadableMmsError(resultCode: Int?, httpStatus: Int): String = when (resultCode) {
+    null -> "MMS send timed out waiting for carrier confirmation."
+    SmsManager.MMS_ERROR_HTTP_FAILURE -> if (httpStatus > 0) {
+        "Carrier rejected MMS (HTTP $httpStatus). Media may exceed carrier size limit."
+    } else {
+        "Carrier rejected MMS due to an HTTP error. Check signal and try again."
+    }
+    SmsManager.MMS_ERROR_UNABLE_CONNECT_MMS -> "Unable to connect to carrier MMS server."
+    SmsManager.MMS_ERROR_IO_ERROR -> "Network I/O error while sending MMS."
+    SmsManager.MMS_ERROR_INVALID_APN -> "Invalid carrier MMS APN settings."
+    SmsManager.MMS_ERROR_NO_DATA_NETWORK -> "No mobile data connection available to send MMS."
+    SmsManager.MMS_ERROR_CONFIGURATION_ERROR -> "Carrier MMS configuration error."
+    else -> "Failed to send MMS (error code $resultCode)."
 }
 
 internal fun mapSmsDeliveryStatus(type: Int, status: Int): MessageDeliveryStatus = when {

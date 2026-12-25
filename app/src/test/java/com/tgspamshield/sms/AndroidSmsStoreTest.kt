@@ -1,5 +1,6 @@
 package com.tgspamshield.sms
 
+import android.app.Activity
 import android.content.ContentProvider
 import android.content.ContentValues
 import android.content.Context
@@ -8,11 +9,13 @@ import android.content.Intent
 import android.database.Cursor
 import android.database.MatrixCursor
 import android.net.Uri
+import android.os.Bundle
 import android.provider.Telephony
 import android.telephony.SmsManager
 import androidx.core.content.FileProvider
 import androidx.test.core.app.ApplicationProvider
 import com.tgspamshield.ShieldApplication
+import com.tgspamshield.domain.sms.MmsSendResult
 import kotlinx.coroutines.test.runTest
 import org.junit.After
 import org.junit.Assert.assertEquals
@@ -40,6 +43,7 @@ class AndroidSmsStoreTest {
     @Before
     fun setUp() {
         app = ApplicationProvider.getApplicationContext()
+        MmsSentReceiver.clearForTest()
         ShadowBitmapFactory.reset()
         clearFileProviderCache()
         cleanMmsArtifacts()
@@ -50,6 +54,7 @@ class AndroidSmsStoreTest {
 
     @After
     fun tearDown() {
+        MmsSentReceiver.clearForTest()
         ShadowBitmapFactory.reset()
         clearFileProviderCache()
         cleanMmsArtifacts()
@@ -68,7 +73,7 @@ class AndroidSmsStoreTest {
             )
         }
 
-        val store = AndroidSmsStore(app, nowEpochMs = { fixedNowMs })
+        val store = createStoreWithMmsOutcome()
         val sent = store.sendMms(
             address = "+15550100",
             mediaPath = gifFile.absolutePath,
@@ -124,7 +129,7 @@ class AndroidSmsStoreTest {
             }
         }
 
-        val store = AndroidSmsStore(recordingContext, nowEpochMs = { fixedNowMs })
+        val store = createStoreWithMmsOutcome(context = recordingContext)
         val sent = store.sendMms(
             address = "+15550100",
             mediaPath = gifFile.absolutePath,
@@ -167,7 +172,7 @@ class AndroidSmsStoreTest {
             }
         }
 
-        val store = AndroidSmsStore(throwingContext, nowEpochMs = { fixedNowMs })
+        val store = createStoreWithMmsOutcome(context = throwingContext)
         val sent = store.sendMms(
             address = "+15550100",
             mediaPath = gifFile.absolutePath,
@@ -187,7 +192,7 @@ class AndroidSmsStoreTest {
             writeBytes(buildValidGifBytes(minSizeBytes = twoMbGifSize))
         }
 
-        val store = AndroidSmsStore(app, nowEpochMs = { fixedNowMs })
+        val store = createStoreWithMmsOutcome(carrierMaxMmsBytes = 3 * 1024 * 1024)
         val sent = store.sendMms(
             address = "+15550100",
             mediaPath = twoMbGif.absolutePath,
@@ -210,61 +215,128 @@ class AndroidSmsStoreTest {
     }
 
     @Test
-    fun sendMmsFallsBackToJpegWhenGifExceedsThreeMb() = runTest {
-        val oversizedValidGif = File(app.cacheDir, "oversized_valid.gif").apply {
-            writeBytes(buildValidGifBytes(minSizeBytes = 3 * 1024 * 1024 + 1024))
+    fun sendMmsRejectsOversizedGifExceedingCarrierLimitWithoutCallingSmsManager() = runTest {
+        val oversizedGif = File(app.cacheDir, "oversized_carrier_limit.gif").apply {
+            writeBytes(buildValidGifBytes(minSizeBytes = 1024 * 1024))
         }
 
-        val store = AndroidSmsStore(app, nowEpochMs = { fixedNowMs })
-        val sent = store.sendMms(
+        val store = createStoreWithMmsOutcome(carrierMaxMmsBytes = 600 * 1024)
+        val result: MmsSendResult = store.sendMmsWithResult(
             address = "+15550100",
-            mediaPath = oversizedValidGif.absolutePath,
+            mediaPath = oversizedGif.absolutePath,
             mimeType = "image/gif",
-            caption = "Fallback to JPEG",
+            caption = "Too big for carrier",
         )
 
-        assertTrue(sent)
-        val smsManager = app.getSystemService(SmsManager::class.java)!!
-        assertNotNull(Shadows.shadowOf(smsManager).lastSentMultimediaMessageParams)
-
-        val messages = store.getMessagesForThread(0L)
-        assertEquals(1, messages.size)
-        val record = messages.single()
-        assertTrue(record.isMms)
-        assertEquals("image/jpeg", record.mediaMimeType)
-        assertNotNull(record.mediaUri)
-        assertTrue(record.mediaUri!!.endsWith(".jpg"))
-        val savedFile = File(record.mediaUri!!)
-        assertTrue(savedFile.exists())
-        assertTrue(savedFile.length() in 1L..614_400L)
-    }
-
-    @Test
-    fun sendMmsReturnsFalseWhenOversizedGifFallbackDecodeFails() = runTest {
-        ShadowBitmapFactory.setAllowInvalidImageData(false)
-        val corruptOversizedGif = File(app.cacheDir, "oversized_corrupt.gif").apply {
-            writeBytes(ByteArray(3 * 1024 * 1024 + 1) { 0x47 })
-        }
-
-        val store = AndroidSmsStore(app, nowEpochMs = { fixedNowMs })
-        val sent = store.sendMms(
-            address = "+15550100",
-            mediaPath = corruptOversizedGif.absolutePath,
-            mimeType = "image/gif",
-            caption = "Too large",
+        assertFalse(result.success)
+        assertEquals(
+            "GIF is 1.0 MB, exceeding your carrier's 0.6 MB MMS limit. Try a smaller GIF.",
+            result.errorMessage,
         )
-
-        assertFalse(sent)
 
         val pduFiles = app.cacheDir.listFiles { file ->
             file.name.startsWith("mms_out_") && file.name.endsWith(".pdu")
         }.orEmpty()
         assertTrue(pduFiles.isEmpty())
 
-        val smsManager = app.getSystemService(SmsManager::class.java)
-        assertNotNull(smsManager)
-        assertNull(Shadows.shadowOf(smsManager!!).lastSentMultimediaMessageParams)
+        val smsManager = app.getSystemService(SmsManager::class.java)!!
+        assertNull(Shadows.shadowOf(smsManager).lastSentMultimediaMessageParams)
         assertTrue(store.getMessagesForThread(0L).isEmpty())
+        assertTrue(store.cachedThreads.value.isEmpty())
+    }
+
+    @Test
+    fun sendMmsWithResultPersistsWhenMmsSentReceiverReturnsResultOk() = runTest {
+        val gifFile = File(app.cacheDir, "receiver_ok.gif").apply {
+            writeBytes(buildValidGifBytes(minSizeBytes = 128))
+        }
+        val mmsProvider = FakeMmsContentProvider(mutableListOf(), mutableListOf())
+        ShadowContentResolver.registerProviderInternal("mms", mmsProvider)
+
+        val store = createStoreWithMmsOutcome(
+            resultCode = Activity.RESULT_OK,
+            httpStatus = 200,
+        )
+        val result = store.sendMmsWithResult(
+            address = "+15550100",
+            mediaPath = gifFile.absolutePath,
+            mimeType = "image/gif",
+            caption = "Confirmed!",
+        )
+
+        assertTrue(result.success)
+        assertNull(result.errorMessage)
+        assertTrue(Telephony.Mms.Sent.CONTENT_URI in mmsProvider.insertedUris)
+        val messages = store.getMessagesForThread(0L)
+        assertEquals(1, messages.size)
+        assertEquals("Confirmed!", messages.single().body)
+        assertEquals(1, store.cachedThreads.value.size)
+    }
+
+    @Test
+    fun sendMmsWithHttpFailureDoesNotPersistAndReturnsCarrierError() = runTest {
+        val gifFile = File(app.cacheDir, "http_400.gif").apply {
+            writeBytes(buildValidGifBytes(minSizeBytes = 128))
+        }
+        val mmsProvider = FakeMmsContentProvider(mutableListOf(), mutableListOf())
+        ShadowContentResolver.registerProviderInternal("mms", mmsProvider)
+
+        val store = createStoreWithMmsOutcome(
+            resultCode = SmsManager.MMS_ERROR_HTTP_FAILURE,
+            httpStatus = 400,
+        )
+        val result = store.sendMmsWithResult(
+            address = "+15550100",
+            mediaPath = gifFile.absolutePath,
+            mimeType = "image/gif",
+            caption = "Should not persist",
+        )
+
+        assertFalse(result.success)
+        assertNotNull(result.errorMessage)
+        assertTrue(result.errorMessage!!.contains("HTTP 400"))
+        assertTrue(mmsProvider.insertedUris.isEmpty())
+        assertTrue(store.getMessagesForThread(0L).isEmpty())
+        assertTrue(store.cachedThreads.value.isEmpty())
+    }
+
+    @Test
+    fun sendMmsTimeoutDoesNotPersistAndReturnsTimeoutError() = runTest {
+        val gifFile = File(app.cacheDir, "timeout.gif").apply {
+            writeBytes(buildValidGifBytes(minSizeBytes = 128))
+        }
+        val mmsProvider = FakeMmsContentProvider(mutableListOf(), mutableListOf())
+        ShadowContentResolver.registerProviderInternal("mms", mmsProvider)
+
+        val store = AndroidSmsStore(
+            context = app,
+            nowEpochMs = { fixedNowMs },
+            awaitMmsSent = { _, _ -> null },
+        )
+        val result = store.sendMmsWithResult(
+            address = "+15550100",
+            mediaPath = gifFile.absolutePath,
+            mimeType = "image/gif",
+            caption = "Timed out",
+        )
+
+        assertFalse(result.success)
+        assertEquals("MMS send timed out waiting for carrier confirmation.", result.errorMessage)
+        assertTrue(mmsProvider.insertedUris.isEmpty())
+        assertTrue(store.getMessagesForThread(0L).isEmpty())
+    }
+
+    @Test
+    fun humanReadableMmsErrorMapsAllCarrierErrorCodes() {
+        assertTrue(humanReadableMmsError(null, 0).contains("timed out"))
+        assertTrue(humanReadableMmsError(SmsManager.MMS_ERROR_HTTP_FAILURE, 413).contains("HTTP 413"))
+        assertTrue(humanReadableMmsError(SmsManager.MMS_ERROR_HTTP_FAILURE, 0).contains("HTTP error"))
+        assertTrue(humanReadableMmsError(SmsManager.MMS_ERROR_UNABLE_CONNECT_MMS, 0).contains("connect"))
+        assertTrue(humanReadableMmsError(SmsManager.MMS_ERROR_IO_ERROR, 0).contains("I/O"))
+        assertTrue(humanReadableMmsError(SmsManager.MMS_ERROR_INVALID_APN, 0).contains("APN"))
+        assertTrue(humanReadableMmsError(SmsManager.MMS_ERROR_NO_DATA_NETWORK, 0).contains("mobile data"))
+        assertTrue(humanReadableMmsError(SmsManager.MMS_ERROR_CONFIGURATION_ERROR, 0).contains("configuration"))
+        assertTrue(humanReadableMmsError(999, 0).contains("999"))
     }
 
     @Test
@@ -478,7 +550,7 @@ class AndroidSmsStoreTest {
         val gifFile = File(app.cacheDir, "inbox_top_test.gif").apply {
             writeBytes(buildValidGifBytes(minSizeBytes = 64))
         }
-        val store = AndroidSmsStore(app, nowEpochMs = { fixedNowMs })
+        val store = createStoreWithMmsOutcome()
 
         // Initial load: thread 10 is at index 0
         val initial = store.getThreads()
@@ -554,7 +626,7 @@ class AndroidSmsStoreTest {
         val gifFile = File(app.cacheDir, "delete_test.gif").apply {
             writeBytes(buildValidGifBytes(minSizeBytes = 64))
         }
-        val store = AndroidSmsStore(app, nowEpochMs = { fixedNowMs })
+        val store = createStoreWithMmsOutcome()
 
         assertTrue(
             store.sendMms(
@@ -640,7 +712,7 @@ class AndroidSmsStoreTest {
         val gifFile = File(app.cacheDir, "thread_delete_test.gif").apply {
             writeBytes(buildValidGifBytes(minSizeBytes = 64))
         }
-        val store = AndroidSmsStore(app, nowEpochMs = { fixedNowMs })
+        val store = createStoreWithMmsOutcome()
         assertTrue(
             store.sendMms(
                 address = "+15550155",
@@ -664,6 +736,38 @@ class AndroidSmsStoreTest {
         assertTrue(store.getMessagesForThread(threadId).isEmpty())
         assertTrue(store.cachedThreads.value.isEmpty())
         assertTrue(store.getThreads().isEmpty())
+    }
+
+    private fun createStoreWithMmsOutcome(
+        context: Context = app,
+        resultCode: Int = Activity.RESULT_OK,
+        httpStatus: Int = 200,
+        carrierMaxMmsBytes: Int? = null,
+    ): AndroidSmsStore {
+        val smsManager = app.getSystemService(SmsManager::class.java)!!
+        return AndroidSmsStore(
+            context = context,
+            nowEpochMs = { fixedNowMs },
+            awaitMmsSent = { _, deferred ->
+                val sentParams = Shadows.shadowOf(smsManager).lastSentMultimediaMessageParams!!
+                val callbackIntent = Intent(Shadows.shadowOf(sentParams.sentIntent).savedIntent).apply {
+                    if (httpStatus > 0) {
+                        putExtra(SmsManager.EXTRA_MMS_HTTP_STATUS, httpStatus)
+                    }
+                }
+                MmsSentReceiver().apply {
+                    setResultCode(resultCode)
+                }.onReceive(app, callbackIntent)
+                deferred.await()
+            },
+            carrierConfigProvider = {
+                carrierMaxMmsBytes?.let { maxBytes ->
+                    Bundle().apply {
+                        putInt(SmsManager.MMS_CONFIG_MAX_MESSAGE_SIZE, maxBytes)
+                    }
+                }
+            },
+        )
     }
 
     private fun buildValidGifBytes(minSizeBytes: Int): ByteArray {
@@ -888,8 +992,13 @@ class AndroidSmsStoreTest {
             return null
         }
 
+        val insertedUris: MutableList<Uri> = mutableListOf()
+
         override fun getType(uri: Uri): String? = null
-        override fun insert(uri: Uri, values: ContentValues?): Uri? = null
+        override fun insert(uri: Uri, values: ContentValues?): Uri? {
+            insertedUris += uri
+            return null
+        }
         override fun delete(uri: Uri, selection: String?, selectionArgs: Array<out String>?): Int {
             if (uri != Telephony.Mms.CONTENT_URI) return 0
             val targetValue = selectionArgs?.firstOrNull()?.toLongOrNull() ?: return 0

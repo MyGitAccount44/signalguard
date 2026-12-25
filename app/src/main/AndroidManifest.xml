@@ -107,6 +107,10 @@
             </intent-filter>
         </receiver>
 
+        <receiver
+            android:name=".sms.MmsSentReceiver"
+            android:exported="false" />
+
         <service
             android:name=".sms.RespondViaMessageService"
             android:exported="true"
