@@ -2,12 +2,21 @@ package com.tgspamshield.ui.common
 
 import android.provider.Settings
 import androidx.test.core.app.ApplicationProvider
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ExitToApp
+import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.luminance
@@ -23,6 +32,7 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.text.LinkAnnotation
 import androidx.compose.ui.text.style.TextDecoration
+import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
 import com.tgspamshield.domain.messaging.MessageSource
 import org.junit.Assert.assertEquals
@@ -600,6 +610,104 @@ class MessagingComponentsTest {
         }
         assertEquals(7, distinctDarkColors.size)
         assertEquals(7, distinctLightColors.size)
+    }
+
+    @Test
+    fun modernBubbleShapeAppliesPointedTailWhenStandaloneOrLastAndSoftGroupedCornersWhenGroupedWithNext() {
+        val density = Density(1f)
+        val size = Size(200f, 100f)
+
+        val outgoingTail = modernBubbleShape(isOutgoing = true, cornerRadiusDp = 18, isGroupedWithNext = false)
+        assertEquals(18f, outgoingTail.topStart.toPx(size, density), 0.01f)
+        assertEquals(18f, outgoingTail.topEnd.toPx(size, density), 0.01f)
+        assertEquals(18f, outgoingTail.bottomStart.toPx(size, density), 0.01f)
+        assertEquals(4f, outgoingTail.bottomEnd.toPx(size, density), 0.01f)
+
+        val incomingTail = modernBubbleShape(isOutgoing = false, cornerRadiusDp = 18, isGroupedWithNext = false)
+        assertEquals(18f, incomingTail.topStart.toPx(size, density), 0.01f)
+        assertEquals(18f, incomingTail.topEnd.toPx(size, density), 0.01f)
+        assertEquals(4f, incomingTail.bottomStart.toPx(size, density), 0.01f)
+        assertEquals(18f, incomingTail.bottomEnd.toPx(size, density), 0.01f)
+
+        val outgoingGrouped = modernBubbleShape(isOutgoing = true, cornerRadiusDp = 18, isGroupedWithNext = true)
+        assertEquals(18f, outgoingGrouped.topStart.toPx(size, density), 0.01f)
+        assertEquals(10f, outgoingGrouped.topEnd.toPx(size, density), 0.01f)
+        assertEquals(18f, outgoingGrouped.bottomStart.toPx(size, density), 0.01f)
+        assertEquals(10f, outgoingGrouped.bottomEnd.toPx(size, density), 0.01f)
+
+        val incomingGrouped = modernBubbleShape(isOutgoing = false, cornerRadiusDp = 18, isGroupedWithNext = true)
+        assertEquals(10f, incomingGrouped.topStart.toPx(size, density), 0.01f)
+        assertEquals(18f, incomingGrouped.topEnd.toPx(size, density), 0.01f)
+        assertEquals(10f, incomingGrouped.bottomStart.toPx(size, density), 0.01f)
+        assertEquals(18f, incomingGrouped.bottomEnd.toPx(size, density), 0.01f)
+
+        val customOutgoingTail = modernBubbleShape(isOutgoing = true, cornerRadiusDp = 14, isGroupedWithNext = false)
+        assertEquals(14f, customOutgoingTail.topStart.toPx(size, density), 0.01f)
+        assertEquals(4f, customOutgoingTail.bottomEnd.toPx(size, density), 0.01f)
+
+        val customIncomingGrouped = modernBubbleShape(isOutgoing = false, cornerRadiusDp = 14, isGroupedWithNext = true)
+        assertEquals(10f, customIncomingGrouped.topStart.toPx(size, density), 0.01f)
+        assertEquals(14f, customIncomingGrouped.topEnd.toPx(size, density), 0.01f)
+        assertEquals(10f, customIncomingGrouped.bottomStart.toPx(size, density), 0.01f)
+        assertEquals(14f, customIncomingGrouped.bottomEnd.toPx(size, density), 0.01f)
+    }
+
+    @Test
+    fun floatingChatTopBarDisplaysBackPillAvatarTitleSubtitleAndTrailingAction() {
+        var backClicks = 0
+        var actionClicks = 0
+
+        composeRule.setContent {
+            MaterialTheme {
+                FloatingChatTopBar(
+                    title = "Alice TG",
+                    subtitle = "Online",
+                    subtitleColor = Color(0xFF22C55E),
+                    avatarTestTag = "test_topbar_avatar",
+                    showOnlineIndicator = true,
+                    onBack = { backClicks++ },
+                    backButtonTestTag = "test_topbar_back",
+                    barTestTag = "test_floating_bar",
+                    trailingAction = { pillColor, _ ->
+                        Surface(
+                            onClick = { actionClicks++ },
+                            shape = CircleShape,
+                            color = pillColor,
+                            modifier = Modifier
+                                .size(42.dp)
+                                .testTag("test_topbar_action"),
+                        ) {
+                            Box(contentAlignment = Alignment.Center) {
+                                Icon(
+                                    imageVector = Icons.AutoMirrored.Filled.ExitToApp,
+                                    contentDescription = "Open in Telegram",
+                                )
+                            }
+                        }
+                    },
+                )
+            }
+        }
+
+        composeRule.onNodeWithTag("test_floating_bar").assertIsDisplayed()
+        composeRule.onNodeWithTag("test_topbar_back")
+            .assertIsDisplayed()
+            .assertWidthIsEqualTo(42.dp)
+            .assertHeightIsEqualTo(42.dp)
+            .performClick()
+        composeRule.onNodeWithTag("test_topbar_avatar", useUnmergedTree = true)
+            .assertIsDisplayed()
+            .assertWidthIsEqualTo(36.dp)
+            .assertHeightIsEqualTo(36.dp)
+        composeRule.onNodeWithTag("online_indicator", useUnmergedTree = true).assertIsDisplayed()
+        composeRule.onNodeWithText("Alice TG").assertIsDisplayed()
+        composeRule.onNodeWithText("Online").assertIsDisplayed()
+        composeRule.onNodeWithTag("test_topbar_action")
+            .assertIsDisplayed()
+            .performClick()
+
+        assertEquals(1, backClicks)
+        assertEquals(1, actionClicks)
     }
 }
 

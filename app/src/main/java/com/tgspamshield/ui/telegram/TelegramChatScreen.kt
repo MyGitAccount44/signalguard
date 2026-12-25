@@ -28,6 +28,7 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.consumeWindowInsets
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
@@ -38,6 +39,7 @@ import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
@@ -50,7 +52,6 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.ExitToApp
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Check
@@ -133,6 +134,7 @@ import com.tgspamshield.ui.common.ChatDateDivider
 import com.tgspamshield.ui.common.ChatWallpaperBackground
 import com.tgspamshield.ui.common.CompactMessageTextWithMeta
 import com.tgspamshield.ui.common.ConversationAvatar
+import com.tgspamshield.ui.common.FloatingChatTopBar
 import com.tgspamshield.ui.common.FloatingComposerBar
 import com.tgspamshield.ui.common.InlineVideoPlayerView
 import com.tgspamshield.ui.common.LinkifiedMessageText
@@ -724,80 +726,11 @@ fun TelegramChatContent(
                         }
                     },
                 )
-            } else {
-                TopAppBar(
-                    title = {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            ConversationAvatar(
-                                title = headerTitle,
-                                avatarLocalPath = uiState.chatAvatarLocalPath,
-                                size = 38.dp,
-                                showOnlineIndicator = uiState.isPeerOnline,
-                                modifier = Modifier.testTag("chat_topbar_avatar"),
-                            )
-                            Spacer(modifier = Modifier.width(10.dp))
-                            Column {
-                                Text(
-                                    text = headerTitle,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
-                                )
-                                val showOnlineSubtitle =
-                                    uiState.kind == TelegramChatKind.PRIVATE && uiState.isPeerOnline
-                                val subtitle = when {
-                                    showOnlineSubtitle -> "Online"
-                                    uiState.kind == TelegramChatKind.BASIC_GROUP ||
-                                        uiState.kind == TelegramChatKind.SUPERGROUP -> {
-                                        if (uiState.memberCount != null) {
-                                            formatGroupMemberCount(uiState.memberCount)
-                                        } else {
-                                            uiState.chatSubtitle
-                                        }
-                                    }
-                                    else -> uiState.chatSubtitle
-                                }
-                                if (!subtitle.isNullOrBlank()) {
-                                    Text(
-                                        text = subtitle,
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = if (showOnlineSubtitle) {
-                                            Color(0xFF22C55E)
-                                        } else {
-                                            MaterialTheme.colorScheme.onSurfaceVariant
-                                        },
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis,
-                                    )
-                                }
-                            }
-                        }
-                    },
-                    navigationIcon = {
-                        IconButton(
-                            onClick = onBack,
-                            modifier = Modifier.testTag("btn_tg_chat_back"),
-                        ) {
-                            Icon(
-                                imageVector = Icons.AutoMirrored.Filled.ArrowBack,
-                                contentDescription = "Back",
-                            )
-                        }
-                    },
-                    actions = {
-                        IconButton(
-                            onClick = onOpenInTelegram,
-                            modifier = Modifier.testTag("btn_open_in_telegram"),
-                        ) {
-                            Icon(
-                                imageVector = Icons.AutoMirrored.Filled.ExitToApp,
-                                contentDescription = "Open in Telegram",
-                            )
-                        }
-                    },
-                )
             }
         },
     ) { innerPadding ->
+        val statusBarTopPadding = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
+        val topListPadding = if (isMultiSelectMode) 12.dp else statusBarTopPadding + 76.dp
         Column(
             modifier = Modifier
                 .fillMaxSize()
@@ -806,32 +739,6 @@ fun TelegramChatContent(
                 .navigationBarsPadding()
                 .imePadding(),
         ) {
-            if (uiState.errorMessage != null) {
-                Surface(
-                    color = MaterialTheme.colorScheme.errorContainer,
-                    contentColor = MaterialTheme.colorScheme.onErrorContainer,
-                    shape = MaterialTheme.shapes.medium,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 16.dp, vertical = 6.dp),
-                ) {
-                    Row(
-                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                    ) {
-                        Text(
-                            text = uiState.errorMessage,
-                            style = MaterialTheme.typography.bodySmall,
-                            modifier = Modifier.weight(1f),
-                        )
-                        TextButton(onClick = onDismissError) {
-                            Text("Dismiss")
-                        }
-                    }
-                }
-            }
-
             ChatWallpaperBackground(
                 pattern = appearance.chatBackgroundPattern,
                 modifier = Modifier
@@ -861,7 +768,12 @@ fun TelegramChatContent(
                             modifier = Modifier
                                 .fillMaxSize()
                                 .testTag("tg_chat_message_list"),
-                            contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
+                            contentPadding = PaddingValues(
+                                start = 16.dp,
+                                end = 16.dp,
+                                top = topListPadding,
+                                bottom = 12.dp,
+                            ),
                             verticalArrangement = Arrangement.spacedBy(0.dp),
                         ) {
                             if (uiState.isLoadingOlder) {
@@ -925,6 +837,7 @@ fun TelegramChatContent(
                                         showSenderName = showSenderNameInBubbles && !isGroupedWithPrevious,
                                         showSenderAvatarColumn = showSenderNameInBubbles && !message.isOutgoing,
                                         showSenderAvatar = showSenderNameInBubbles && !message.isOutgoing && !isGroupedWithNext,
+                                        isGroupedWithNext = isGroupedWithNext,
                                         downloadedPaths = uiState.downloadedPaths,
                                         downloadingFileIds = uiState.downloadingFileIds,
                                         isMultiSelectMode = isMultiSelectMode,
@@ -1019,6 +932,89 @@ fun TelegramChatContent(
                                 contentDescription = "Scroll to bottom",
                                 modifier = Modifier.size(24.dp),
                             )
+                        }
+                    }
+                }
+
+                Column(
+                    modifier = Modifier
+                        .align(Alignment.TopCenter)
+                        .fillMaxWidth(),
+                ) {
+                    if (!isMultiSelectMode) {
+                        val showOnlineSubtitle =
+                            uiState.kind == TelegramChatKind.PRIVATE && uiState.isPeerOnline
+                        val subtitle = when {
+                            showOnlineSubtitle -> "Online"
+                            uiState.kind == TelegramChatKind.BASIC_GROUP ||
+                                uiState.kind == TelegramChatKind.SUPERGROUP -> {
+                                if (uiState.memberCount != null) {
+                                    formatGroupMemberCount(uiState.memberCount)
+                                } else {
+                                    uiState.chatSubtitle
+                                }
+                            }
+                            else -> uiState.chatSubtitle
+                        }
+                        FloatingChatTopBar(
+                            title = headerTitle,
+                            subtitle = subtitle,
+                            subtitleColor = if (showOnlineSubtitle) {
+                                Color(0xFF22C55E)
+                            } else {
+                                MaterialTheme.colorScheme.onSurfaceVariant
+                            },
+                            avatarLocalPath = uiState.chatAvatarLocalPath,
+                            avatarTestTag = "chat_topbar_avatar",
+                            showOnlineIndicator = uiState.isPeerOnline,
+                            onBack = onBack,
+                            backButtonTestTag = "btn_tg_chat_back",
+                            barTestTag = "floating_chat_top_bar",
+                            trailingAction = { pillColor, borderColor ->
+                                Surface(
+                                    onClick = onOpenInTelegram,
+                                    shape = CircleShape,
+                                    color = pillColor,
+                                    contentColor = MaterialTheme.colorScheme.onSurface,
+                                    border = BorderStroke(0.5.dp, borderColor),
+                                    modifier = Modifier
+                                        .size(42.dp)
+                                        .testTag("btn_open_in_telegram"),
+                                ) {
+                                    Box(contentAlignment = Alignment.Center) {
+                                        Icon(
+                                            imageVector = Icons.AutoMirrored.Filled.ExitToApp,
+                                            contentDescription = "Open in Telegram",
+                                        )
+                                    }
+                                }
+                            },
+                        )
+                    }
+
+                    if (uiState.errorMessage != null) {
+                        Surface(
+                            color = MaterialTheme.colorScheme.errorContainer,
+                            contentColor = MaterialTheme.colorScheme.onErrorContainer,
+                            shape = MaterialTheme.shapes.medium,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 16.dp, vertical = 6.dp),
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                            ) {
+                                Text(
+                                    text = uiState.errorMessage,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    modifier = Modifier.weight(1f),
+                                )
+                                TextButton(onClick = onDismissError) {
+                                    Text("Dismiss")
+                                }
+                            }
                         }
                     }
                 }
@@ -1313,6 +1309,7 @@ private fun TelegramMessageBubble(
     isMultiSelectMode: Boolean,
     isSelected: Boolean,
     isHighlighted: Boolean = false,
+    isGroupedWithNext: Boolean = false,
     onRequestMediaDownload: (Int) -> Unit,
     onDownloadAndOpenDocument: (Int, String?) -> Unit = { fileId, _ -> onRequestMediaDownload(fileId) },
     onOpenDocument: (String, String?) -> Unit = { _, _ -> },
@@ -1354,6 +1351,7 @@ private fun TelegramMessageBubble(
     val bubbleShape = modernBubbleShape(
         isOutgoing = message.isOutgoing,
         cornerRadiusDp = appearance.messageCornerRadiusDp,
+        isGroupedWithNext = isGroupedWithNext,
     )
     val containerColor = if (isIncoming) {
         appearance.bubbleColors.incomingContainer
