@@ -2,6 +2,9 @@ package com.tgspamshield.sms
 
 import android.content.ContentProvider
 import android.content.ContentValues
+import android.content.Context
+import android.content.ContextWrapper
+import android.content.Intent
 import android.database.Cursor
 import android.database.MatrixCursor
 import android.net.Uri
@@ -22,8 +25,12 @@ import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.Shadows
 import org.robolectric.annotation.Config
+import org.robolectric.shadows.ShadowBitmapFactory
 import org.robolectric.shadows.ShadowContentResolver
+import java.awt.image.BufferedImage
+import java.io.ByteArrayOutputStream
 import java.io.File
+import javax.imageio.ImageIO
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [34])
@@ -35,6 +42,7 @@ class AndroidSmsStoreTest {
     @Before
     fun setUp() {
         app = ApplicationProvider.getApplicationContext()
+        ShadowBitmapFactory.reset()
         cleanMmsArtifacts()
         app.getSystemService(SmsManager::class.java)?.let { manager ->
             Shadows.shadowOf(manager).clearLastSentMultimediaMessageParams()
@@ -43,6 +51,7 @@ class AndroidSmsStoreTest {
 
     @After
     fun tearDown() {
+        ShadowBitmapFactory.reset()
         cleanMmsArtifacts()
     }
 
@@ -99,15 +108,148 @@ class AndroidSmsStoreTest {
     }
 
     @Test
-    fun sendMmsRejectsOversizedGifGracefullyReturningFalse() = runTest {
-        val oversizedGif = File(app.cacheDir, "oversized.gif").apply {
-            writeBytes(ByteArray(1_572_865) { 0x47 })
+    fun sendMmsGrantsReadUriPermissionToMmsServicesBeforeSending() = runTest {
+        val gifFile = File(app.cacheDir, "grant_test.gif").apply {
+            writeBytes(buildValidGifBytes(minSizeBytes = 64))
+        }
+        val smsManager = app.getSystemService(SmsManager::class.java)!!
+        val grantedPermissions = mutableListOf<Triple<String?, Uri?, Int>>()
+        val recordingContext = object : ContextWrapper(app) {
+            override fun getApplicationContext(): Context = this
+
+            override fun grantUriPermission(toPackage: String?, uri: Uri?, modeFlags: Int) {
+                assertNull(Shadows.shadowOf(smsManager).lastSentMultimediaMessageParams)
+                grantedPermissions += Triple(toPackage, uri, modeFlags)
+                super.grantUriPermission(toPackage, uri, modeFlags)
+            }
+        }
+
+        val store = AndroidSmsStore(recordingContext, nowEpochMs = { fixedNowMs })
+        val sent = store.sendMms(
+            address = "+15550100",
+            mediaPath = gifFile.absolutePath,
+            mimeType = "image/gif",
+            caption = "Grant check",
+        )
+
+        assertTrue(sent)
+        val sentParams = Shadows.shadowOf(smsManager).lastSentMultimediaMessageParams
+        assertNotNull(sentParams)
+        val expectedUri = sentParams!!.contentUri
+        assertTrue(
+            grantedPermissions.contains(
+                Triple("com.android.mms.service", expectedUri, Intent.FLAG_GRANT_READ_URI_PERMISSION),
+            ),
+        )
+        assertTrue(
+            grantedPermissions.contains(
+                Triple("com.android.phone", expectedUri, Intent.FLAG_GRANT_READ_URI_PERMISSION),
+            ),
+        )
+    }
+
+    @Test
+    fun sendMmsIgnoresGrantUriPermissionExceptionFromMissingPackage() = runTest {
+        val gifFile = File(app.cacheDir, "grant_throw_test.gif").apply {
+            writeBytes(buildValidGifBytes(minSizeBytes = 64))
+        }
+        val smsManager = app.getSystemService(SmsManager::class.java)!!
+        val grantedPackages = mutableListOf<String?>()
+        val throwingContext = object : ContextWrapper(app) {
+            override fun getApplicationContext(): Context = this
+
+            override fun grantUriPermission(toPackage: String?, uri: Uri?, modeFlags: Int) {
+                if (toPackage == "com.android.phone") {
+                    throw SecurityException("Package com.android.phone not present")
+                }
+                grantedPackages += toPackage
+                super.grantUriPermission(toPackage, uri, modeFlags)
+            }
+        }
+
+        val store = AndroidSmsStore(throwingContext, nowEpochMs = { fixedNowMs })
+        val sent = store.sendMms(
+            address = "+15550100",
+            mediaPath = gifFile.absolutePath,
+            mimeType = "image/gif",
+            caption = "Missing OEM pkg",
+        )
+
+        assertTrue(sent)
+        assertEquals(listOf("com.android.mms.service"), grantedPackages)
+        assertNotNull(Shadows.shadowOf(smsManager).lastSentMultimediaMessageParams)
+    }
+
+    @Test
+    fun sendMmsAcceptsTwoMbGifAsGifWithoutFailing() = runTest {
+        val twoMbGifSize = 2 * 1024 * 1024
+        val twoMbGif = File(app.cacheDir, "two_mb.gif").apply {
+            writeBytes(buildValidGifBytes(minSizeBytes = twoMbGifSize))
         }
 
         val store = AndroidSmsStore(app, nowEpochMs = { fixedNowMs })
         val sent = store.sendMms(
             address = "+15550100",
-            mediaPath = oversizedGif.absolutePath,
+            mediaPath = twoMbGif.absolutePath,
+            mimeType = "image/gif",
+            caption = "2MB gif",
+        )
+
+        assertTrue(sent)
+        val smsManager = app.getSystemService(SmsManager::class.java)!!
+        assertNotNull(Shadows.shadowOf(smsManager).lastSentMultimediaMessageParams)
+
+        val messages = store.getMessagesForThread(0L)
+        assertEquals(1, messages.size)
+        val record = messages.single()
+        assertTrue(record.isMms)
+        assertEquals("image/gif", record.mediaMimeType)
+        assertNotNull(record.mediaUri)
+        assertTrue(record.mediaUri!!.endsWith(".gif"))
+        assertEquals(twoMbGifSize.toLong(), File(record.mediaUri!!).length())
+    }
+
+    @Test
+    fun sendMmsFallsBackToJpegWhenGifExceedsThreeMb() = runTest {
+        val oversizedValidGif = File(app.cacheDir, "oversized_valid.gif").apply {
+            writeBytes(buildValidGifBytes(minSizeBytes = 3 * 1024 * 1024 + 1024))
+        }
+
+        val store = AndroidSmsStore(app, nowEpochMs = { fixedNowMs })
+        val sent = store.sendMms(
+            address = "+15550100",
+            mediaPath = oversizedValidGif.absolutePath,
+            mimeType = "image/gif",
+            caption = "Fallback to JPEG",
+        )
+
+        assertTrue(sent)
+        val smsManager = app.getSystemService(SmsManager::class.java)!!
+        assertNotNull(Shadows.shadowOf(smsManager).lastSentMultimediaMessageParams)
+
+        val messages = store.getMessagesForThread(0L)
+        assertEquals(1, messages.size)
+        val record = messages.single()
+        assertTrue(record.isMms)
+        assertEquals("image/jpeg", record.mediaMimeType)
+        assertNotNull(record.mediaUri)
+        assertTrue(record.mediaUri!!.endsWith(".jpg"))
+        val savedFile = File(record.mediaUri!!)
+        assertTrue(savedFile.exists())
+        assertTrue(savedFile.length() in 1L..614_400L)
+    }
+
+    @Test
+    fun sendMmsReturnsFalseWhenOversizedGifFallbackDecodeFails() = runTest {
+        ShadowBitmapFactory.setAllowInvalidImageData(false)
+        val corruptOversizedGif = File(app.cacheDir, "oversized_corrupt.gif").apply {
+            writeBytes(ByteArray(3 * 1024 * 1024 + 1) { 0x47 })
+        }
+
+        val store = AndroidSmsStore(app, nowEpochMs = { fixedNowMs })
+        val sent = store.sendMms(
+            address = "+15550100",
+            mediaPath = corruptOversizedGif.absolutePath,
             mimeType = "image/gif",
             caption = "Too large",
         )
@@ -211,9 +353,24 @@ class AndroidSmsStoreTest {
         assertNull(messages[2].mediaUri)
     }
 
+    private fun buildValidGifBytes(minSizeBytes: Int): ByteArray {
+        val baos = ByteArrayOutputStream()
+        val image = BufferedImage(4, 4, BufferedImage.TYPE_INT_RGB)
+        ImageIO.write(image, "gif", baos)
+        val baseGif = baos.toByteArray()
+        if (baseGif.size >= minSizeBytes) {
+            return baseGif
+        }
+        return ByteArray(minSizeBytes).also { padded ->
+            System.arraycopy(baseGif, 0, padded, 0, baseGif.size)
+        }
+    }
+
     private fun cleanMmsArtifacts() {
         app.cacheDir.listFiles { file ->
-            file.name.startsWith("mms_out_") || file.name.endsWith(".gif")
+            file.name.startsWith("mms_out_") ||
+                file.name.endsWith(".gif") ||
+                file.name.endsWith(".jpg")
         }?.forEach { it.delete() }
         File(app.filesDir, "mms_media").deleteRecursively()
     }
