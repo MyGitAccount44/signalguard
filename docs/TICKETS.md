@@ -51,6 +51,7 @@
 | M32: Reactions Server Sync, Strict Bounded GIF/Video Sizing & Inline Video Playback (`SignalGuard v1.1.1`, `versionCode = 16`) | `milestone-32-reactions-media-fixes` | Completed | PASS (`457/457` tests, `0` lint errors) | `local/git` |
 | M33: UI Polish — Bottom-Aligned Group Avatars, Online Ring & Scroll-to-Bottom Button (`SignalGuard v1.2.0`, `versionCode = 17`) | `milestone-33-ui-polish` | Completed | PASS (`461/461` tests, `0` lint errors) | `local/git` |
 | M34: Fetch Older/Out-of-Page Replied-To Messages via TDLib `GetRepliedMessage` (`SignalGuard v1.2.1`, `versionCode = 18`) | `milestone-34-older-reply-preview` | Completed | PASS (`466/466` tests, `0` lint errors) | `local/git` |
+| M35: Telegram Visual Parity Upgrade (`SignalGuard v1.3.0`, `versionCode = 19`) | `milestone-35-telegram-visuals` | Completed | PASS (`481/481` tests, `0` lint errors) | `local/git` |
 
 ## Ticket Board
 | ID | GH Issue / PR | Milestone | Tier | Role | Summary | Status |
@@ -165,6 +166,11 @@
 | `T-3303` | `local/git` | M33 | `flash` | `qa_worker` | Mandatory QA & Audit: `BUG-3301` verified, `TICKETS.md` updated, invariant audit (all PASS) & Gradle QA (`461/461` tests, `0` lint errors, `assembleDebug`/`lintDebug` PASS) | DONE |
 | `T-3401` | `local/git` | M34 | `flash` | `dev_worker` | Resolve out-of-page & quoted replies via TDLib `GetRepliedMessage` + `replyPreviewCache`, ViewModel cross-page fallback & `v1.2.1` (`versionCode = 18`) bump | DONE (Merged `d5ca62f` via `--no-ff` into `milestone-34-older-reply-preview`) |
 | `T-3402` | `local/git` | M34 | `flash` | `qa_worker` | Mandatory QA & Audit: `TICKETS.md` updated, invariant audit (all PASS) & Gradle QA (`466/466` tests, `0` lint errors, `assembleDebug`/`lintDebug` PASS) | DONE |
+| `T-3501` | `local/git` | M35 | `flash` | `dev_worker` | Real group member count (`TdLibClientImpl`/`MessagingModels`) and locale-aware 12h/24h message timestamps (`formatChatTime`) | DONE (Merged `be34f25` into `milestone-35-telegram-visuals`) |
+| `T-3502` | `local/git` | M35 | `flash` | `dev_worker` | In-bubble group sender names, deterministic sender colors, and color-matched reply bars | DONE (Merged `1d0e3be` into `milestone-35-telegram-visuals`) |
+| `T-3503` | `local/git` | M35 | `flash` | `dev_worker` | Floating pill top bar, bubble tail & link preview polish, and `v1.3.0` (`versionCode = 19`) bump | DONE (Merged `49d19f3` into `milestone-35-telegram-visuals`) |
+| `BUG-3501` | `local/git` | M35 | `flash` | `qa_worker` | Set `Settings.System.TIME_12_24 = "24"` and `Locale.US` (restored in `finally`) in `TelegramChatScreenTest.editedMessagesRenderEditedTimestampInInlineAndBottomMetaWhileUneditedOmitEdited` | DONE (Fixed in `T-3504`) |
+| `T-3504` | `local/git` | M35 | `flash` | `qa_worker` | Mandatory QA & Audit: `BUG-3501` fixed, `TICKETS.md` updated, invariant audit (all PASS) & Gradle QA (`481/481` tests, `0` lint errors, `assembleDebug`/`lintDebug` PASS) | DONE |
 
 ## Bug Tracker (`BUG-*` synced with GitHub Issues)
 | Bug ID | GH Issue | Milestone | Found By | Summary | Status |
@@ -197,3 +203,4 @@
 | `BUG-3101` | `N/A` | M31 | `qa_worker` (`T-3104`) | `AndroidAllowedMessageNotifierTest.notifyAllowedMessageFallsBackToBigTextStyleWhenMediaThumbnailPathIsMissingOrInvalid` failed (`BigPictureStyle` instead of `BigTextStyle`) because Robolectric legacy `ShadowBitmapFactory` decodes arbitrary non-image bytes unless `ShadowBitmapFactory.setAllowInvalidImageData(false)` is enabled | Fixed in `T-3104` |
 | `BUG-3201` | `N/A` | M32 | `qa_worker` (`T-3204`) | `TdLibClientImplTest.openChatCloseChatAndViewMessagesSendExpectedTdApiFunctionsAndSkipEmptyViewMessages` failed with `TdLibException (404): No fake handler for OpenChat` due to missing `OpenChat`/`CloseChat`/`ViewMessages` handlers on `FakeTdRawClient` | Fixed in `T-3204` |
 | `BUG-3301` | `N/A` | M33 | `qa_worker` (`T-3303`) | Unqualified `AnimatedVisibility(...)` inside `Box` within `Column` in `SmsThreadScreen.kt:553` and `TelegramChatScreen.kt:985` resolved to `ColumnScope.AnimatedVisibility`, failing `:app:compileDebugKotlin`; qualified with `androidx.compose.animation.AnimatedVisibility` | Fixed (`63423d6`) |
+| `BUG-3501` | `N/A` | M35 | `qa_worker` (`T-3504`) | `TelegramChatScreenTest.editedMessagesRenderEditedTimestampInInlineAndBottomMetaWhileUneditedOmitEdited` failed (`edited 13:18` not found under Robolectric 12h default) after `T-3501` switched `TelegramMessageMeta` to locale-aware `formatChatTime(context, ...)`; configured `Settings.System.TIME_12_24 = "24"` and `Locale.US` with `finally` restore | Fixed in `T-3504` |

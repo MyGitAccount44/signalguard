@@ -5382,9 +5382,14 @@ class TelegramChatScreenTest {
 
     @Test
     fun editedMessagesRenderEditedTimestampInInlineAndBottomMetaWhileUneditedOmitEdited() {
+        val context = ApplicationProvider.getApplicationContext<android.content.Context>()
+        val originalSetting = Settings.System.getString(context.contentResolver, Settings.System.TIME_12_24)
         val originalTz = TimeZone.getDefault()
-        TimeZone.setDefault(TimeZone.getTimeZone("UTC"))
+        val originalLocale = Locale.getDefault()
         try {
+            TimeZone.setDefault(TimeZone.getTimeZone("UTC"))
+            Locale.setDefault(Locale.US)
+            Settings.System.putString(context.contentResolver, Settings.System.TIME_12_24, "24")
             val chatId = 701L
             val editedInlineMs = Instant.parse("2026-12-20T13:18:00Z").toEpochMilli()
             val uneditedMs = Instant.parse("2026-12-20T13:19:00Z").toEpochMilli()
@@ -5473,7 +5478,9 @@ class TelegramChatScreenTest {
                 .boundsInRoot
             assertEquals(reply3Bounds.right, meta3Bounds.right, 2f)
         } finally {
+            Settings.System.putString(context.contentResolver, Settings.System.TIME_12_24, originalSetting)
             TimeZone.setDefault(originalTz)
+            Locale.setDefault(originalLocale)
         }
     }
 
