@@ -10,6 +10,7 @@ import android.database.MatrixCursor
 import android.net.Uri
 import android.provider.Telephony
 import android.telephony.SmsManager
+import androidx.core.content.FileProvider
 import androidx.test.core.app.ApplicationProvider
 import com.tgspamshield.ShieldApplication
 import kotlinx.coroutines.test.runTest
@@ -27,10 +28,7 @@ import org.robolectric.Shadows
 import org.robolectric.annotation.Config
 import org.robolectric.shadows.ShadowBitmapFactory
 import org.robolectric.shadows.ShadowContentResolver
-import java.awt.image.BufferedImage
-import java.io.ByteArrayOutputStream
 import java.io.File
-import javax.imageio.ImageIO
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [34])
@@ -43,6 +41,7 @@ class AndroidSmsStoreTest {
     fun setUp() {
         app = ApplicationProvider.getApplicationContext()
         ShadowBitmapFactory.reset()
+        clearFileProviderCache()
         cleanMmsArtifacts()
         app.getSystemService(SmsManager::class.java)?.let { manager ->
             Shadows.shadowOf(manager).clearLastSentMultimediaMessageParams()
@@ -52,6 +51,7 @@ class AndroidSmsStoreTest {
     @After
     fun tearDown() {
         ShadowBitmapFactory.reset()
+        clearFileProviderCache()
         cleanMmsArtifacts()
     }
 
@@ -354,15 +354,31 @@ class AndroidSmsStoreTest {
     }
 
     private fun buildValidGifBytes(minSizeBytes: Int): ByteArray {
-        val baos = ByteArrayOutputStream()
-        val image = BufferedImage(4, 4, BufferedImage.TYPE_INT_RGB)
-        ImageIO.write(image, "gif", baos)
-        val baseGif = baos.toByteArray()
+        // Minimal valid 1x1 GIF89a image (header, LSD, 2-color GCT, image descriptor, LZW data, trailer)
+        val baseGif = byteArrayOf(
+            0x47, 0x49, 0x46, 0x38, 0x39, 0x61, // GIF89a
+            0x01, 0x00, 0x01, 0x00,             // 1x1
+            0x80.toByte(), 0x00, 0x00,          // GCT flag=1, 2 colors
+            0x00, 0x00, 0x00,                   // Color 0: black
+            0xFF.toByte(), 0xFF.toByte(), 0xFF.toByte(), // Color 1: white
+            0x2C, 0x00, 0x00, 0x00, 0x00,       // Image descriptor
+            0x01, 0x00, 0x01, 0x00, 0x00,       // 1x1, no LCT
+            0x02, 0x02, 0x44, 0x01, 0x00,       // LZW min code size=2, 2 bytes: clear(4), idx(0), EOI(5)
+            0x3B,                               // Trailer
+        )
         if (baseGif.size >= minSizeBytes) {
             return baseGif
         }
         return ByteArray(minSizeBytes).also { padded ->
             System.arraycopy(baseGif, 0, padded, 0, baseGif.size)
+        }
+    }
+
+    private fun clearFileProviderCache() {
+        runCatching {
+            val field = FileProvider::class.java.getDeclaredField("sCache")
+            field.isAccessible = true
+            (field.get(null) as? MutableMap<*, *>)?.clear()
         }
     }
 
