@@ -625,6 +625,41 @@ class TdLibClientImpl(
         return mapTdMessage(sent, chatCache[chatId]?.title.orEmpty())
     }
 
+    override suspend fun sendDocument(
+        chatId: Long,
+        filePath: String,
+        caption: String,
+        replyToMessageId: Long,
+    ): Boolean {
+        if (filePath.isBlank()) return false
+        val replyTo = replyToMessageId.takeIf { it > 0L }?.let {
+            TdApi.InputMessageReplyToMessage(it, null, 0)
+        }
+        return try {
+            sendQuery<TdApi.Message>(
+                TdApi.SendMessage(
+                    /* chatId = */ chatId,
+                    /* topicId = */ null,
+                    /* replyTo = */ replyTo,
+                    /* options = */ null,
+                    /* replyMarkup = */ null,
+                    /* inputMessageContent = */ TdApi.InputMessageDocument(
+                        /* document = */ TdApi.InputFileLocal(filePath),
+                        /* thumbnail = */ null,
+                        /* disableContentTypeDetection = */ false,
+                        /* caption = */ TdApi.FormattedText(caption, emptyArray()),
+                    ),
+                ),
+            )
+            _chatUpdates.tryEmit(chatId)
+            true
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Throwable) {
+            false
+        }
+    }
+
     override suspend fun downloadFile(fileId: Int): String? {
         if (fileId <= 0) return null
         val result = try {

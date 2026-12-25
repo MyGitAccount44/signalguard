@@ -6,8 +6,10 @@ import android.content.ContentValues
 import android.content.Intent
 import android.content.pm.ProviderInfo
 import android.database.Cursor
+import android.database.MatrixCursor
 import android.net.Uri
 import android.os.ParcelFileDescriptor
+import android.provider.OpenableColumns
 import androidx.test.core.app.ApplicationProvider
 import org.junit.After
 import org.junit.Assert.assertArrayEquals
@@ -192,5 +194,133 @@ class ShareIntentParserTest {
                 cacheDir,
             ),
         )
+    }
+
+    @Test
+    fun parseShareIntentCopiesApkPreservingOriginalFilenameSizeAndSharedSubdir() {
+        val apkBytes = ByteArray(2048) { idx -> (idx % 251).toByte() }
+        val sourceFile = File(cacheDir, "raw_source_blob").apply { writeBytes(apkBytes) }
+        val authority = "com.tgspamshield.test.share.apk"
+        val provider = object : ContentProvider() {
+            override fun onCreate(): Boolean = true
+            override fun query(
+                uri: Uri,
+                projection: Array<out String>?,
+                selection: String?,
+                selectionArgs: Array<out String>?,
+                sortOrder: String?,
+            ): Cursor {
+                val cols = projection ?: arrayOf(OpenableColumns.DISPLAY_NAME, OpenableColumns.SIZE)
+                val cursor = MatrixCursor(cols)
+                val row = cols.map { col ->
+                    when (col) {
+                        OpenableColumns.DISPLAY_NAME -> "signalguard-v1.5.0.apk"
+                        OpenableColumns.SIZE -> apkBytes.size.toLong()
+                        else -> null
+                    }
+                }.toTypedArray()
+                cursor.addRow(row)
+                return cursor
+            }
+
+            override fun getType(uri: Uri): String = "application/vnd.android.package-archive"
+            override fun insert(uri: Uri, values: ContentValues?): Uri? = null
+            override fun delete(uri: Uri, selection: String?, selectionArgs: Array<out String>?): Int = 0
+            override fun update(
+                uri: Uri,
+                values: ContentValues?,
+                selection: String?,
+                selectionArgs: Array<out String>?,
+            ): Int = 0
+
+            override fun openFile(uri: Uri, mode: String): ParcelFileDescriptor =
+                ParcelFileDescriptor.open(sourceFile, ParcelFileDescriptor.MODE_READ_ONLY)
+        }.apply {
+            attachInfo(context, ProviderInfo().apply { this.authority = authority })
+        }
+        ShadowContentResolver.registerProviderInternal(authority, provider)
+
+        val uri = Uri.parse("content://$authority/downloads/42")
+        val intent = Intent(Intent.ACTION_SEND).apply {
+            type = "*/*"
+            putExtra(Intent.EXTRA_STREAM, uri)
+        }
+
+        val payload = parseShareIntent(intent, context.contentResolver, cacheDir)
+
+        assertNotNull(payload)
+        assertEquals("application/vnd.android.package-archive", payload!!.mimeType)
+        assertEquals("signalguard-v1.5.0.apk", payload.fileName)
+        assertEquals(apkBytes.size.toLong(), payload.fileSizeBytes)
+        val copiedPath = payload.mediaFilePath
+        assertNotNull(copiedPath)
+        val copiedFile = File(copiedPath!!)
+        assertTrue(copiedFile.exists())
+        assertEquals("signalguard-v1.5.0.apk", copiedFile.name)
+        val timestampDir = copiedFile.parentFile
+        assertNotNull(timestampDir)
+        assertTrue(timestampDir!!.name.toLongOrNull() != null)
+        val sharedRootDir = timestampDir.parentFile
+        assertNotNull(sharedRootDir)
+        assertEquals("shared", sharedRootDir!!.name)
+        assertEquals(cacheDir, sharedRootDir.parentFile)
+        assertArrayEquals(apkBytes, copiedFile.readBytes())
+    }
+
+    @Test
+    fun parseShareIntentSanitizesUnsafeDisplayNameAndFallsBackToCopiedLength() {
+        val pdfBytes = "%PDF-1.4\ntest-content".toByteArray()
+        val sourceFile = File(cacheDir, "raw_pdf_blob").apply { writeBytes(pdfBytes) }
+        val authority = "com.tgspamshield.test.share.pdf"
+        val provider = object : ContentProvider() {
+            override fun onCreate(): Boolean = true
+            override fun query(
+                uri: Uri,
+                projection: Array<out String>?,
+                selection: String?,
+                selectionArgs: Array<out String>?,
+                sortOrder: String?,
+            ): Cursor {
+                val cursor = MatrixCursor(arrayOf(OpenableColumns.DISPLAY_NAME, OpenableColumns.SIZE))
+                cursor.addRow(arrayOf("../../bad\u0000name/report..pdf", null))
+                return cursor
+            }
+
+            override fun getType(uri: Uri): String = "application/pdf"
+            override fun insert(uri: Uri, values: ContentValues?): Uri? = null
+            override fun delete(uri: Uri, selection: String?, selectionArgs: Array<out String>?): Int = 0
+            override fun update(
+                uri: Uri,
+                values: ContentValues?,
+                selection: String?,
+                selectionArgs: Array<out String>?,
+            ): Int = 0
+
+            override fun openFile(uri: Uri, mode: String): ParcelFileDescriptor =
+                ParcelFileDescriptor.open(sourceFile, ParcelFileDescriptor.MODE_READ_ONLY)
+        }.apply {
+            attachInfo(context, ProviderInfo().apply { this.authority = authority })
+        }
+        ShadowContentResolver.registerProviderInternal(authority, provider)
+
+        val uri = Uri.parse("content://$authority/item/9")
+        val intent = Intent(Intent.ACTION_SEND).apply {
+            type = "application/pdf"
+            putExtra(Intent.EXTRA_STREAM, uri)
+        }
+
+        val payload = parseShareIntent(intent, context.contentResolver, cacheDir)
+
+        assertNotNull(payload)
+        assertEquals("application/pdf", payload!!.mimeType)
+        assertEquals(pdfBytes.size.toLong(), payload.fileSizeBytes)
+        val copiedFile = File(payload.mediaFilePath!!)
+        assertTrue(copiedFile.exists())
+        assertTrue(!copiedFile.name.contains("/"))
+        assertTrue(!copiedFile.name.contains("\\"))
+        assertTrue(!copiedFile.name.contains(".."))
+        assertTrue(!copiedFile.name.contains("\u0000"))
+        assertEquals("shared", copiedFile.parentFile?.parentFile?.name)
+        assertArrayEquals(pdfBytes, copiedFile.readBytes())
     }
 }

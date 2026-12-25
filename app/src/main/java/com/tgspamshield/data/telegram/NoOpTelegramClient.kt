@@ -88,6 +88,13 @@ class NoOpTelegramClient : TelegramClient {
             replyToMessageId = replyToMessageId,
         )
 
+    override suspend fun sendDocument(
+        chatId: Long,
+        filePath: String,
+        caption: String,
+        replyToMessageId: Long,
+    ): Boolean = false
+
     override suspend fun downloadFile(fileId: Int): String? = null
 
     override suspend fun toggleReaction(
