@@ -5,8 +5,6 @@ import android.content.Intent
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
-import android.provider.OpenableColumns
-import android.webkit.MimeTypeMap
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
@@ -17,12 +15,12 @@ import androidx.compose.runtime.setValue
 import com.tgspamshield.domain.messaging.TelegramChatKind
 import com.tgspamshield.service.AndroidAllowedMessageNotifier
 import com.tgspamshield.sms.AndroidIncomingSmsNotifier
+import com.tgspamshield.ui.common.copyUriToShareCache
 import com.tgspamshield.ui.navigation.ShieldApp
 import com.tgspamshield.ui.navigation.SmsDeepLink
 import com.tgspamshield.ui.navigation.TelegramDeepLink
 import com.tgspamshield.ui.theme.TgSpamShieldTheme
 import java.io.File
-import java.util.Locale
 
 data class PendingSharePayload(
     val text: String? = null,
@@ -209,34 +207,19 @@ internal fun parseShareIntent(
     }
 
     if (streamUri != null) {
-        val resolverMime = contentResolver.getType(streamUri)?.trim()?.takeIf { it.isNotBlank() }
-        val intentMime = intent.type?.trim()?.takeIf { it.isNotBlank() }
-        val resolvedMimeType = when {
-            resolverMime != null && !resolverMime.endsWith("/*") -> resolverMime
-            intentMime != null && !intentMime.endsWith("/*") -> intentMime
-            resolverMime != null && resolverMime != "*/*" -> resolverMime
-            intentMime != null && intentMime != "*/*" -> intentMime
-            else -> "application/octet-stream"
-        }
-        val metadata = queryStreamMetadata(contentResolver, streamUri)
-        val ext = resolveExtensionForMimeType(resolvedMimeType)
-        val sanitizedDisplayName = sanitizeSharedFileName(metadata.displayName)
-        val copiedFile = copySharedStreamToCache(
+        val copied = copyUriToShareCache(
             contentResolver = contentResolver,
             uri = streamUri,
             cacheDir = cacheDir,
-            preferredFileName = sanitizedDisplayName,
-            fallbackExt = ext,
+            fallbackMimeType = intent.type,
         )
-        if (copiedFile != null) {
-            val resolvedSizeBytes = metadata.sizeBytes?.takeIf { it > 0L }
-                ?: copiedFile.length().takeIf { it > 0L }
+        if (copied != null) {
             return PendingSharePayload(
                 text = combinedText,
-                mediaFilePath = copiedFile.absolutePath,
-                mimeType = resolvedMimeType,
-                fileName = copiedFile.name,
-                fileSizeBytes = resolvedSizeBytes,
+                mediaFilePath = copied.file.absolutePath,
+                mimeType = copied.mimeType,
+                fileName = copied.file.name,
+                fileSizeBytes = copied.sizeBytes,
             )
         }
     }
@@ -258,122 +241,5 @@ private fun extractStreamUri(intent: Intent): Uri? {
     } else {
         @Suppress("DEPRECATION")
         intent.getParcelableExtra(Intent.EXTRA_STREAM)
-    }
-}
-
-private data class SharedStreamMetadata(
-    val displayName: String? = null,
-    val sizeBytes: Long? = null,
-)
-
-private fun queryStreamMetadata(
-    contentResolver: ContentResolver,
-    uri: Uri,
-): SharedStreamMetadata {
-    return try {
-        val projection = arrayOf(OpenableColumns.DISPLAY_NAME, OpenableColumns.SIZE)
-        contentResolver.query(uri, projection, null, null, null)?.use { cursor ->
-            if (!cursor.moveToFirst()) return SharedStreamMetadata()
-            val nameIdx = cursor.getColumnIndex(OpenableColumns.DISPLAY_NAME)
-            val sizeIdx = cursor.getColumnIndex(OpenableColumns.SIZE)
-            val name = if (nameIdx >= 0 && !cursor.isNull(nameIdx)) {
-                cursor.getString(nameIdx)
-            } else {
-                null
-            }
-            val size = if (sizeIdx >= 0 && !cursor.isNull(sizeIdx)) {
-                cursor.getLong(sizeIdx).takeIf { it > 0L }
-            } else {
-                null
-            }
-            SharedStreamMetadata(displayName = name, sizeBytes = size)
-        } ?: SharedStreamMetadata()
-    } catch (_: Throwable) {
-        SharedStreamMetadata()
-    }
-}
-
-internal fun sanitizeSharedFileName(rawName: String?): String? {
-    val trimmed = rawName?.trim() ?: return null
-    if (trimmed.isEmpty()) return null
-    val cleaned = buildString(trimmed.length) {
-        for (ch in trimmed) {
-            when {
-                ch.code < 32 || ch.code == 127 -> Unit
-                ch == '/' || ch == '\\' -> append('_')
-                else -> append(ch)
-            }
-        }
-    }.trim().trimStart('.')
-    if (cleaned.isEmpty()) return null
-    val noTraversal = cleaned.replace("..", "_").trimStart('.')
-    return noTraversal
-        .takeIf { it.isNotBlank() && it != "." }
-        ?.take(180)
-}
-
-private fun resolveExtensionForMimeType(mimeType: String): String {
-    val normalized = mimeType.trim().lowercase(Locale.US).substringBefore(';').trim()
-    return when (normalized) {
-        "image/gif" -> "gif"
-        "image/png" -> "png"
-        "image/webp" -> "webp"
-        "image/jpeg", "image/jpg", "image/*" -> "jpg"
-        "application/vnd.android.package-archive" -> "apk"
-        "application/pdf" -> "pdf"
-        "application/zip", "application/x-zip-compressed" -> "zip"
-        else -> MimeTypeMap.getSingleton()
-            .getExtensionFromMimeType(normalized)
-            ?.takeIf { it.isNotBlank() }
-            ?: "bin"
-    }
-}
-
-private fun copySharedStreamToCache(
-    contentResolver: ContentResolver,
-    uri: Uri,
-    cacheDir: File,
-    preferredFileName: String?,
-    fallbackExt: String,
-): File? {
-    var targetDir: File? = null
-    var targetFile: File? = null
-    return try {
-        val timestamp = System.currentTimeMillis()
-        val sharedRoot = File(cacheDir, "shared")
-        var dir = File(sharedRoot, timestamp.toString())
-        var suffix = 1
-        while (dir.exists()) {
-            dir = File(sharedRoot, "${timestamp}_${suffix++}")
-        }
-        if (!dir.mkdirs() && !dir.exists()) {
-            return null
-        }
-        targetDir = dir
-
-        val effectiveFileName = preferredFileName ?: "shared_$timestamp.$fallbackExt"
-        val file = File(dir, effectiveFileName)
-        targetFile = file
-
-        val inputStream = contentResolver.openInputStream(uri) ?: run {
-            dir.delete()
-            return null
-        }
-        inputStream.use { input ->
-            file.outputStream().use { output ->
-                input.copyTo(output)
-            }
-        }
-        if (file.exists() && file.length() > 0L) {
-            file
-        } else {
-            file.delete()
-            dir.delete()
-            null
-        }
-    } catch (_: Throwable) {
-        targetFile?.delete()
-        targetDir?.delete()
-        null
     }
 }
