@@ -16,6 +16,7 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.Shadows
+import org.robolectric.shadows.ShadowBitmapFactory
 import java.io.ByteArrayInputStream
 import java.io.ByteArrayOutputStream
 import java.io.File
@@ -26,10 +27,12 @@ class LocalMediaHelperTest {
     @Before
     fun setUp() {
         LocalBitmapCache.clear()
+        ShadowBitmapFactory.setAllowInvalidImageData(false)
     }
 
     @After
     fun tearDown() {
+        ShadowBitmapFactory.reset()
         LocalBitmapCache.clear()
     }
 
