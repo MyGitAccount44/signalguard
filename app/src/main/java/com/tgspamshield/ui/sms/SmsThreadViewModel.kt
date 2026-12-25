@@ -45,13 +45,26 @@ class SmsThreadViewModel(
     private val nowEpochMs: () -> Long = { System.currentTimeMillis() },
     private val settingsRepository: SettingsRepository? = null,
     private val incomingSmsNotifier: IncomingSmsNotifier? = null,
+    initialMediaPath: String? = null,
+    initialMediaMimeType: String? = null,
+    initialShareNonce: Long = 0L,
 ) : ViewModel() {
+
+    private val cleanInitialMediaPath = initialMediaPath?.trim()?.takeIf { it.isNotEmpty() }
+    private val cleanInitialMediaMime = if (cleanInitialMediaPath != null) {
+        initialMediaMimeType?.trim()?.takeIf { it.isNotEmpty() } ?: "image/jpeg"
+    } else {
+        null
+    }
+    private var appliedShareNonce: Long = initialShareNonce
 
     private val _uiState = MutableStateFlow(
         SmsThreadUiState(
             threadId = initialThreadId,
             address = initialAddress,
             draft = initialDraft,
+            stagedMediaPath = cleanInitialMediaPath,
+            stagedMediaMimeType = cleanInitialMediaMime,
             defaultReactionEmoji = settingsRepository?.settings?.value?.defaultReactionEmoji
                 ?.ifBlank { "❤️" } ?: "❤️",
         ),
@@ -148,6 +161,34 @@ class SmsThreadViewModel(
             it.copy(
                 stagedMediaPath = cleanPath,
                 stagedMediaMimeType = cleanMime,
+                errorMessage = null,
+            )
+        }
+    }
+
+    fun stageSharedContent(
+        text: String? = null,
+        mediaFilePath: String? = null,
+        mimeType: String? = null,
+        shareNonce: Long = 0L,
+    ) {
+        if (shareNonce > 0L && shareNonce == appliedShareNonce) return
+        if (shareNonce > 0L) {
+            appliedShareNonce = shareNonce
+        }
+        val cleanText = text?.takeIf { it.isNotBlank() }
+        val cleanMediaPath = mediaFilePath?.trim()?.takeIf { it.isNotEmpty() }
+        if (cleanText == null && cleanMediaPath == null) return
+        val cleanMime = if (cleanMediaPath != null) {
+            mimeType?.trim()?.takeIf { it.isNotEmpty() } ?: "image/jpeg"
+        } else {
+            null
+        }
+        _uiState.update { state ->
+            state.copy(
+                draft = cleanText ?: state.draft,
+                stagedMediaPath = cleanMediaPath ?: state.stagedMediaPath,
+                stagedMediaMimeType = cleanMime ?: state.stagedMediaMimeType,
                 errorMessage = null,
             )
         }
@@ -580,6 +621,9 @@ class SmsThreadViewModel(
             initialDraft: String = "",
             settingsRepository: SettingsRepository? = null,
             incomingSmsNotifier: IncomingSmsNotifier? = null,
+            initialMediaPath: String? = null,
+            initialMediaMimeType: String? = null,
+            initialShareNonce: Long = 0L,
         ): ViewModelProvider.Factory = object : ViewModelProvider.Factory {
             @Suppress("UNCHECKED_CAST")
             override fun <T : ViewModel> create(modelClass: Class<T>): T {
@@ -593,6 +637,9 @@ class SmsThreadViewModel(
                     initialDraft = initialDraft,
                     settingsRepository = settingsRepository,
                     incomingSmsNotifier = incomingSmsNotifier,
+                    initialMediaPath = initialMediaPath,
+                    initialMediaMimeType = initialMediaMimeType,
+                    initialShareNonce = initialShareNonce,
                 ) as T
             }
         }

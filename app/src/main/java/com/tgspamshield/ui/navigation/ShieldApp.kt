@@ -24,6 +24,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -44,12 +45,17 @@ import androidx.navigation.compose.composable
 import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
 import androidx.navigation.navArgument
+import com.tgspamshield.PendingSharePayload
 import com.tgspamshield.R
 import com.tgspamshield.data.telegram.AuthState
 import com.tgspamshield.di.AppContainer
 import com.tgspamshield.domain.messaging.TelegramChatKind
+import com.tgspamshield.domain.messaging.TelegramChatSummary
+import com.tgspamshield.domain.sms.SmsThreadSummary
 import com.tgspamshield.ui.auth.AuthOnboardingRoute
 import com.tgspamshield.ui.auth.AuthViewModel
+import com.tgspamshield.ui.common.ShareTarget
+import com.tgspamshield.ui.common.ShareTargetPickerDialog
 import com.tgspamshield.ui.dashboard.DashboardRoute
 import com.tgspamshield.ui.dashboard.DashboardViewModel
 import com.tgspamshield.ui.inbox.UnifiedInboxRoute
@@ -72,6 +78,8 @@ import com.tgspamshield.ui.telegram.TelegramChatRoute
 import com.tgspamshield.ui.telegram.TelegramChatViewModel
 import com.tgspamshield.ui.telegram.TelegramInboxRoute
 import com.tgspamshield.ui.telegram.TelegramInboxViewModel
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
 
 data class SmsDeepLink(
     val threadId: Long = 0L,
@@ -99,25 +107,41 @@ private const val LOCAL_ALLOWLIST_ROUTE = "local_allowlist"
 private const val SMS_FILTER_RULES_ROUTE = "sms_filter_rules"
 private const val BLOCKED_SMS_SENDERS_ROUTE = "blocked_sms_senders"
 private const val APPEARANCE_ROUTE = "appearance"
-private const val SMS_THREAD_ROUTE_PATTERN = "sms_thread/{threadId}?address={address}&draft={draft}"
+private const val SMS_THREAD_ROUTE_PATTERN =
+    "sms_thread/{threadId}?address={address}&draft={draft}&mediaPath={mediaPath}&mediaMimeType={mediaMimeType}&shareNonce={shareNonce}"
 private const val TELEGRAM_CHAT_ROUTE_PATTERN =
-    "telegram_chat/{chatId}?title={title}&kind={kind}&peerUserId={peerUserId}"
+    "telegram_chat/{chatId}?title={title}&kind={kind}&peerUserId={peerUserId}&draft={draft}&mediaPath={mediaPath}&shareNonce={shareNonce}"
 
 internal fun smsThreadRoute(
     threadId: Long,
     address: String,
     draft: String = "",
-): String = "sms_thread/$threadId?address=${Uri.encode(address)}&draft=${Uri.encode(draft)}"
+    mediaPath: String = "",
+    mediaMimeType: String = "",
+    shareNonce: Long = 0L,
+): String = "sms_thread/$threadId?address=${Uri.encode(address)}" +
+    "&draft=${Uri.encode(draft)}" +
+    "&mediaPath=${Uri.encode(mediaPath)}" +
+    "&mediaMimeType=${Uri.encode(mediaMimeType)}" +
+    "&shareNonce=$shareNonce"
 
 internal fun telegramChatRoute(
     chatId: Long,
     title: String = "",
     kind: TelegramChatKind = TelegramChatKind.PRIVATE,
     peerUserId: Long? = null,
+    draft: String = "",
+    mediaPath: String = "",
+    shareNonce: Long = 0L,
 ): String {
     val encodedTitle = Uri.encode(title)
     val peerIdArg = peerUserId?.takeIf { it > 0L } ?: -1L
-    return "telegram_chat/$chatId?title=$encodedTitle&kind=${kind.name}&peerUserId=$peerIdArg"
+    return "telegram_chat/$chatId?title=$encodedTitle" +
+        "&kind=${kind.name}" +
+        "&peerUserId=$peerIdArg" +
+        "&draft=${Uri.encode(draft)}" +
+        "&mediaPath=${Uri.encode(mediaPath)}" +
+        "&shareNonce=$shareNonce"
 }
 
 private val MainTab.navRoute: String
@@ -150,6 +174,8 @@ fun ShieldApp(
     onConsumeSmsDeepLink: () -> Unit = {},
     pendingTelegramDeepLink: TelegramDeepLink? = null,
     onConsumeTelegramDeepLink: () -> Unit = {},
+    pendingSharePayload: PendingSharePayload? = null,
+    onConsumeSharePayload: () -> Unit = {},
 ) {
     LaunchedEffect(container.telegramClient) {
         container.telegramClient.initialize()
@@ -194,6 +220,8 @@ fun ShieldApp(
                 onConsumeSmsDeepLink = onConsumeSmsDeepLink,
                 pendingTelegramDeepLink = pendingTelegramDeepLink,
                 onConsumeTelegramDeepLink = onConsumeTelegramDeepLink,
+                pendingSharePayload = pendingSharePayload,
+                onConsumeSharePayload = onConsumeSharePayload,
                 modifier = modifier,
             )
         }
@@ -209,6 +237,8 @@ private fun MainShell(
     onConsumeSmsDeepLink: () -> Unit,
     pendingTelegramDeepLink: TelegramDeepLink?,
     onConsumeTelegramDeepLink: () -> Unit,
+    pendingSharePayload: PendingSharePayload?,
+    onConsumeSharePayload: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val initialStartTab = remember(shellGeneration) {
@@ -244,6 +274,30 @@ private fun MainShell(
             launchSingleTop = true
         }
         onConsumeSmsDeepLink()
+    }
+
+    var nextShareNonce by remember { mutableLongStateOf(1L) }
+    var loadedTelegramChats by remember { mutableStateOf<List<TelegramChatSummary>>(emptyList()) }
+    var loadedSmsThreads by remember { mutableStateOf<List<SmsThreadSummary>>(emptyList()) }
+    val cachedTelegramChats by container.telegramClient.cachedChats.collectAsStateWithLifecycle()
+    val cachedSmsThreads by container.smsStore.cachedThreads.collectAsStateWithLifecycle()
+
+    LaunchedEffect(pendingSharePayload) {
+        if (pendingSharePayload != null) {
+            coroutineScope {
+                val tgDeferred = async {
+                    runCatching { container.telegramClient.getChats(50) }.getOrDefault(emptyList())
+                }
+                val smsDeferred = async {
+                    runCatching { container.smsStore.getThreads() }.getOrDefault(emptyList())
+                }
+                loadedTelegramChats = tgDeferred.await()
+                loadedSmsThreads = smsDeferred.await()
+            }
+        } else {
+            loadedTelegramChats = emptyList()
+            loadedSmsThreads = emptyList()
+        }
     }
 
     LaunchedEffect(pendingTelegramDeepLink, hasNavGraph) {
@@ -444,6 +498,18 @@ private fun MainShell(
                         type = NavType.LongType
                         defaultValue = -1L
                     },
+                    navArgument("draft") {
+                        type = NavType.StringType
+                        defaultValue = ""
+                    },
+                    navArgument("mediaPath") {
+                        type = NavType.StringType
+                        defaultValue = ""
+                    },
+                    navArgument("shareNonce") {
+                        type = NavType.LongType
+                        defaultValue = 0L
+                    },
                 ),
             ) { backStackEntry ->
                 val chatId = backStackEntry.arguments?.getLong("chatId") ?: 0L
@@ -454,6 +520,9 @@ private fun MainShell(
                     ?: TelegramChatKind.PRIVATE
                 val peerUserId = backStackEntry.arguments?.getLong("peerUserId")
                     ?.takeIf { it > 0L }
+                val draft = backStackEntry.arguments?.getString("draft").orEmpty()
+                val mediaPath = backStackEntry.arguments?.getString("mediaPath").orEmpty()
+                val shareNonce = backStackEntry.arguments?.getLong("shareNonce") ?: 0L
                 val telegramChatViewModel: TelegramChatViewModel = viewModel(
                     key = "tg_chat_${chatId}_${backStackEntry.id}",
                     factory = TelegramChatViewModel.factory(
@@ -464,8 +533,20 @@ private fun MainShell(
                         peerUserId = peerUserId,
                         settingsRepository = container.settingsRepository,
                         allowedMessageNotifier = container.allowedMessageNotifier,
+                        initialDraft = draft,
+                        initialPhotoPath = mediaPath.ifBlank { null },
+                        initialShareNonce = shareNonce,
                     ),
                 )
+                LaunchedEffect(shareNonce) {
+                    if (shareNonce > 0L) {
+                        telegramChatViewModel.stageSharedContent(
+                            text = draft.takeIf { it.isNotBlank() },
+                            mediaFilePath = mediaPath.takeIf { it.isNotBlank() },
+                            shareNonce = shareNonce,
+                        )
+                    }
+                }
                 val lifecycleOwner = LocalLifecycleOwner.current
                 DisposableEffect(lifecycleOwner, chatId, container.allowedMessageNotifier) {
                     val observer = LifecycleEventObserver { _, event ->
@@ -524,11 +605,26 @@ private fun MainShell(
                         type = NavType.StringType
                         defaultValue = ""
                     },
+                    navArgument("mediaPath") {
+                        type = NavType.StringType
+                        defaultValue = ""
+                    },
+                    navArgument("mediaMimeType") {
+                        type = NavType.StringType
+                        defaultValue = ""
+                    },
+                    navArgument("shareNonce") {
+                        type = NavType.LongType
+                        defaultValue = 0L
+                    },
                 ),
             ) { backStackEntry ->
                 val threadId = backStackEntry.arguments?.getLong("threadId") ?: 0L
                 val address = backStackEntry.arguments?.getString("address").orEmpty()
                 val draft = backStackEntry.arguments?.getString("draft").orEmpty()
+                val mediaPath = backStackEntry.arguments?.getString("mediaPath").orEmpty()
+                val mediaMimeType = backStackEntry.arguments?.getString("mediaMimeType").orEmpty()
+                val shareNonce = backStackEntry.arguments?.getLong("shareNonce") ?: 0L
                 val smsThreadViewModel: SmsThreadViewModel = viewModel(
                     key = "sms_thread_${threadId}_${address}_${backStackEntry.id}",
                     factory = SmsThreadViewModel.factory(
@@ -538,8 +634,21 @@ private fun MainShell(
                         initialDraft = draft,
                         settingsRepository = container.settingsRepository,
                         incomingSmsNotifier = container.incomingSmsNotifier,
+                        initialMediaPath = mediaPath.ifBlank { null },
+                        initialMediaMimeType = mediaMimeType.ifBlank { null },
+                        initialShareNonce = shareNonce,
                     ),
                 )
+                LaunchedEffect(shareNonce) {
+                    if (shareNonce > 0L) {
+                        smsThreadViewModel.stageSharedContent(
+                            text = draft.takeIf { it.isNotBlank() },
+                            mediaFilePath = mediaPath.takeIf { it.isNotBlank() },
+                            mimeType = mediaMimeType.takeIf { it.isNotBlank() },
+                            shareNonce = shareNonce,
+                        )
+                    }
+                }
                 val lifecycleOwner = LocalLifecycleOwner.current
                 DisposableEffect(lifecycleOwner, threadId, container.incomingSmsNotifier) {
                     val observer = LifecycleEventObserver { _, event ->
@@ -645,6 +754,77 @@ private fun MainShell(
                 )
             }
         }
+    }
+
+    if (pendingSharePayload != null && hasNavGraph) {
+        val effectiveTelegramChats = loadedTelegramChats.ifEmpty { cachedTelegramChats }
+        val effectiveSmsThreads = loadedSmsThreads.ifEmpty { cachedSmsThreads }
+        val telegramTargets = remember(effectiveTelegramChats) {
+            effectiveTelegramChats
+                .filter { it.kind != TelegramChatKind.CHANNEL }
+                .map { chat ->
+                    ShareTarget.Telegram(
+                        chatId = chat.chatId,
+                        title = chat.title,
+                        avatarPath = chat.avatarLocalPath,
+                        lastMessagePreview = chat.lastMessageText,
+                        kind = chat.kind,
+                        peerUserId = chat.peerUserId,
+                        lastMessageEpochMs = chat.lastMessageEpochMs,
+                    )
+                }
+        }
+        val smsTargets = remember(effectiveSmsThreads) {
+            effectiveSmsThreads.map { thread ->
+                ShareTarget.Sms(
+                    threadId = thread.threadId,
+                    address = thread.address,
+                    title = thread.displayName?.takeIf { it.isNotBlank() } ?: thread.address,
+                    lastMessagePreview = thread.snippet,
+                    dateEpochMs = thread.dateEpochMs,
+                )
+            }
+        }
+        ShareTargetPickerDialog(
+            payload = pendingSharePayload,
+            telegramTargets = telegramTargets,
+            smsTargets = smsTargets,
+            onSelectTelegram = { selectedChatId ->
+                val selectedChat = telegramTargets.firstOrNull { it.chatId == selectedChatId }
+                val nonce = nextShareNonce++
+                navController.navigate(
+                    telegramChatRoute(
+                        chatId = selectedChatId,
+                        title = selectedChat?.title.orEmpty(),
+                        kind = selectedChat?.kind ?: TelegramChatKind.PRIVATE,
+                        peerUserId = selectedChat?.peerUserId,
+                        draft = pendingSharePayload.text.orEmpty(),
+                        mediaPath = pendingSharePayload.mediaFilePath.orEmpty(),
+                        shareNonce = nonce,
+                    ),
+                ) {
+                    launchSingleTop = true
+                }
+                onConsumeSharePayload()
+            },
+            onSelectSms = { selectedThreadId, selectedAddress ->
+                val nonce = nextShareNonce++
+                navController.navigate(
+                    smsThreadRoute(
+                        threadId = selectedThreadId,
+                        address = selectedAddress,
+                        draft = pendingSharePayload.text.orEmpty(),
+                        mediaPath = pendingSharePayload.mediaFilePath.orEmpty(),
+                        mediaMimeType = pendingSharePayload.mimeType.orEmpty(),
+                        shareNonce = nonce,
+                    ),
+                ) {
+                    launchSingleTop = true
+                }
+                onConsumeSharePayload()
+            },
+            onDismiss = onConsumeSharePayload,
+        )
     }
 }
 
