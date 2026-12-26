@@ -131,7 +131,9 @@ import com.tgspamshield.domain.messaging.TelegramMediaKind
 import com.tgspamshield.domain.messaging.TelegramMessageReactor
 import com.tgspamshield.domain.messaging.TelegramReactionCount
 import com.tgspamshield.domain.messaging.TelegramStickerFormat
+import com.tgspamshield.domain.messaging.extractReplyThumbnail
 import com.tgspamshield.domain.messaging.formatGroupMemberCount
+import com.tgspamshield.domain.messaging.formatReplyMediaSnippet
 import com.tgspamshield.domain.messaging.isEditableByUser
 import com.tgspamshield.domain.messaging.resolveTelegramDeliveryStatus
 import com.tgspamshield.domain.model.TelegramInlineResult
@@ -1214,6 +1216,46 @@ fun TelegramChatContent(
 
                     val replyingTo = uiState.replyingTo
                     if (replyingTo != null) {
+                        val replyThumb = remember(replyingTo) {
+                            extractReplyThumbnail(replyingTo.media)
+                        }
+                        val effectiveComposerThumbPath = replyThumb.path
+                            ?: replyThumb.fileId?.let { uiState.downloadedPaths[it] }
+                                ?.takeIf { it.isNotBlank() }
+                        val composerThumbFileId = replyThumb.fileId
+                        if (effectiveComposerThumbPath == null &&
+                            composerThumbFileId != null &&
+                            composerThumbFileId > 0
+                        ) {
+                            LaunchedEffect(composerThumbFileId) {
+                                onRequestMediaDownload(composerThumbFileId)
+                            }
+                        }
+                        var composerThumbBitmap by remember(effectiveComposerThumbPath) {
+                            mutableStateOf(
+                                if (!effectiveComposerThumbPath.isNullOrBlank()) {
+                                    LocalBitmapCache.getCached(effectiveComposerThumbPath, 160)
+                                } else {
+                                    null
+                                },
+                            )
+                        }
+                        if (!effectiveComposerThumbPath.isNullOrBlank()) {
+                            LaunchedEffect(effectiveComposerThumbPath) {
+                                if (composerThumbBitmap == null) {
+                                    composerThumbBitmap = LocalBitmapCache.loadDownsampledBitmap(
+                                        path = effectiveComposerThumbPath,
+                                        maxDimensionPx = 160,
+                                    )
+                                }
+                            }
+                        }
+                        val composerReplySnippet = remember(replyingTo.text, replyingTo.media) {
+                            formatReplyMediaSnippet(
+                                text = replyingTo.text,
+                                media = replyingTo.media,
+                            ).ifBlank { "Message" }
+                        }
                         Surface(
                             shape = RoundedCornerShape(18.dp),
                             color = bottomPillColor,
@@ -1237,6 +1279,18 @@ fun TelegramChatContent(
                                         .height(32.dp)
                                         .background(MaterialTheme.colorScheme.primary),
                                 )
+                                val decodedComposerThumb = composerThumbBitmap
+                                if (decodedComposerThumb != null) {
+                                    Image(
+                                        bitmap = decodedComposerThumb,
+                                        contentDescription = "Reply thumbnail",
+                                        contentScale = ContentScale.Crop,
+                                        modifier = Modifier
+                                            .size(36.dp)
+                                            .clip(RoundedCornerShape(6.dp))
+                                            .testTag("composer_reply_thumb"),
+                                    )
+                                }
                                 Column(modifier = Modifier.weight(1f)) {
                                     Text(
                                         text = "Replying to ${replyingTo.senderName.ifBlank { "message" }}",
@@ -1247,7 +1301,7 @@ fun TelegramChatContent(
                                         overflow = TextOverflow.Ellipsis,
                                     )
                                     Text(
-                                        text = replyingTo.text.ifBlank { "[Media]" },
+                                        text = composerReplySnippet,
                                         style = MaterialTheme.typography.bodySmall,
                                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                                         maxLines = 1,
@@ -1632,6 +1686,37 @@ private fun TelegramMessageBubble(
                             isDarkTheme = isDarkTheme,
                         )
                     }
+                    val effectiveReplyThumbPath = replyPreview.thumbnailPath?.takeIf { it.isNotBlank() }
+                        ?: replyPreview.thumbnailFileId?.let { downloadedPaths[it] }
+                            ?.takeIf { it.isNotBlank() }
+                    val replyThumbFileId = replyPreview.thumbnailFileId
+                    if (effectiveReplyThumbPath == null &&
+                        replyThumbFileId != null &&
+                        replyThumbFileId > 0
+                    ) {
+                        LaunchedEffect(replyThumbFileId) {
+                            onRequestMediaDownload(replyThumbFileId)
+                        }
+                    }
+                    var replyThumbBitmap by remember(effectiveReplyThumbPath) {
+                        mutableStateOf(
+                            if (!effectiveReplyThumbPath.isNullOrBlank()) {
+                                LocalBitmapCache.getCached(effectiveReplyThumbPath, 160)
+                            } else {
+                                null
+                            },
+                        )
+                    }
+                    if (!effectiveReplyThumbPath.isNullOrBlank()) {
+                        LaunchedEffect(effectiveReplyThumbPath) {
+                            if (replyThumbBitmap == null) {
+                                replyThumbBitmap = LocalBitmapCache.loadDownsampledBitmap(
+                                    path = effectiveReplyThumbPath,
+                                    maxDimensionPx = 160,
+                                )
+                            }
+                        }
+                    }
                     Surface(
                         color = replyAccent.copy(alpha = 0.14f),
                         shape = RoundedCornerShape(8.dp),
@@ -1652,6 +1737,7 @@ private fun TelegramMessageBubble(
                                     },
                                 )
                                 .testTag("reply_quote_${message.id}"),
+                            verticalAlignment = Alignment.CenterVertically,
                         ) {
                             Box(
                                 modifier = Modifier
@@ -1659,6 +1745,19 @@ private fun TelegramMessageBubble(
                                     .fillMaxHeight()
                                     .background(replyAccent),
                             )
+                            val decodedReplyThumb = replyThumbBitmap
+                            if (decodedReplyThumb != null) {
+                                Image(
+                                    bitmap = decodedReplyThumb,
+                                    contentDescription = "Reply thumbnail",
+                                    contentScale = ContentScale.Crop,
+                                    modifier = Modifier
+                                        .padding(start = 6.dp, top = 4.dp, bottom = 4.dp)
+                                        .size(36.dp)
+                                        .clip(RoundedCornerShape(6.dp))
+                                        .testTag("reply_preview_thumb_${message.id}"),
+                                )
+                            }
                             Column(
                                 modifier = Modifier
                                     .weight(1f)

@@ -168,4 +168,172 @@ class MessagingModelsTest {
             assertFalse("Expected $kind not to be editable", mediaMsg.isEditableByUser(allowReply = true))
         }
     }
+
+    @Test
+    fun formatReplyMediaSnippetProducesDescriptiveLabelsAndNeverRawMediaPlaceholder() {
+        assertEquals(
+            "Photo",
+            formatReplyMediaSnippet("[Media]", TelegramMediaInfo(TelegramMediaKind.PHOTO, fileId = 1)),
+        )
+        assertEquals(
+            "Photo · Beach sunset",
+            formatReplyMediaSnippet("Beach sunset", TelegramMediaInfo(TelegramMediaKind.PHOTO, fileId = 1)),
+        )
+        assertEquals(
+            "GIF",
+            formatReplyMediaSnippet("", TelegramMediaInfo(TelegramMediaKind.ANIMATION, fileId = 2)),
+        )
+        assertEquals(
+            "GIF · Reaction",
+            formatReplyMediaSnippet("Reaction", TelegramMediaInfo(TelegramMediaKind.ANIMATION, fileId = 2)),
+        )
+        assertEquals(
+            "Video",
+            formatReplyMediaSnippet("[Media]", TelegramMediaInfo(TelegramMediaKind.VIDEO, fileId = 3)),
+        )
+        assertEquals(
+            "Video · Demo clip",
+            formatReplyMediaSnippet("Demo clip", TelegramMediaInfo(TelegramMediaKind.VIDEO, fileId = 3)),
+        )
+        assertEquals(
+            "🔥 Sticker",
+            formatReplyMediaSnippet("[Media]", TelegramMediaInfo(TelegramMediaKind.STICKER, fileId = 4, stickerEmoji = "🔥")),
+        )
+        assertEquals(
+            "Sticker",
+            formatReplyMediaSnippet("[Media]", TelegramMediaInfo(TelegramMediaKind.STICKER, fileId = 4, stickerEmoji = "  ")),
+        )
+        assertEquals(
+            "Document · report.pdf",
+            formatReplyMediaSnippet("[Document]", TelegramMediaInfo(TelegramMediaKind.DOCUMENT, fileId = 5, fileName = "report.pdf")),
+        )
+        assertEquals(
+            "Document",
+            formatReplyMediaSnippet("[Media]", TelegramMediaInfo(TelegramMediaKind.DOCUMENT, fileId = 5, fileName = null)),
+        )
+        assertEquals(
+            "Voice message",
+            formatReplyMediaSnippet("[Media]", TelegramMediaInfo(TelegramMediaKind.VOICE_NOTE, fileId = 6)),
+        )
+        assertEquals(
+            "Audio",
+            formatReplyMediaSnippet("[Media]", TelegramMediaInfo(TelegramMediaKind.AUDIO, fileId = 7)),
+        )
+        assertEquals(
+            "Plain text",
+            formatReplyMediaSnippet("Plain text", null),
+        )
+    }
+
+    @Test
+    fun extractReplyThumbnailAvoidsNonImageFilesForDocumentsAudioAndAnimatedStickers() {
+        assertEquals(
+            TelegramReplyThumbnail(path = "/cache/photo.jpg", fileId = 11),
+            extractReplyThumbnail(TelegramMediaInfo(TelegramMediaKind.PHOTO, fileId = 11, localPath = "/cache/photo.jpg")),
+        )
+        assertEquals(
+            TelegramReplyThumbnail(path = "/cache/vid_thumb.jpg", fileId = 22),
+            extractReplyThumbnail(
+                TelegramMediaInfo(
+                    kind = TelegramMediaKind.VIDEO,
+                    fileId = 21,
+                    localPath = "/cache/vid.mp4",
+                    thumbnailFileId = 22,
+                    thumbnailLocalPath = "/cache/vid_thumb.jpg",
+                ),
+            ),
+        )
+        assertEquals(
+            TelegramReplyThumbnail(path = null, fileId = 32),
+            extractReplyThumbnail(
+                TelegramMediaInfo(
+                    kind = TelegramMediaKind.ANIMATION,
+                    fileId = 31,
+                    localPath = "/cache/anim.mp4",
+                    thumbnailFileId = 32,
+                    thumbnailLocalPath = null,
+                ),
+            ),
+        )
+        assertEquals(
+            TelegramReplyThumbnail(path = "/cache/s.webp", fileId = 41),
+            extractReplyThumbnail(
+                TelegramMediaInfo(
+                    kind = TelegramMediaKind.STICKER,
+                    fileId = 41,
+                    localPath = "/cache/s.webp",
+                    stickerFormat = TelegramStickerFormat.WEBP,
+                ),
+            ),
+        )
+        assertEquals(
+            TelegramReplyThumbnail(path = null, fileId = null),
+            extractReplyThumbnail(
+                TelegramMediaInfo(
+                    kind = TelegramMediaKind.STICKER,
+                    fileId = 42,
+                    localPath = "/cache/s.webm",
+                    stickerFormat = TelegramStickerFormat.WEBM,
+                ),
+            ),
+        )
+        assertEquals(
+            TelegramReplyThumbnail(path = null, fileId = null),
+            extractReplyThumbnail(
+                TelegramMediaInfo(
+                    kind = TelegramMediaKind.DOCUMENT,
+                    fileId = 51,
+                    localPath = "/cache/spec.pdf",
+                ),
+            ),
+        )
+        assertEquals(
+            TelegramReplyThumbnail(path = null, fileId = null),
+            extractReplyThumbnail(
+                TelegramMediaInfo(
+                    kind = TelegramMediaKind.VOICE_NOTE,
+                    fileId = 61,
+                    localPath = "/cache/voice.ogg",
+                ),
+            ),
+        )
+        assertEquals(
+            TelegramReplyThumbnail(path = null, fileId = null),
+            extractReplyThumbnail(
+                TelegramMediaInfo(
+                    kind = TelegramMediaKind.AUDIO,
+                    fileId = 71,
+                    localPath = "/cache/song.mp3",
+                ),
+            ),
+        )
+    }
+
+    @Test
+    fun toReplyPreviewResolvesDescriptiveSnippetAndDownloadedThumbnailPath() {
+        val photoMsg = TelegramChatMessage(
+            id = 88L,
+            chatId = 100L,
+            senderName = "Alice",
+            text = "[Media]",
+            timestampEpochMs = 1_735_000_000_000L,
+            isOutgoing = false,
+            media = TelegramMediaInfo(
+                kind = TelegramMediaKind.PHOTO,
+                fileId = 901,
+                localPath = null,
+            ),
+        )
+        val preview = photoMsg.toReplyPreview(downloadedPaths = mapOf(901 to "/cache/901.jpg"))
+        assertEquals(
+            TelegramReplyPreview(
+                messageId = 88L,
+                senderName = "Alice",
+                snippet = "Photo",
+                thumbnailPath = "/cache/901.jpg",
+                thumbnailFileId = 901,
+            ),
+            preview,
+        )
+    }
 }

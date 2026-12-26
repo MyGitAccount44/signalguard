@@ -234,4 +234,57 @@ class TdLibMappersTest {
         assertFalse(unedited.isEditedMessage())
         assertTrue(edited.isEditedMessage())
     }
+
+    @Test
+    fun extractReplySnippetMapsAllTdLibMediaContentsWithoutGenericMedia() {
+        assertEquals("Photo", TdApi.MessagePhoto().extractReplySnippet())
+        assertEquals(
+            "Photo · Sunset",
+            TdApi.MessagePhoto().apply {
+                caption = TdApi.FormattedText("Sunset", null)
+            }.extractReplySnippet(),
+        )
+        assertEquals("GIF", TdApi.MessageAnimation().extractReplySnippet())
+        assertEquals(
+            "GIF · LOL",
+            TdApi.MessageAnimation().apply {
+                caption = TdApi.FormattedText("LOL", null)
+            }.extractReplySnippet(),
+        )
+        assertEquals("Video", TdApi.MessageVideo().extractReplySnippet())
+        assertEquals(
+            "Video · Clip",
+            TdApi.MessageVideo().apply {
+                caption = TdApi.FormattedText("Clip", null)
+            }.extractReplySnippet(),
+        )
+        assertEquals(
+            "🔥 Sticker",
+            TdApi.MessageSticker().apply {
+                sticker = TdApi.Sticker().apply { emoji = "🔥" }
+            }.extractReplySnippet(),
+        )
+        assertEquals(
+            "Sticker",
+            TdApi.MessageSticker().apply {
+                sticker = TdApi.Sticker().apply { emoji = "" }
+            }.extractReplySnippet(),
+        )
+        assertEquals(
+            "Document · Q4_Report.pdf",
+            TdApi.MessageDocument().apply {
+                document = TdApi.Document().apply { fileName = "Q4_Report.pdf" }
+            }.extractReplySnippet(),
+        )
+        assertEquals("Document", TdApi.MessageDocument().extractReplySnippet())
+        assertEquals("Voice message", TdApi.MessageVoiceNote().extractReplySnippet())
+        assertEquals("Audio", TdApi.MessageAudio().extractReplySnippet())
+        assertEquals("Video message", TdApi.MessageVideoNote().extractReplySnippet())
+        assertEquals("Location", TdApi.MessageLocation().extractReplySnippet())
+        assertEquals("Contact", TdApi.MessageContact().extractReplySnippet())
+        assertEquals(
+            "Hello",
+            TdApi.MessageText(TdApi.FormattedText("Hello", null), null, null).extractReplySnippet(),
+        )
+    }
 }
