@@ -1875,4 +1875,81 @@ class SmsScreensTest {
         composeRule.onNodeWithTag("btn_composer_emoji").performClick()
         assertEquals(0, composeRule.onAllNodesWithTag("composer_emoji_strip").fetchSemanticsNodes().size)
     }
+
+    @Test
+    @Config(qualifiers = "w411dp-h891dp")
+    fun smsThreadFloatingBottomComposerOverlayHidesStaticNoticeAndKeepsNewestMessageAbovePill() {
+        val initialList = (1L..40L).map { id ->
+            SmsMessageRecord(
+                id = id,
+                threadId = 42L,
+                address = "+15550100",
+                body = "Overlay SMS $id",
+                dateEpochMs = 1_735_000_000_000L + id * 1_000L,
+                isIncoming = id % 2L == 1L,
+                isRead = true,
+            )
+        }
+        val fakeStore = FakeSmsStore(
+            initialThreads = listOf(
+                SmsThreadSummary(
+                    threadId = 42L,
+                    address = "+15550100",
+                    displayName = "Alex Neighbor",
+                    snippet = "Overlay SMS 40",
+                    dateEpochMs = 1_735_000_040_000L,
+                    unreadCount = 0,
+                ),
+            ),
+            initialMessages = mapOf(42L to initialList),
+            initialDisplayNames = mapOf("+15550100" to "Alex Neighbor"),
+        )
+        val viewModel = SmsThreadViewModel(
+            smsStore = fakeStore,
+            initialThreadId = 42L,
+            initialAddress = "+15550100",
+        )
+
+        composeRule.setContent {
+            TgSpamShieldTheme {
+                SmsThreadRoute(
+                    viewModel = viewModel,
+                    onBack = {},
+                )
+            }
+        }
+
+        composeRule.waitUntil(timeoutMillis = 5_000) {
+            viewModel.uiState.value.messages.size == 40
+        }
+        composeRule.waitForIdle()
+
+        assertEquals(
+            0,
+            composeRule.onAllNodesWithText("SMS & MMS (photos and GIFs) are supported.", substring = true)
+                .fetchSemanticsNodes().size,
+        )
+
+        val listBounds = composeRule.onNodeWithTag("sms_thread_message_list").fetchSemanticsNode().boundsInRoot
+        val composerBounds = composeRule.onNodeWithTag("input_sms_composer").fetchSemanticsNode().boundsInRoot
+        val newestBubbleBounds = composeRule.onNodeWithTag("sms_message_40").fetchSemanticsNode().boundsInRoot
+
+        assertTrue(
+            "Expected full-bleed SMS LazyColumn bottom (${listBounds.bottom}) to extend behind composer top (${composerBounds.top})",
+            listBounds.bottom > composerBounds.top,
+        )
+        assertTrue(
+            "Expected newest SMS message bottom (${newestBubbleBounds.bottom}) to clear composer top (${composerBounds.top})",
+            newestBubbleBounds.bottom <= composerBounds.top,
+        )
+
+        composeRule.onNodeWithTag("sms_thread_message_list").performScrollToIndex(0)
+        composeRule.waitForIdle()
+
+        val scrollButtonBounds = composeRule.onNodeWithTag("btn_scroll_to_bottom").fetchSemanticsNode().boundsInRoot
+        assertTrue(
+            "Expected scroll-to-bottom button bottom (${scrollButtonBounds.bottom}) to clear composer top (${composerBounds.top})",
+            scrollButtonBounds.bottom <= composerBounds.top,
+        )
+    }
 }
