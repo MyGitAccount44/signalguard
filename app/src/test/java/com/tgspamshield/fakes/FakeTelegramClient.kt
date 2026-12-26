@@ -406,6 +406,8 @@ class FakeTelegramClient(
             text = text,
             timestampEpochMs = nextTimestamp,
             isOutgoing = true,
+            canBeEdited = true,
+            canBeDeletedForAll = true,
             replyToMessageId = replyToMessageId,
             replyPreview = replyPreview,
         )
@@ -457,6 +459,8 @@ class FakeTelegramClient(
             timestampEpochMs = nextTimestamp,
             isOutgoing = true,
             isMediaPlaceholder = true,
+            canBeEdited = true,
+            canBeDeletedForAll = true,
             media = TelegramMediaInfo(
                 kind = TelegramMediaKind.PHOTO,
                 fileId = nextId.toInt(),
@@ -513,6 +517,8 @@ class FakeTelegramClient(
             timestampEpochMs = nextTimestamp,
             isOutgoing = true,
             isMediaPlaceholder = true,
+            canBeEdited = true,
+            canBeDeletedForAll = true,
             media = TelegramMediaInfo(
                 kind = TelegramMediaKind.DOCUMENT,
                 fileId = nextId.toInt(),

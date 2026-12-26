@@ -67,6 +67,8 @@ class NoOpTelegramClient : TelegramClient {
             text = text,
             timestampEpochMs = 0L,
             isOutgoing = true,
+            canBeEdited = true,
+            canBeDeletedForAll = true,
             replyToMessageId = replyToMessageId,
         )
 
@@ -85,6 +87,8 @@ class NoOpTelegramClient : TelegramClient {
             timestampEpochMs = 0L,
             isOutgoing = true,
             isMediaPlaceholder = true,
+            canBeEdited = true,
+            canBeDeletedForAll = true,
             replyToMessageId = replyToMessageId,
         )
 

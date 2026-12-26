@@ -5252,4 +5252,180 @@ class TdLibClientImplTest {
         assertNull(client.getChatSummary(-503L)?.memberCount)
         assertNull(client.getChatSummary(301L)?.memberCount)
     }
+
+    @Test
+    fun editTextMessageFallsBackToEditMessageCaptionAndEditMessageCaptionDirectlyEditsCaption() = runTest {
+        val fakeRaw = FakeTdRawClient()
+        val client = createClient(fakeRaw = fakeRaw)
+        bringClientToReady(client = client, fakeRaw = fakeRaw)
+
+        val emittedChatIds = mutableListOf<Long>()
+        val collectJob = backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) {
+            client.chatUpdates.toList(emittedChatIds)
+        }
+
+        val chatId = 200L
+        val messageId = 55L
+        fakeRaw.registerHandler<TdApi.EditMessageText> {
+            TdApi.Error(400, "MESSAGE_EDIT_TYPE_INVALID")
+        }
+        fakeRaw.registerHandler<TdApi.EditMessageCaption> { query ->
+            tdMessage(
+                id = query.messageId,
+                chatId = query.chatId,
+                senderUserId = 1001L,
+                date = 1_700_000_900,
+                isOutgoing = true,
+                content = TdApi.MessagePhoto().apply {
+                    caption = query.caption
+                    photo = TdApi.Photo().apply {
+                        sizes = arrayOf(
+                            tdPhotoSize(
+                                type = "x",
+                                file = tdFile(id = 99, localPath = "/tmp/photo.jpg", isDownloadingCompleted = true),
+                                width = 640,
+                                height = 480,
+                            ),
+                        )
+                    }
+                },
+            ).apply {
+                editDate = 1_700_000_950
+            }
+        }
+
+        val fallbackEdited = client.editTextMessage(
+            chatId = chatId,
+            messageId = messageId,
+            newText = "Updated caption via fallback",
+        )
+        assertEquals(1, fakeRaw.queriesOfType<TdApi.EditMessageText>().size)
+        val captionQueriesAfterFallback = fakeRaw.queriesOfType<TdApi.EditMessageCaption>()
+        assertEquals(1, captionQueriesAfterFallback.size)
+        assertEquals(chatId, captionQueriesAfterFallback[0].chatId)
+        assertEquals(messageId, captionQueriesAfterFallback[0].messageId)
+        assertEquals("Updated caption via fallback", captionQueriesAfterFallback[0].caption.text)
+        assertFalse(captionQueriesAfterFallback[0].showCaptionAboveMedia)
+        assertEquals("Updated caption via fallback", fallbackEdited.text)
+        assertTrue(fallbackEdited.isEdited)
+        assertTrue(fallbackEdited.canBeEdited)
+        assertTrue(fallbackEdited.isOutgoing)
+        assertEquals(TelegramMediaKind.PHOTO, fallbackEdited.media?.kind)
+        assertTrue(chatId in emittedChatIds)
+
+        fakeRaw.clearSentQueries()
+        val directEdited = client.editMessageCaption(
+            chatId = chatId,
+            messageId = messageId,
+            newCaption = "Direct caption edit",
+        )
+        assertTrue(fakeRaw.queriesOfType<TdApi.EditMessageText>().isEmpty())
+        val directCaptionQuery = fakeRaw.queriesOfType<TdApi.EditMessageCaption>().single()
+        assertEquals("Direct caption edit", directCaptionQuery.caption.text)
+        assertFalse(directCaptionQuery.showCaptionAboveMedia)
+        assertEquals("Direct caption edit", directEdited.text)
+        assertTrue(directEdited.canBeEdited)
+
+        collectJob.cancel()
+    }
+
+    @Test
+    fun getChatMessagesAndSendPhotoMessageSetCanBeEditedForOutgoingNonPendingMedia() = runTest {
+        val fakeRaw = FakeTdRawClient()
+        val client = createClient(fakeRaw = fakeRaw)
+        bringClientToReady(client = client, fakeRaw = fakeRaw)
+
+        val chatId = -100333L
+        fakeRaw.pushUpdate(
+            TdApi.UpdateNewChat(
+                tdChat(id = chatId, type = TdApi.ChatTypeBasicGroup(333L), title = "Team"),
+            ),
+        )
+
+        val outgoingPhoto = tdMessage(
+            id = 10L,
+            chatId = chatId,
+            senderUserId = 1001L,
+            date = 1_700_001_000,
+            isOutgoing = true,
+            content = TdApi.MessagePhoto().apply {
+                caption = TdApi.FormattedText("Photo caption", emptyArray())
+                photo = TdApi.Photo().apply {
+                    sizes = arrayOf(
+                        tdPhotoSize(
+                            type = "x",
+                            file = tdFile(id = 401, localPath = "/tmp/p.jpg", isDownloadingCompleted = true),
+                            width = 320,
+                            height = 240,
+                        ),
+                    )
+                }
+            },
+        )
+        val pendingPhoto = tdMessage(
+            id = 11L,
+            chatId = chatId,
+            senderUserId = 1001L,
+            date = 1_700_001_010,
+            isOutgoing = true,
+            content = TdApi.MessagePhoto().apply {
+                caption = TdApi.FormattedText("Pending", emptyArray())
+            },
+        ).apply {
+            sendingState = TdApi.MessageSendingStatePending()
+        }
+        val outgoingDoc = tdMessage(
+            id = 12L,
+            chatId = chatId,
+            senderUserId = 1001L,
+            date = 1_700_001_020,
+            isOutgoing = true,
+            content = TdApi.MessageDocument(
+                TdApi.Document(
+                    "spec.pdf",
+                    "application/pdf",
+                    null,
+                    null,
+                    tdFile(id = 402, localPath = "/tmp/spec.pdf", isDownloadingCompleted = true),
+                ),
+                TdApi.FormattedText("Spec doc", emptyArray()),
+            ),
+        )
+
+        fakeRaw.registerHandler<TdApi.GetChatHistory> { query ->
+            if (query.fromMessageId == 0L) {
+                TdApi.Messages(3, arrayOf(outgoingDoc, pendingPhoto, outgoingPhoto))
+            } else {
+                TdApi.Messages(0, emptyArray())
+            }
+        }
+
+        val mapped = client.getChatMessages(chatId = chatId, limit = 10)
+        assertEquals(3, mapped.size)
+        assertTrue(mapped[0].canBeEdited)
+        assertFalse(mapped[1].canBeEdited)
+        assertTrue(mapped[1].isPending)
+        assertTrue(mapped[2].canBeEdited)
+
+        fakeRaw.registerHandler<TdApi.SendMessage> { query ->
+            val inputPhoto = query.inputMessageContent as TdApi.InputMessagePhoto
+            tdMessage(
+                id = 999L,
+                chatId = query.chatId,
+                senderUserId = 1001L,
+                date = 1_700_001_050,
+                isOutgoing = false, // even if raw didn't populate, sendPhotoMessage normalizes
+                content = TdApi.MessagePhoto().apply {
+                    caption = inputPhoto.caption
+                },
+            )
+        }
+        val sentPhoto = client.sendPhotoMessage(
+            chatId = chatId,
+            localFilePath = "/tmp/upload.jpg",
+            caption = "Fresh photo",
+        )
+        assertTrue(sentPhoto.isOutgoing)
+        assertTrue(sentPhoto.canBeEdited)
+    }
 }
