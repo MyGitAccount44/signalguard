@@ -6771,4 +6771,178 @@ class TelegramChatScreenTest {
             scrollButtonBounds.bottom <= composerBounds.top,
         )
     }
+
+    @Test
+    fun viewModelResolvesMediaReplyDescriptiveLabelsAndDownloadsMissingReplyThumbnails() {
+        val chatId = 702L
+        val thumbFileId = 9901
+        val thumbFile = createTempPngFile()
+        try {
+            val fakeClient = FakeTelegramClient().apply {
+                downloadableFiles[thumbFileId] = thumbFile.absolutePath
+                messagesByChat[chatId] = mutableListOf(
+                    TelegramChatMessage(
+                        id = 1L,
+                        chatId = chatId,
+                        senderName = "Alice TG",
+                        senderUserId = 9001L,
+                        text = "[Media]",
+                        timestampEpochMs = 1_735_000_100_000L,
+                        isOutgoing = false,
+                        media = TelegramMediaInfo(
+                            kind = TelegramMediaKind.PHOTO,
+                            fileId = thumbFileId,
+                            localPath = null,
+                        ),
+                    ),
+                    TelegramChatMessage(
+                        id = 2L,
+                        chatId = chatId,
+                        senderName = "Me",
+                        senderUserId = 1001L,
+                        text = "Nice shot!",
+                        timestampEpochMs = 1_735_000_200_000L,
+                        isOutgoing = true,
+                        replyToMessageId = 1L,
+                        replyPreview = null,
+                    ),
+                )
+            }
+
+            val viewModel = TelegramChatViewModel(
+                telegramClient = fakeClient,
+                chatId = chatId,
+                title = "Alice TG",
+                kind = TelegramChatKind.PRIVATE,
+                peerUserId = 9001L,
+            )
+
+            composeRule.waitUntil(timeoutMillis = 5_000) {
+                ShadowLooper.idleMainLooper()
+                val reply = viewModel.uiState.value.messages.firstOrNull { it.id == 2L }?.replyPreview
+                reply?.thumbnailPath == thumbFile.absolutePath
+            }
+
+            val resolvedReply = viewModel.uiState.value.messages.first { it.id == 2L }.replyPreview!!
+            assertEquals("Photo", resolvedReply.snippet)
+            assertEquals(thumbFileId, resolvedReply.thumbnailFileId)
+            assertEquals(thumbFile.absolutePath, resolvedReply.thumbnailPath)
+            assertTrue(thumbFileId in fakeClient.downloadedFileIds)
+        } finally {
+            thumbFile.delete()
+        }
+    }
+
+    @Test
+    fun quotedReplyToPhotoRendersPhotoLabelAndThumbnail() {
+        val chatId = 703L
+        val thumbFile = createTempPngFile()
+        try {
+            val uiState = TelegramChatUiState(
+                chatId = chatId,
+                title = "Alice TG",
+                kind = TelegramChatKind.PRIVATE,
+                peerUserId = 9001L,
+                messages = listOf(
+                    TelegramChatMessage(
+                        id = 10L,
+                        chatId = chatId,
+                        senderName = "Me",
+                        senderUserId = 1001L,
+                        text = "Looks great!",
+                        timestampEpochMs = 1_735_000_200_000L,
+                        isOutgoing = true,
+                        replyToMessageId = 5L,
+                        replyPreview = TelegramReplyPreview(
+                            messageId = 5L,
+                            senderName = "Alice TG",
+                            snippet = "Photo",
+                            thumbnailPath = thumbFile.absolutePath,
+                            thumbnailFileId = 505,
+                        ),
+                    ),
+                ),
+            )
+
+            composeRule.setContent {
+                TgSpamShieldTheme {
+                    TelegramChatContent(
+                        uiState = uiState,
+                        onBack = {},
+                        onOpenInTelegram = {},
+                        onDraftChange = {},
+                        onSend = {},
+                        onDismissError = {},
+                    )
+                }
+            }
+
+            composeRule.waitUntil(timeoutMillis = 5_000) {
+                composeRule.onAllNodesWithTag("reply_preview_thumb_10", useUnmergedTree = true)
+                    .fetchSemanticsNodes().isNotEmpty()
+            }
+
+            composeRule.onNodeWithTag("reply_preview_10", useUnmergedTree = true).assertIsDisplayed()
+            composeRule.onNodeWithTag("reply_preview_thumb_10", useUnmergedTree = true).assertIsDisplayed()
+            composeRule.onNodeWithText("Photo", useUnmergedTree = true).assertIsDisplayed()
+            assertEquals(0, composeRule.onAllNodesWithText("[Media]", useUnmergedTree = true).fetchSemanticsNodes().size)
+        } finally {
+            thumbFile.delete()
+        }
+    }
+
+    @Test
+    fun composerReplyBannerToPhotoRendersPhotoLabelAndThumbnail() {
+        val chatId = 704L
+        val thumbFile = createTempPngFile()
+        try {
+            val photoMsg = TelegramChatMessage(
+                id = 42L,
+                chatId = chatId,
+                senderName = "Alice TG",
+                senderUserId = 9001L,
+                text = "[Media]",
+                timestampEpochMs = 1_735_000_100_000L,
+                isOutgoing = false,
+                media = TelegramMediaInfo(
+                    kind = TelegramMediaKind.PHOTO,
+                    fileId = 4201,
+                    localPath = thumbFile.absolutePath,
+                ),
+            )
+            val uiState = TelegramChatUiState(
+                chatId = chatId,
+                title = "Alice TG",
+                kind = TelegramChatKind.PRIVATE,
+                peerUserId = 9001L,
+                messages = listOf(photoMsg),
+                replyingTo = photoMsg,
+            )
+
+            composeRule.setContent {
+                TgSpamShieldTheme {
+                    TelegramChatContent(
+                        uiState = uiState,
+                        onBack = {},
+                        onOpenInTelegram = {},
+                        onDraftChange = {},
+                        onSend = {},
+                        onDismissError = {},
+                    )
+                }
+            }
+
+            composeRule.waitUntil(timeoutMillis = 5_000) {
+                composeRule.onAllNodesWithTag("composer_reply_thumb", useUnmergedTree = true)
+                    .fetchSemanticsNodes().isNotEmpty()
+            }
+
+            composeRule.onNodeWithTag("reply_composer_banner").assertIsDisplayed()
+            composeRule.onNodeWithTag("composer_reply_thumb", useUnmergedTree = true).assertIsDisplayed()
+            composeRule.onNodeWithText("Photo", useUnmergedTree = true).assertIsDisplayed()
+            assertEquals(0, composeRule.onAllNodesWithText("[Media]", useUnmergedTree = true).fetchSemanticsNodes().size)
+        } finally {
+            thumbFile.delete()
+        }
+    }
 }

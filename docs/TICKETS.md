@@ -58,6 +58,7 @@
 | M41: Share & Attach Any File/APK to Telegram (`SignalGuard v1.5.1`, `versionCode = 24`) | `milestone-41-share-any-file` | Completed | PASS (`543/543` tests, `0` lint errors) | `local/git` |
 | M42: Message Editing Everywhere & Telegram-Style Glassy Pill Composer (`SignalGuard v1.6.0`, `versionCode = 25`) | `milestone-42-edit-and-composer` | Completed | PASS (`553/553` tests, `0` lint errors) | `local/git` |
 | M43: Floating Composer Overlay Over Chat Wallpaper & Messages (`SignalGuard v1.6.1`, `versionCode = 26`) | `milestone-43-floating-composer` | Completed | PASS (`555/555` tests, `0` lint errors) | `local/git` |
+| M44: Reply Media Thumbnails & Descriptive Labels (`SignalGuard v1.6.2`, `versionCode = 27`) | `milestone-44-reply-media-previews` | Completed | PASS (`563/563` tests, `0` lint errors) | `PR #313` |
 
 ## Ticket Board
 | ID | GH Issue / PR | Milestone | Tier | Role | Summary | Status |
@@ -207,6 +208,8 @@
 | `T-4203` | `local/git` | M42 | `flash` | `qa_worker` | Mandatory QA & Audit (re-run after `BUG-4201` & `BUG-4202`): `TICKETS.md` updated, invariant audit (all PASS) & Gradle QA (`553/553` tests, `0` lint errors, `assembleDebug`/`lintDebug` PASS) | DONE |
 | `T-4301` | `local/git` | M43 | `flash` | `dev_worker` | Float bottom composer overlay over chat wallpaper & messages, transparent bottom wrapper, glassy pill styling (`0.88f` alpha, `0.75.dp` border, `4.dp` shadow), dynamic `bottomOverlayHeightPx`, remove SMS static banner & `v1.6.1` (`versionCode = 26`) bump (`TelegramChatScreen`, `SmsThreadScreen`, `MessagingComponents`, `app/build.gradle.kts`) | DONE (Merged `871bb36` into `milestone-43-floating-composer`) |
 | `T-4302` | `local/git` | M43 | `flash` | `qa_worker` | Mandatory QA & Audit: `TICKETS.md` updated, invariant audit (all PASS) & Gradle QA (`555/555` tests, `0` lint errors, `assembleDebug`/`lintDebug` PASS) | DONE |
+| `T-4401` | `#311` / `PR #313` | M44 | `flash` | `dev_worker` | Reply Media Thumbnails & Descriptive Labels (`MessagingModels`, `TdLibMappers`, `TdLibClientImpl`, `TelegramChatViewModel`, `TelegramChatScreen`) & `v1.6.2` (`versionCode = 27`) bump | DONE (Merged `1ac8384`, `PR #313`) |
+| `T-4402` | `#312` | M44 | `flash` | `qa_worker` | Full Verification & Invariant Audit: `TICKETS.md` updated, invariant audit (all PASS) & Gradle QA (`563/563` tests passed, `0` failures/errors/skipped; `assembleDebug` PASS; `lintDebug` `0` errors / `58` pre-existing warnings / `2` info) | DONE |
 
 ## Bug Tracker (`BUG-*` synced with GitHub Issues)
 | Bug ID | GH Issue | Milestone | Found By | Summary | Status |

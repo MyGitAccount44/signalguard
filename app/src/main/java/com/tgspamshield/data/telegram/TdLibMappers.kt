@@ -10,6 +10,7 @@ import com.tgspamshield.domain.messaging.TelegramReactionSender
 import com.tgspamshield.domain.messaging.TelegramStickerFormat
 import com.tgspamshield.domain.messaging.formatInboxMediaLabel
 import com.tgspamshield.domain.messaging.formatNotificationMediaText
+import com.tgspamshield.domain.messaging.formatReplyMediaSnippet
 import com.tgspamshield.domain.model.TelegramInlineResult
 import com.tgspamshield.domain.model.UserProfile
 import com.tgspamshield.domain.model.UserType
@@ -63,6 +64,55 @@ fun TdApi.MessageContent?.extractMessageSnippet(): String = when (this) {
     is TdApi.MessageAnimation -> caption?.text?.takeIf { it.isNotBlank() } ?: "[Media]"
     is TdApi.MessageVoiceNote -> caption?.text?.takeIf { it.isNotBlank() } ?: "[Media]"
     else -> "[Media]"
+}
+
+fun TdApi.MessageContent?.extractReplySnippet(): String = when (this) {
+    null -> ""
+    is TdApi.MessageText -> text?.text.orEmpty()
+    is TdApi.MessageAnimatedEmoji -> emoji?.takeIf { it.isNotBlank() }
+        ?: animatedEmoji?.sticker?.emoji?.takeIf { it.isNotBlank() }
+        .orEmpty()
+    is TdApi.MessagePhoto -> formatReplyMediaSnippet(
+        text = caption?.text.orEmpty(),
+        media = TelegramMediaInfo(kind = TelegramMediaKind.PHOTO, fileId = 0),
+    )
+    is TdApi.MessageAnimation -> formatReplyMediaSnippet(
+        text = caption?.text.orEmpty(),
+        media = TelegramMediaInfo(kind = TelegramMediaKind.ANIMATION, fileId = 0),
+    )
+    is TdApi.MessageVideo -> formatReplyMediaSnippet(
+        text = caption?.text.orEmpty(),
+        media = TelegramMediaInfo(kind = TelegramMediaKind.VIDEO, fileId = 0),
+    )
+    is TdApi.MessageSticker -> formatReplyMediaSnippet(
+        text = "",
+        media = TelegramMediaInfo(
+            kind = TelegramMediaKind.STICKER,
+            fileId = 0,
+            stickerEmoji = sticker?.emoji,
+        ),
+    )
+    is TdApi.MessageDocument -> formatReplyMediaSnippet(
+        text = caption?.text.orEmpty(),
+        media = TelegramMediaInfo(
+            kind = TelegramMediaKind.DOCUMENT,
+            fileId = 0,
+            fileName = document?.fileName,
+        ),
+    )
+    is TdApi.MessageVoiceNote -> formatReplyMediaSnippet(
+        text = caption?.text.orEmpty(),
+        media = TelegramMediaInfo(kind = TelegramMediaKind.VOICE_NOTE, fileId = 0),
+    )
+    is TdApi.MessageAudio -> formatReplyMediaSnippet(
+        text = caption?.text.orEmpty(),
+        media = TelegramMediaInfo(
+            kind = TelegramMediaKind.AUDIO,
+            fileId = 0,
+            fileName = audio?.fileName,
+        ),
+    )
+    else -> extractInboxPreviewLabel()
 }
 
 fun TdApi.MessageContent?.extractInboxPreviewLabel(): String = when (this) {

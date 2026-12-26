@@ -5428,4 +5428,217 @@ class TdLibClientImplTest {
         assertTrue(sentPhoto.isOutgoing)
         assertTrue(sentPhoto.canBeEdited)
     }
+
+    @Test
+    fun getChatMessagesPopulatesDescriptiveLabelsAndThumbnailsForInPageAndOutOfPageMediaReplies() = runTest {
+        val fakeRaw = FakeTdRawClient()
+        val alice = tdUser(id = 301L, firstName = "Alice")
+        val bob = tdUser(id = 302L, firstName = "Bob")
+        val client = createClient(fakeRaw = fakeRaw)
+        bringClientToReady(client = client, fakeRaw = fakeRaw, contacts = listOf(alice, bob))
+
+        val chatId = -100991L
+        fakeRaw.pushUpdate(
+            TdApi.UpdateNewChat(
+                tdChat(id = chatId, type = TdApi.ChatTypeSupergroup(991L, false), title = "Media Chat"),
+            ),
+        )
+
+        // In-page media targets
+        val photoTarget = tdMessage(
+            id = 10L,
+            chatId = chatId,
+            senderUserId = 301L,
+            date = 1_700_000_010,
+            content = TdApi.MessagePhoto().apply {
+                photo = TdApi.Photo().apply {
+                    sizes = arrayOf(
+                        tdPhotoSize(
+                            "m",
+                            tdFile(id = 1001, localPath = "/cache/photo_10.jpg", isDownloadingCompleted = true),
+                            320,
+                            320,
+                        ),
+                    )
+                }
+            },
+        )
+        val captionedPhotoTarget = tdMessage(
+            id = 11L,
+            chatId = chatId,
+            senderUserId = 301L,
+            date = 1_700_000_011,
+            content = TdApi.MessagePhoto().apply {
+                caption = TdApi.FormattedText("Beach sunset", null)
+                photo = TdApi.Photo().apply {
+                    sizes = arrayOf(
+                        tdPhotoSize("s", tdFile(id = 1002), 160, 160),
+                    )
+                }
+            },
+        )
+        val gifTarget = tdMessage(
+            id = 12L,
+            chatId = chatId,
+            senderUserId = 301L,
+            date = 1_700_000_012,
+            content = TdApi.MessageAnimation().apply {
+                animation = TdApi.Animation().apply {
+                    animation = tdFile(id = 1003)
+                    thumbnail = TdApi.Thumbnail().apply {
+                        file = tdFile(id = 1004, localPath = "/cache/gif_12.jpg", isDownloadingCompleted = true)
+                    }
+                }
+            },
+        )
+        val videoTarget = tdMessage(
+            id = 13L,
+            chatId = chatId,
+            senderUserId = 301L,
+            date = 1_700_000_013,
+            content = TdApi.MessageVideo().apply {
+                video = TdApi.Video().apply {
+                    video = tdFile(id = 1005)
+                    thumbnail = TdApi.Thumbnail().apply {
+                        file = tdFile(id = 1006)
+                    }
+                }
+            },
+        )
+        val stickerTarget = tdMessage(
+            id = 14L,
+            chatId = chatId,
+            senderUserId = 301L,
+            date = 1_700_000_014,
+            content = TdApi.MessageSticker().apply {
+                sticker = TdApi.Sticker().apply {
+                    emoji = "🔥"
+                    format = TdApi.StickerFormatWebp()
+                    sticker = tdFile(id = 1007, localPath = "/cache/sticker_14.webp", isDownloadingCompleted = true)
+                }
+            },
+        )
+        val docTarget = tdMessage(
+            id = 15L,
+            chatId = chatId,
+            senderUserId = 301L,
+            date = 1_700_000_015,
+            content = TdApi.MessageDocument().apply {
+                document = TdApi.Document().apply {
+                    fileName = "report.pdf"
+                    document = tdFile(id = 1008, localPath = "/cache/report.pdf", isDownloadingCompleted = true)
+                }
+            },
+        )
+        val voiceTarget = tdMessage(
+            id = 16L,
+            chatId = chatId,
+            senderUserId = 301L,
+            date = 1_700_000_016,
+            content = TdApi.MessageVoiceNote().apply {
+                voiceNote = TdApi.VoiceNote().apply {
+                    voice = tdFile(id = 1009, localPath = "/cache/voice.ogg", isDownloadingCompleted = true)
+                }
+            },
+        )
+
+        // Out-of-page photo target resolved via GetRepliedMessage
+        val outOfPagePhotoTarget = tdMessage(
+            id = 5L,
+            chatId = chatId,
+            senderUserId = 301L,
+            date = 1_699_999_005,
+            content = TdApi.MessagePhoto().apply {
+                photo = TdApi.Photo().apply {
+                    sizes = arrayOf(
+                        tdPhotoSize(
+                            "m",
+                            tdFile(id = 1050, localPath = "/cache/older_photo.jpg", isDownloadingCompleted = true),
+                            320,
+                            320,
+                        ),
+                    )
+                }
+            },
+        )
+
+        fun replyTo(id: Long, replyId: Long, date: Int): TdApi.Message = tdMessage(
+            id = id,
+            chatId = chatId,
+            senderUserId = 302L,
+            date = date,
+            content = TdApi.MessageText(TdApi.FormattedText("Reply $id", emptyArray()), null, null),
+        ).apply {
+            replyTo = TdApi.MessageReplyToMessage().apply {
+                this.chatId = chatId
+                this.messageId = replyId
+            }
+        }
+
+        val replies = listOf(
+            replyTo(20L, 10L, 1_700_000_120),
+            replyTo(21L, 11L, 1_700_000_121),
+            replyTo(22L, 12L, 1_700_000_122),
+            replyTo(23L, 13L, 1_700_000_123),
+            replyTo(24L, 14L, 1_700_000_124),
+            replyTo(25L, 15L, 1_700_000_125),
+            replyTo(26L, 16L, 1_700_000_126),
+            replyTo(27L, 5L, 1_700_000_127),
+        )
+
+        val allInPage = (
+            replies + listOf(
+                voiceTarget,
+                docTarget,
+                stickerTarget,
+                videoTarget,
+                gifTarget,
+                captionedPhotoTarget,
+                photoTarget,
+            )
+            ).toTypedArray()
+
+        fakeRaw.registerHandler<TdApi.GetChatHistory> {
+            TdApi.Messages(allInPage.size, allInPage)
+        }
+        fakeRaw.registerHandler<TdApi.GetRepliedMessage> { query ->
+            if (query.messageId == 27L) outOfPagePhotoTarget else TdApi.Error(404, "Not found")
+        }
+
+        val loaded = client.getChatMessages(chatId = chatId, limit = 30)
+        val byId = loaded.associateBy { it.id }
+
+        assertEquals(
+            TelegramReplyPreview(10L, "Alice", "Photo", "/cache/photo_10.jpg", 1001),
+            byId[20L]?.replyPreview,
+        )
+        assertEquals(
+            TelegramReplyPreview(11L, "Alice", "Photo · Beach sunset", null, 1002),
+            byId[21L]?.replyPreview,
+        )
+        assertEquals(
+            TelegramReplyPreview(12L, "Alice", "GIF", "/cache/gif_12.jpg", 1004),
+            byId[22L]?.replyPreview,
+        )
+        assertEquals(
+            TelegramReplyPreview(13L, "Alice", "Video", null, 1006),
+            byId[23L]?.replyPreview,
+        )
+        assertEquals(
+            TelegramReplyPreview(14L, "Alice", "🔥 Sticker", "/cache/sticker_14.webp", 1007),
+            byId[24L]?.replyPreview,
+        )
+        assertEquals(
+            TelegramReplyPreview(15L, "Alice", "Document · report.pdf", null, null),
+            byId[25L]?.replyPreview,
+        )
+        assertEquals(
+            TelegramReplyPreview(16L, "Alice", "Voice message", null, null),
+            byId[26L]?.replyPreview,
+        )
+        assertEquals(
+            TelegramReplyPreview(5L, "Alice", "Photo", "/cache/older_photo.jpg", 1050),
+            byId[27L]?.replyPreview,
+        )
+    }
 }

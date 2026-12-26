@@ -140,6 +140,13 @@ data class TelegramReplyPreview(
     val messageId: Long,
     val senderName: String,
     val snippet: String,
+    val thumbnailPath: String? = null,
+    val thumbnailFileId: Int? = null,
+)
+
+data class TelegramReplyThumbnail(
+    val path: String? = null,
+    val fileId: Int? = null,
 )
 
 data class TelegramReactionSender(
@@ -285,5 +292,104 @@ fun formatGroupMemberCount(memberCount: Int?): String = when {
     memberCount == 1 -> "1 member"
     memberCount != null && memberCount > 1 -> "$memberCount members"
     else -> "Group"
+}
+
+private val MEDIA_PLACEHOLDER_LABELS = setOf(
+    "[Media]",
+    "[Photo]",
+    "[Video]",
+    "[GIF]",
+    "[Document]",
+    "[Sticker]",
+    "[Voice]",
+    "[Audio]",
+)
+
+fun formatReplyMediaSnippet(
+    text: String,
+    media: TelegramMediaInfo?,
+): String {
+    if (media == null || media.kind == TelegramMediaKind.NONE) return text
+    val trimmed = text.trim()
+    val cleanCaption = trimmed.takeIf { it.isNotEmpty() && it !in MEDIA_PLACEHOLDER_LABELS }
+    return when (media.kind) {
+        TelegramMediaKind.PHOTO -> if (cleanCaption != null) "Photo · $cleanCaption" else "Photo"
+        TelegramMediaKind.ANIMATION -> if (cleanCaption != null) "GIF · $cleanCaption" else "GIF"
+        TelegramMediaKind.VIDEO -> if (cleanCaption != null) "Video · $cleanCaption" else "Video"
+        TelegramMediaKind.STICKER -> {
+            val emoji = media.stickerEmoji?.trim()?.takeIf { it.isNotEmpty() }
+            if (emoji != null) "$emoji Sticker" else "Sticker"
+        }
+        TelegramMediaKind.DOCUMENT -> {
+            val fileName = media.fileName?.trim()?.takeIf { it.isNotEmpty() }
+            when {
+                fileName != null -> "Document · $fileName"
+                cleanCaption != null -> "Document · $cleanCaption"
+                else -> "Document"
+            }
+        }
+        TelegramMediaKind.VOICE_NOTE -> {
+            if (cleanCaption != null) "Voice message · $cleanCaption" else "Voice message"
+        }
+        TelegramMediaKind.AUDIO -> {
+            if (cleanCaption != null) "Audio · $cleanCaption" else "Audio"
+        }
+        TelegramMediaKind.NONE -> text
+    }
+}
+
+fun extractReplyThumbnail(media: TelegramMediaInfo?): TelegramReplyThumbnail {
+    if (media == null) return TelegramReplyThumbnail()
+    val explicitThumbPath = media.thumbnailLocalPath?.takeIf { it.isNotBlank() }
+    val explicitThumbFileId = media.thumbnailFileId?.takeIf { it > 0 }
+    return when (media.kind) {
+        TelegramMediaKind.PHOTO -> TelegramReplyThumbnail(
+            path = explicitThumbPath ?: media.localPath?.takeIf { it.isNotBlank() },
+            fileId = explicitThumbFileId ?: media.fileId.takeIf { it > 0 },
+        )
+        TelegramMediaKind.STICKER -> {
+            val isImageSticker = media.stickerFormat != TelegramStickerFormat.TGS &&
+                media.stickerFormat != TelegramStickerFormat.WEBM
+            if (isImageSticker) {
+                TelegramReplyThumbnail(
+                    path = explicitThumbPath ?: media.localPath?.takeIf { it.isNotBlank() },
+                    fileId = explicitThumbFileId ?: media.fileId.takeIf { it > 0 },
+                )
+            } else {
+                TelegramReplyThumbnail(
+                    path = explicitThumbPath,
+                    fileId = explicitThumbFileId,
+                )
+            }
+        }
+        TelegramMediaKind.VIDEO,
+        TelegramMediaKind.ANIMATION,
+        TelegramMediaKind.DOCUMENT,
+        TelegramMediaKind.VOICE_NOTE,
+        TelegramMediaKind.AUDIO,
+        TelegramMediaKind.NONE,
+        -> TelegramReplyThumbnail(
+            path = explicitThumbPath,
+            fileId = explicitThumbFileId,
+        )
+    }
+}
+
+fun TelegramChatMessage.toReplyPreview(
+    quoteText: String? = null,
+    downloadedPaths: Map<Int, String> = emptyMap(),
+): TelegramReplyPreview {
+    val cleanQuote = quoteText?.trim()?.takeIf { it.isNotEmpty() }
+    val snippet = cleanQuote ?: formatReplyMediaSnippet(text = text, media = media)
+    val thumb = extractReplyThumbnail(media)
+    val resolvedThumbPath = thumb.path
+        ?: thumb.fileId?.let { downloadedPaths[it] }?.takeIf { it.isNotBlank() }
+    return TelegramReplyPreview(
+        messageId = id,
+        senderName = senderName,
+        snippet = snippet,
+        thumbnailPath = resolvedThumbPath,
+        thumbnailFileId = thumb.fileId,
+    )
 }
 

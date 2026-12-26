@@ -13,7 +13,9 @@ import com.tgspamshield.domain.messaging.TelegramMediaKind
 import com.tgspamshield.domain.messaging.TelegramMessageReactor
 import com.tgspamshield.domain.messaging.TelegramReactionCount
 import com.tgspamshield.domain.messaging.TelegramReplyPreview
+import com.tgspamshield.domain.messaging.extractReplyThumbnail
 import com.tgspamshield.domain.messaging.formatGroupMemberCount
+import com.tgspamshield.domain.messaging.toReplyPreview
 import com.tgspamshield.domain.model.TelegramInlineResult
 import com.tgspamshield.domain.model.TelegramMentionQuery
 import com.tgspamshield.domain.model.TelegramMentionSuggestion
@@ -303,7 +305,7 @@ class TelegramChatViewModel(
                     val merged = (preservedOlder + loadedWithLive)
                         .distinctBy { it.id }
                         .sortedWith(compareBy<TelegramChatMessage> { it.timestampEpochMs }.thenBy { it.id })
-                        .resolveMissingReplyPreviews()
+                        .resolveMissingReplyPreviews(downloaded)
                     mergedForMedia = merged
                     val updatedActionMenu = state.actionMenuMessage?.let { actionMsg ->
                         merged.firstOrNull { it.id == actionMsg.id } ?: actionMsg
@@ -385,11 +387,15 @@ class TelegramChatViewModel(
                                 seqBeforeLoad = seqBeforeLoad,
                             ).withDownloadedPaths(downloaded)
                         }
-                    newlyAddedMessages = dedupedOlder
                     val merged = (state.messages + dedupedOlder)
                         .distinctBy { it.id }
                         .sortedWith(compareBy<TelegramChatMessage> { it.timestampEpochMs }.thenBy { it.id })
-                        .resolveMissingReplyPreviews()
+                        .resolveMissingReplyPreviews(downloaded)
+                    val newlyResolvedReplies = merged.filter { msg ->
+                        val old = state.messages.firstOrNull { it.id == msg.id }
+                        old != null && old.replyPreview == null && msg.replyPreview != null
+                    }
+                    newlyAddedMessages = (dedupedOlder + newlyResolvedReplies).distinctBy { it.id }
                     val newlyAddedCount = merged.size - existingIds.size
                     state.copy(
                         messages = merged,
@@ -446,6 +452,15 @@ class TelegramChatViewModel(
             val thumbnailFileId = preview?.thumbnailFileId
             if (preview != null && preview.thumbnailLocalPath.isNullOrBlank() && thumbnailFileId != null && thumbnailFileId > 0) {
                 requestMediaDownload(thumbnailFileId)
+            }
+            val replyPreview = message.replyPreview
+            val replyThumbFileId = replyPreview?.thumbnailFileId
+            if (replyPreview != null &&
+                replyPreview.thumbnailPath.isNullOrBlank() &&
+                replyThumbFileId != null &&
+                replyThumbFileId > 0
+            ) {
+                requestMediaDownload(replyThumbFileId)
             }
             val media = message.media
             if (media != null) {
@@ -746,6 +761,7 @@ class TelegramChatViewModel(
                             downloadingFileIds = state.downloadingFileIds - fileId,
                             chatAvatarLocalPath = updatedChatAvatar,
                             messages = state.messages.map { it.withDownloadedFile(fileId, path) },
+                            replyingTo = state.replyingTo?.withDownloadedFile(fileId, path),
                             actionMenuMessage = state.actionMenuMessage?.withDownloadedFile(fileId, path),
                             inlineResults = state.inlineResults.map { it.withDownloadedFile(fileId, path) },
                             pendingVideoFileId = if (shouldOpenVideo) null else state.pendingVideoFileId,
@@ -786,12 +802,18 @@ class TelegramChatViewModel(
     }
 
     fun startReply(message: TelegramChatMessage) {
+        val resolvedMessage = message.withDownloadedPaths(_uiState.value.downloadedPaths)
         _uiState.update {
             it.copy(
-                replyingTo = message,
+                replyingTo = resolvedMessage,
                 editingMessage = null,
                 actionMenuMessage = null,
             )
+        }
+        val replyThumb = extractReplyThumbnail(resolvedMessage.media)
+        val thumbFileId = replyThumb.fileId
+        if (replyThumb.path.isNullOrBlank() && thumbFileId != null && thumbFileId > 0) {
+            requestMediaDownload(thumbFileId)
         }
     }
 
@@ -1365,7 +1387,7 @@ class TelegramChatViewModel(
                     _uiState.update { state ->
                         val updatedMessages = state.messages.map { existing ->
                             if (existing.id == normalizedEdited.id) normalizedEdited else existing
-                        }.resolveMissingReplyPreviews()
+                        }.resolveMissingReplyPreviews(state.downloadedPaths)
                         state.copy(
                             messages = updatedMessages,
                             editingMessage = null,
@@ -1420,7 +1442,7 @@ class TelegramChatViewModel(
                 _uiState.update { state ->
                     val updatedMessages = (state.messages.filterNot { it.id == normalizedSent.id } + normalizedSent)
                         .sortedWith(compareBy<TelegramChatMessage> { it.timestampEpochMs }.thenBy { it.id })
-                        .resolveMissingReplyPreviews()
+                        .resolveMissingReplyPreviews(state.downloadedPaths)
                     state.copy(
                         messages = updatedMessages,
                         draft = "",
@@ -1569,7 +1591,9 @@ private fun defaultSubtitleForKind(
     TelegramChatKind.CHANNEL -> "Channel"
 }
 
-private fun List<TelegramChatMessage>.resolveMissingReplyPreviews(): List<TelegramChatMessage> {
+private fun List<TelegramChatMessage>.resolveMissingReplyPreviews(
+    downloadedPaths: Map<Int, String> = emptyMap(),
+): List<TelegramChatMessage> {
     if (none { it.replyToMessageId != null && it.replyPreview == null }) return this
     val byId = associateBy { it.id }
     var changed = false
@@ -1580,11 +1604,7 @@ private fun List<TelegramChatMessage>.resolveMissingReplyPreviews(): List<Telegr
             if (target != null) {
                 changed = true
                 message.copy(
-                    replyPreview = TelegramReplyPreview(
-                        messageId = target.id,
-                        senderName = target.senderName,
-                        snippet = target.text,
-                    ),
+                    replyPreview = target.toReplyPreview(downloadedPaths = downloadedPaths),
                 )
             } else {
                 message
@@ -1698,16 +1718,25 @@ private fun TelegramChatMessage.withDownloadedFile(fileId: Int, path: String): T
             preview
         }
     }
+    val updatedReplyPreview = replyPreview?.let { rp ->
+        if (rp.thumbnailFileId == fileId && rp.thumbnailPath.isNullOrBlank()) {
+            rp.copy(thumbnailPath = path)
+        } else {
+            rp
+        }
+    }
     val updatedReactions = reactions.withDownloadedFile(fileId, path)
     return if (updatedAvatar != senderAvatarLocalPath ||
         updatedMedia != media ||
         updatedPreview != linkPreview ||
+        updatedReplyPreview != replyPreview ||
         updatedReactions != reactions
     ) {
         copy(
             senderAvatarLocalPath = updatedAvatar,
             media = updatedMedia,
             linkPreview = updatedPreview,
+            replyPreview = updatedReplyPreview,
             reactions = updatedReactions,
         )
     } else {
@@ -1735,16 +1764,23 @@ private fun TelegramChatMessage.withDownloadedPaths(downloadedPaths: Map<Int, St
             ?: preview.thumbnailFileId?.let { downloadedPaths[it] }
         if (newThumb != preview.thumbnailLocalPath) preview.copy(thumbnailLocalPath = newThumb) else preview
     }
+    val updatedReplyPreview = replyPreview?.let { rp ->
+        val newThumb = rp.thumbnailPath?.takeIf { it.isNotBlank() }
+            ?: rp.thumbnailFileId?.let { downloadedPaths[it] }?.takeIf { it.isNotBlank() }
+        if (newThumb != rp.thumbnailPath) rp.copy(thumbnailPath = newThumb) else rp
+    }
     val updatedReactions = reactions.withDownloadedPaths(downloadedPaths)
     return if (updatedAvatar != senderAvatarLocalPath ||
         updatedMedia != media ||
         updatedPreview != linkPreview ||
+        updatedReplyPreview != replyPreview ||
         updatedReactions != reactions
     ) {
         copy(
             senderAvatarLocalPath = updatedAvatar,
             media = updatedMedia,
             linkPreview = updatedPreview,
+            replyPreview = updatedReplyPreview,
             reactions = updatedReactions,
         )
     } else {
