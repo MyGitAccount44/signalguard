@@ -86,6 +86,7 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -105,8 +106,10 @@ import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.graphics.vector.path
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.semantics
@@ -781,51 +784,66 @@ fun TelegramChatContent(
     ) { innerPadding ->
         val statusBarTopPadding = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
         val topListPadding = if (isMultiSelectMode) 12.dp else statusBarTopPadding + 76.dp
-        Column(
+        val density = LocalDensity.current
+        var bottomOverlayHeightPx by remember { mutableIntStateOf(0) }
+        val bottomOverlayHeightDp = with(density) {
+            bottomOverlayHeightPx.toDp().coerceAtLeast(80.dp)
+        }
+        var previousBottomOverlayHeightPx by remember { mutableIntStateOf(0) }
+        LaunchedEffect(bottomOverlayHeightPx) {
+            val prevHeight = previousBottomOverlayHeightPx
+            previousBottomOverlayHeightPx = bottomOverlayHeightPx
+            if (bottomOverlayHeightPx > prevHeight && currentUiState.messages.isNotEmpty()) {
+                val layoutInfo = listState.layoutInfo
+                val totalItems = layoutInfo.totalItemsCount
+                val lastVisibleItemIndex = layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: -1
+                val isNearBottom = totalItems == 0 || lastVisibleItemIndex >= totalItems - 2
+                if (isNearBottom) {
+                    val headerOffset = if (currentUiState.isLoadingOlder) 1 else 0
+                    val lastItemIndex = (headerOffset + currentUiState.messages.lastIndex).coerceAtLeast(0)
+                    listState.scrollToItem(lastItemIndex)
+                }
+            }
+        }
+
+        ChatWallpaperBackground(
+            pattern = appearance.chatBackgroundPattern,
             modifier = Modifier
                 .fillMaxSize()
                 .padding(innerPadding)
-                .consumeWindowInsets(innerPadding)
-                .navigationBarsPadding()
-                .imePadding(),
+                .consumeWindowInsets(innerPadding),
         ) {
-            ChatWallpaperBackground(
-                pattern = appearance.chatBackgroundPattern,
-                modifier = Modifier
-                    .weight(1f)
-                    .fillMaxWidth(),
-            ) {
-                when {
-                    uiState.isLoading && uiState.messages.isEmpty() -> {
-                        CircularProgressIndicator(modifier = Modifier.align(Alignment.Center))
-                    }
+            when {
+                uiState.isLoading && uiState.messages.isEmpty() -> {
+                    CircularProgressIndicator(modifier = Modifier.align(Alignment.Center))
+                }
 
-                    uiState.messages.isEmpty() -> {
-                        Text(
-                            text = "No messages in this chat yet.",
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier
-                                .align(Alignment.Center)
-                                .padding(24.dp),
-                        )
-                    }
+                uiState.messages.isEmpty() -> {
+                    Text(
+                        text = "No messages in this chat yet.",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier
+                            .align(Alignment.Center)
+                            .padding(24.dp),
+                    )
+                }
 
-                    else -> {
-                        val zoneId = ZoneId.systemDefault()
-                        LazyColumn(
-                            state = listState,
-                            modifier = Modifier
-                                .fillMaxSize()
-                                .testTag("tg_chat_message_list"),
-                            contentPadding = PaddingValues(
-                                start = 16.dp,
-                                end = 16.dp,
-                                top = topListPadding,
-                                bottom = 12.dp,
-                            ),
-                            verticalArrangement = Arrangement.spacedBy(0.dp),
-                        ) {
+                else -> {
+                    val zoneId = ZoneId.systemDefault()
+                    LazyColumn(
+                        state = listState,
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .testTag("tg_chat_message_list"),
+                        contentPadding = PaddingValues(
+                            start = 16.dp,
+                            end = 16.dp,
+                            top = topListPadding,
+                            bottom = bottomOverlayHeightDp + 8.dp,
+                        ),
+                        verticalArrangement = Arrangement.spacedBy(0.dp),
+                    ) {
                             if (uiState.isLoadingOlder) {
                                 item(key = "loading_older_indicator") {
                                     Box(
@@ -957,7 +975,7 @@ fun TelegramChatContent(
                     exit = fadeOut() + scaleOut(),
                     modifier = Modifier
                         .align(Alignment.BottomEnd)
-                        .padding(end = 14.dp, bottom = 12.dp),
+                        .padding(end = 14.dp, bottom = bottomOverlayHeightDp + 12.dp),
                 ) {
                     Surface(
                         onClick = {
@@ -1068,321 +1086,345 @@ fun TelegramChatContent(
                         }
                     }
                 }
-            }
 
-            if (isMultiSelectMode) {
-                HorizontalDivider()
-                Surface(
-                    tonalElevation = 2.dp,
-                    color = MaterialTheme.colorScheme.surfaceContainer,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .testTag("tg_multiselect_bottom_bar"),
-                ) {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 16.dp, vertical = 10.dp),
-                        horizontalArrangement = Arrangement.spacedBy(12.dp, Alignment.End),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        if (selectedMessages.size == 1 && uiState.kind != TelegramChatKind.CHANNEL) {
-                            val selectedMsg = selectedMessages.first()
-                            TextButton(
-                                onClick = {
-                                    onClearSelection()
-                                    onStartReply(selectedMsg)
-                                },
-                                modifier = Modifier.testTag("btn_tg_multiselect_reply"),
-                            ) {
-                                Text("Reply")
-                            }
-                        }
-                        Button(
-                            onClick = { onRequestForward(selectedIds) },
-                            modifier = Modifier.testTag("btn_tg_multiselect_bottom_forward"),
-                        ) {
-                            Text("Forward")
-                        }
+            val bottomPillColor = MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.88f)
+            val bottomPillBorder = BorderStroke(
+                width = 0.75.dp,
+                color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f),
+            )
+            Column(
+                modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .fillMaxWidth()
+                    .onGloballyPositioned { coords ->
+                        bottomOverlayHeightPx = coords.size.height
                     }
-                }
-            } else if (uiState.kind == TelegramChatKind.CHANNEL) {
-                HorizontalDivider()
-                Surface(
-                    color = MaterialTheme.colorScheme.surfaceVariant,
-                    contentColor = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .testTag("tg_channel_readonly_footer"),
-                ) {
-                    Text(
-                        text = "Read-only channel — open in Telegram to interact",
-                        style = MaterialTheme.typography.bodySmall,
-                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 14.dp),
-                    )
-                }
-            } else {
-                val editingMessage = uiState.editingMessage
-                if (editingMessage != null) {
+                    .navigationBarsPadding()
+                    .imePadding(),
+            ) {
+                if (isMultiSelectMode) {
                     HorizontalDivider()
                     Surface(
-                        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.7f),
+                        tonalElevation = 2.dp,
+                        color = MaterialTheme.colorScheme.surfaceContainer,
                         modifier = Modifier
                             .fillMaxWidth()
-                            .testTag("edit_composer_banner"),
+                            .testTag("tg_multiselect_bottom_bar"),
                     ) {
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .padding(start = 16.dp, end = 8.dp, top = 6.dp, bottom = 6.dp),
+                                .padding(horizontal = 16.dp, vertical = 10.dp),
+                            horizontalArrangement = Arrangement.spacedBy(12.dp, Alignment.End),
                             verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
                         ) {
-                            Box(
+                            if (selectedMessages.size == 1 && uiState.kind != TelegramChatKind.CHANNEL) {
+                                val selectedMsg = selectedMessages.first()
+                                TextButton(
+                                    onClick = {
+                                        onClearSelection()
+                                        onStartReply(selectedMsg)
+                                    },
+                                    modifier = Modifier.testTag("btn_tg_multiselect_reply"),
+                                ) {
+                                    Text("Reply")
+                                }
+                            }
+                            Button(
+                                onClick = { onRequestForward(selectedIds) },
+                                modifier = Modifier.testTag("btn_tg_multiselect_bottom_forward"),
+                            ) {
+                                Text("Forward")
+                            }
+                        }
+                    }
+                } else if (uiState.kind == TelegramChatKind.CHANNEL) {
+                    Surface(
+                        shape = RoundedCornerShape(24.dp),
+                        color = bottomPillColor,
+                        contentColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                        border = bottomPillBorder,
+                        shadowElevation = 4.dp,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 12.dp, vertical = 8.dp)
+                            .testTag("tg_channel_readonly_footer"),
+                    ) {
+                        Text(
+                            text = "Read-only channel — open in Telegram to interact",
+                            style = MaterialTheme.typography.bodySmall,
+                            modifier = Modifier.padding(horizontal = 16.dp, vertical = 14.dp),
+                        )
+                    }
+                } else {
+                    val editingMessage = uiState.editingMessage
+                    if (editingMessage != null) {
+                        Surface(
+                            shape = RoundedCornerShape(18.dp),
+                            color = bottomPillColor,
+                            border = bottomPillBorder,
+                            shadowElevation = 4.dp,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 12.dp, vertical = 2.dp)
+                                .testTag("edit_composer_banner"),
+                        ) {
+                            Row(
                                 modifier = Modifier
-                                    .width(3.dp)
-                                    .height(32.dp)
-                                    .background(MaterialTheme.colorScheme.primary),
-                            )
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text(
-                                    text = "Editing message",
-                                    style = MaterialTheme.typography.labelMedium,
-                                    fontWeight = FontWeight.SemiBold,
-                                    color = MaterialTheme.colorScheme.primary,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
-                                )
-                                Text(
-                                    text = editingMessage.text.ifBlank { "[Media]" },
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
-                                )
-                            }
-                            IconButton(
-                                onClick = onCancelEdit,
-                                modifier = Modifier.testTag("btn_cancel_edit"),
+                                    .fillMaxWidth()
+                                    .padding(start = 16.dp, end = 8.dp, top = 6.dp, bottom = 6.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
                             ) {
-                                Icon(
-                                    imageVector = Icons.Default.Close,
-                                    contentDescription = "Cancel edit",
-                                )
-                            }
-                        }
-                    }
-                    HorizontalDivider()
-                }
-
-                val replyingTo = uiState.replyingTo
-                if (replyingTo != null) {
-                    HorizontalDivider()
-                    Surface(
-                        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.7f),
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .testTag("reply_composer_banner"),
-                    ) {
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(start = 16.dp, end = 8.dp, top = 6.dp, bottom = 6.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        ) {
-                            Box(
-                                modifier = Modifier
-                                    .width(3.dp)
-                                    .height(32.dp)
-                                    .background(MaterialTheme.colorScheme.primary),
-                            )
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text(
-                                    text = "Replying to ${replyingTo.senderName.ifBlank { "message" }}",
-                                    style = MaterialTheme.typography.labelMedium,
-                                    fontWeight = FontWeight.SemiBold,
-                                    color = MaterialTheme.colorScheme.primary,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
-                                )
-                                Text(
-                                    text = replyingTo.text.ifBlank { "[Media]" },
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
-                                )
-                            }
-                            IconButton(
-                                onClick = onCancelReply,
-                                modifier = Modifier.testTag("btn_cancel_reply"),
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Default.Close,
-                                    contentDescription = "Cancel reply",
-                                )
-                            }
-                        }
-                    }
-                    HorizontalDivider()
-                }
-
-                val pendingPhotoPath = uiState.pendingPhotoPath
-                if (pendingPhotoPath != null) {
-                    HorizontalDivider()
-                    var thumbBitmap by remember(pendingPhotoPath) {
-                        mutableStateOf(LocalBitmapCache.getCached(pendingPhotoPath, 256))
-                    }
-                    LaunchedEffect(pendingPhotoPath) {
-                        if (thumbBitmap == null) {
-                            thumbBitmap = LocalBitmapCache.loadDownsampledBitmap(
-                                path = pendingPhotoPath,
-                                maxDimensionPx = 256,
-                            )
-                        }
-                    }
-                    Surface(
-                        color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.6f),
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .testTag("pending_photo_banner"),
-                    ) {
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(start = 16.dp, end = 8.dp, top = 6.dp, bottom = 6.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(10.dp),
-                        ) {
-                            val decodedThumb = thumbBitmap
-                            if (decodedThumb != null) {
-                                Image(
-                                    bitmap = decodedThumb,
-                                    contentDescription = "Attached photo",
-                                    contentScale = ContentScale.Crop,
+                                Box(
                                     modifier = Modifier
-                                        .size(36.dp)
-                                        .clip(RoundedCornerShape(6.dp)),
+                                        .width(3.dp)
+                                        .height(32.dp)
+                                        .background(MaterialTheme.colorScheme.primary),
                                 )
-                            } else {
-                                Text(
-                                    text = "📷",
-                                    style = MaterialTheme.typography.titleMedium,
-                                )
-                            }
-                            Text(
-                                text = "Photo attached",
-                                style = MaterialTheme.typography.labelLarge,
-                                modifier = Modifier.weight(1f),
-                            )
-                            IconButton(
-                                onClick = onClearPendingPhoto,
-                                modifier = Modifier.testTag("btn_clear_pending_photo"),
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Default.Close,
-                                    contentDescription = "Remove attached photo",
-                                )
-                            }
-                        }
-                    }
-                    HorizontalDivider()
-                }
-
-                val activeInlineBot = uiState.activeInlineBotUsername
-                if (activeInlineBot != null) {
-                    InlineBotResultsBar(
-                        botUsername = activeInlineBot,
-                        results = uiState.inlineResults,
-                        isLoading = uiState.isLoadingInlineResults,
-                        downloadedPaths = uiState.downloadedPaths,
-                        downloadingFileIds = uiState.downloadingFileIds,
-                        onSelectResult = onSelectInlineResult,
-                    )
-                } else if (uiState.showQuickBotChips || uiState.mentionSuggestions.isNotEmpty()) {
-                    MentionAndQuickBotBar(
-                        quickBotSuggestions = if (uiState.showQuickBotChips) {
-                            uiState.quickBotSuggestions
-                        } else {
-                            emptyList()
-                        },
-                        mentionSuggestions = uiState.mentionSuggestions,
-                        onSelectQuickBot = onSelectQuickBot,
-                        onSelectMention = onSelectMention,
-                    )
-                }
-
-                FloatingComposerBar(
-                    draft = uiState.draft,
-                    onDraftChange = onDraftChange,
-                    placeholder = when {
-                        editingMessage != null -> "Edit message"
-                        pendingPhotoPath != null -> "Caption"
-                        else -> "Message"
-                    },
-                    sendEnabled = (uiState.draft.isNotBlank() || pendingPhotoPath != null) && !uiState.isSending,
-                    onSend = onSend,
-                    inputTestTag = "input_tg_message",
-                    sendButtonTestTag = "btn_tg_send",
-                    isEditing = editingMessage != null,
-                    leadingAction = if (editingMessage == null) {
-                        {
-                            var showAttachMenu by remember { mutableStateOf(false) }
-                            Box {
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = "Editing message",
+                                        style = MaterialTheme.typography.labelMedium,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = MaterialTheme.colorScheme.primary,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                    Text(
+                                        text = editingMessage.text.ifBlank { "[Media]" },
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                }
                                 IconButton(
-                                    onClick = { showAttachMenu = true },
-                                    modifier = Modifier
-                                        .size(38.dp)
-                                        .testTag("btn_attach_photo"),
+                                    onClick = onCancelEdit,
+                                    modifier = Modifier.testTag("btn_cancel_edit"),
                                 ) {
                                     Icon(
-                                        imageVector = AttachFileIcon,
-                                        contentDescription = "Attach media",
-                                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                                        modifier = Modifier.rotate(-45f),
-                                    )
-                                }
-                                DropdownMenu(
-                                    expanded = showAttachMenu,
-                                    onDismissRequest = { showAttachMenu = false },
-                                    modifier = Modifier.testTag("attach_menu"),
-                                ) {
-                                    DropdownMenuItem(
-                                        text = { Text("Photo / Video") },
-                                        leadingIcon = {
-                                            Icon(
-                                                imageVector = PhotoImageIcon,
-                                                contentDescription = null,
-                                            )
-                                        },
-                                        onClick = {
-                                            showAttachMenu = false
-                                            onPickPhoto()
-                                        },
-                                        modifier = Modifier.testTag("attach_menu_photo"),
-                                    )
-                                    DropdownMenuItem(
-                                        text = { Text("File / Document") },
-                                        leadingIcon = {
-                                            Icon(
-                                                imageVector = DocumentDescriptionIcon,
-                                                contentDescription = null,
-                                            )
-                                        },
-                                        onClick = {
-                                            showAttachMenu = false
-                                            onPickDocument()
-                                        },
-                                        modifier = Modifier.testTag("attach_menu_document"),
+                                        imageVector = Icons.Default.Close,
+                                        contentDescription = "Cancel edit",
                                     )
                                 }
                             }
                         }
-                    } else {
-                        null
-                    },
-                )
+                    }
+
+                    val replyingTo = uiState.replyingTo
+                    if (replyingTo != null) {
+                        Surface(
+                            shape = RoundedCornerShape(18.dp),
+                            color = bottomPillColor,
+                            border = bottomPillBorder,
+                            shadowElevation = 4.dp,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 12.dp, vertical = 2.dp)
+                                .testTag("reply_composer_banner"),
+                        ) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(start = 16.dp, end = 8.dp, top = 6.dp, bottom = 6.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .width(3.dp)
+                                        .height(32.dp)
+                                        .background(MaterialTheme.colorScheme.primary),
+                                )
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = "Replying to ${replyingTo.senderName.ifBlank { "message" }}",
+                                        style = MaterialTheme.typography.labelMedium,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = MaterialTheme.colorScheme.primary,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                    Text(
+                                        text = replyingTo.text.ifBlank { "[Media]" },
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                }
+                                IconButton(
+                                    onClick = onCancelReply,
+                                    modifier = Modifier.testTag("btn_cancel_reply"),
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Default.Close,
+                                        contentDescription = "Cancel reply",
+                                    )
+                                }
+                            }
+                        }
+                    }
+
+                    val pendingPhotoPath = uiState.pendingPhotoPath
+                    if (pendingPhotoPath != null) {
+                        var thumbBitmap by remember(pendingPhotoPath) {
+                            mutableStateOf(LocalBitmapCache.getCached(pendingPhotoPath, 256))
+                        }
+                        LaunchedEffect(pendingPhotoPath) {
+                            if (thumbBitmap == null) {
+                                thumbBitmap = LocalBitmapCache.loadDownsampledBitmap(
+                                    path = pendingPhotoPath,
+                                    maxDimensionPx = 256,
+                                )
+                            }
+                        }
+                        Surface(
+                            shape = RoundedCornerShape(18.dp),
+                            color = bottomPillColor,
+                            border = bottomPillBorder,
+                            shadowElevation = 4.dp,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 12.dp, vertical = 2.dp)
+                                .testTag("pending_photo_banner"),
+                        ) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(start = 16.dp, end = 8.dp, top = 6.dp, bottom = 6.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                            ) {
+                                val decodedThumb = thumbBitmap
+                                if (decodedThumb != null) {
+                                    Image(
+                                        bitmap = decodedThumb,
+                                        contentDescription = "Attached photo",
+                                        contentScale = ContentScale.Crop,
+                                        modifier = Modifier
+                                            .size(36.dp)
+                                            .clip(RoundedCornerShape(6.dp)),
+                                    )
+                                } else {
+                                    Text(
+                                        text = "📷",
+                                        style = MaterialTheme.typography.titleMedium,
+                                    )
+                                }
+                                Text(
+                                    text = "Photo attached",
+                                    style = MaterialTheme.typography.labelLarge,
+                                    modifier = Modifier.weight(1f),
+                                )
+                                IconButton(
+                                    onClick = onClearPendingPhoto,
+                                    modifier = Modifier.testTag("btn_clear_pending_photo"),
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Default.Close,
+                                        contentDescription = "Remove attached photo",
+                                    )
+                                }
+                            }
+                        }
+                    }
+
+                    val activeInlineBot = uiState.activeInlineBotUsername
+                    if (activeInlineBot != null) {
+                        InlineBotResultsBar(
+                            botUsername = activeInlineBot,
+                            results = uiState.inlineResults,
+                            isLoading = uiState.isLoadingInlineResults,
+                            downloadedPaths = uiState.downloadedPaths,
+                            downloadingFileIds = uiState.downloadingFileIds,
+                            onSelectResult = onSelectInlineResult,
+                        )
+                    } else if (uiState.showQuickBotChips || uiState.mentionSuggestions.isNotEmpty()) {
+                        MentionAndQuickBotBar(
+                            quickBotSuggestions = if (uiState.showQuickBotChips) {
+                                uiState.quickBotSuggestions
+                            } else {
+                                emptyList()
+                            },
+                            mentionSuggestions = uiState.mentionSuggestions,
+                            onSelectQuickBot = onSelectQuickBot,
+                            onSelectMention = onSelectMention,
+                        )
+                    }
+
+                    FloatingComposerBar(
+                        draft = uiState.draft,
+                        onDraftChange = onDraftChange,
+                        placeholder = when {
+                            editingMessage != null -> "Edit message"
+                            pendingPhotoPath != null -> "Caption"
+                            else -> "Message"
+                        },
+                        sendEnabled = (uiState.draft.isNotBlank() || pendingPhotoPath != null) && !uiState.isSending,
+                        onSend = onSend,
+                        inputTestTag = "input_tg_message",
+                        sendButtonTestTag = "btn_tg_send",
+                        isEditing = editingMessage != null,
+                        leadingAction = if (editingMessage == null) {
+                            {
+                                var showAttachMenu by remember { mutableStateOf(false) }
+                                Box {
+                                    IconButton(
+                                        onClick = { showAttachMenu = true },
+                                        modifier = Modifier
+                                            .size(38.dp)
+                                            .testTag("btn_attach_photo"),
+                                    ) {
+                                        Icon(
+                                            imageVector = AttachFileIcon,
+                                            contentDescription = "Attach media",
+                                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            modifier = Modifier.rotate(-45f),
+                                        )
+                                    }
+                                    DropdownMenu(
+                                        expanded = showAttachMenu,
+                                        onDismissRequest = { showAttachMenu = false },
+                                        modifier = Modifier.testTag("attach_menu"),
+                                    ) {
+                                        DropdownMenuItem(
+                                            text = { Text("Photo / Video") },
+                                            leadingIcon = {
+                                                Icon(
+                                                    imageVector = PhotoImageIcon,
+                                                    contentDescription = null,
+                                                )
+                                            },
+                                            onClick = {
+                                                showAttachMenu = false
+                                                onPickPhoto()
+                                            },
+                                            modifier = Modifier.testTag("attach_menu_photo"),
+                                        )
+                                        DropdownMenuItem(
+                                            text = { Text("File / Document") },
+                                            leadingIcon = {
+                                                Icon(
+                                                    imageVector = DocumentDescriptionIcon,
+                                                    contentDescription = null,
+                                                )
+                                            },
+                                            onClick = {
+                                                showAttachMenu = false
+                                                onPickDocument()
+                                            },
+                                            modifier = Modifier.testTag("attach_menu_document"),
+                                        )
+                                    }
+                                }
+                            }
+                        } else {
+                            null
+                        },
+                    )
+                }
             }
         }
     }
@@ -3480,12 +3522,13 @@ private fun MentionAndQuickBotBar(
     onSelectMention: (String) -> Unit,
 ) {
     Surface(
-        tonalElevation = 4.dp,
-        shape = RoundedCornerShape(16.dp),
-        color = MaterialTheme.colorScheme.surfaceContainerHigh,
+        shape = RoundedCornerShape(18.dp),
+        color = MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.88f),
+        border = BorderStroke(0.75.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f)),
+        shadowElevation = 4.dp,
         modifier = Modifier
             .fillMaxWidth()
-            .padding(horizontal = 12.dp, vertical = 4.dp)
+            .padding(horizontal = 12.dp, vertical = 2.dp)
             .testTag("mention_suggestion_panel"),
     ) {
         Column(modifier = Modifier.fillMaxWidth()) {
@@ -3583,12 +3626,13 @@ private fun InlineBotResultsBar(
     onSelectResult: (TelegramInlineResult) -> Unit,
 ) {
     Surface(
-        tonalElevation = 4.dp,
-        shape = RoundedCornerShape(16.dp),
-        color = MaterialTheme.colorScheme.surfaceContainerHigh,
+        shape = RoundedCornerShape(18.dp),
+        color = MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.88f),
+        border = BorderStroke(0.75.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f)),
+        shadowElevation = 4.dp,
         modifier = Modifier
             .fillMaxWidth()
-            .padding(horizontal = 12.dp, vertical = 4.dp)
+            .padding(horizontal = 12.dp, vertical = 2.dp)
             .testTag("inline_bot_results_panel"),
     ) {
         Column(

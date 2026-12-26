@@ -73,6 +73,7 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -85,8 +86,10 @@ import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontWeight
@@ -171,8 +174,6 @@ fun SmsThreadRoute(
 
     SmsThreadContent(
         uiState = uiState,
-        isDefaultSmsApp = isDefaultSmsApp,
-        hasSendPermission = hasSendPermission,
         onBack = onBack,
         onDraftChange = viewModel::onDraftChange,
         onSend = {
@@ -212,8 +213,6 @@ fun SmsThreadRoute(
 @Composable
 fun SmsThreadContent(
     uiState: SmsThreadUiState,
-    isDefaultSmsApp: Boolean,
-    hasSendPermission: Boolean,
     onBack: () -> Unit,
     onDraftChange: (String) -> Unit,
     onSend: () -> Unit,
@@ -399,51 +398,64 @@ fun SmsThreadContent(
     ) { innerPadding ->
         val statusBarTopPadding = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
         val topListPadding = if (isMultiSelectMode) 12.dp else statusBarTopPadding + 76.dp
-        Column(
+        val density = LocalDensity.current
+        var bottomOverlayHeightPx by remember { mutableIntStateOf(0) }
+        val bottomOverlayHeightDp = with(density) {
+            bottomOverlayHeightPx.toDp().coerceAtLeast(80.dp)
+        }
+        var previousBottomOverlayHeightPx by remember { mutableIntStateOf(0) }
+        LaunchedEffect(bottomOverlayHeightPx) {
+            val prevHeight = previousBottomOverlayHeightPx
+            previousBottomOverlayHeightPx = bottomOverlayHeightPx
+            if (bottomOverlayHeightPx > prevHeight && currentUiState.messages.isNotEmpty()) {
+                val layoutInfo = listState.layoutInfo
+                val totalItems = layoutInfo.totalItemsCount
+                val lastVisibleItemIndex = layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: -1
+                val isNearBottom = totalItems == 0 || lastVisibleItemIndex >= totalItems - 2
+                if (isNearBottom) {
+                    listState.scrollToItem(currentUiState.messages.lastIndex)
+                }
+            }
+        }
+
+        ChatWallpaperBackground(
+            pattern = appearance.chatBackgroundPattern,
             modifier = Modifier
                 .fillMaxSize()
                 .padding(innerPadding)
-                .consumeWindowInsets(innerPadding)
-                .navigationBarsPadding()
-                .imePadding(),
+                .consumeWindowInsets(innerPadding),
         ) {
-            ChatWallpaperBackground(
-                pattern = appearance.chatBackgroundPattern,
-                modifier = Modifier
-                    .weight(1f)
-                    .fillMaxWidth(),
-            ) {
-                when {
-                    uiState.isLoading && uiState.messages.isEmpty() -> {
-                        CircularProgressIndicator(modifier = Modifier.align(Alignment.Center))
-                    }
+            when {
+                uiState.isLoading && uiState.messages.isEmpty() -> {
+                    CircularProgressIndicator(modifier = Modifier.align(Alignment.Center))
+                }
 
-                    uiState.messages.isEmpty() -> {
-                        Text(
-                            text = "No messages in this conversation yet.",
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier
-                                .align(Alignment.Center)
-                                .padding(24.dp),
-                        )
-                    }
+                uiState.messages.isEmpty() -> {
+                    Text(
+                        text = "No messages in this conversation yet.",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier
+                            .align(Alignment.Center)
+                            .padding(24.dp),
+                    )
+                }
 
-                    else -> {
-                        val zoneId = ZoneId.systemDefault()
-                        LazyColumn(
-                            state = listState,
-                            modifier = Modifier
-                                .fillMaxSize()
-                                .testTag("sms_thread_message_list"),
-                            contentPadding = PaddingValues(
-                                start = 16.dp,
-                                end = 16.dp,
-                                top = topListPadding,
-                                bottom = 12.dp,
-                            ),
-                            verticalArrangement = Arrangement.spacedBy(0.dp),
-                        ) {
+                else -> {
+                    val zoneId = ZoneId.systemDefault()
+                    LazyColumn(
+                        state = listState,
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .testTag("sms_thread_message_list"),
+                        contentPadding = PaddingValues(
+                            start = 16.dp,
+                            end = 16.dp,
+                            top = topListPadding,
+                            bottom = bottomOverlayHeightDp + 8.dp,
+                        ),
+                        verticalArrangement = Arrangement.spacedBy(0.dp),
+                    ) {
                             itemsIndexed(
                                 items = uiState.messages,
                                 key = { index, message -> "${message.id}_$index" },
@@ -519,7 +531,7 @@ fun SmsThreadContent(
                     exit = fadeOut() + scaleOut(),
                     modifier = Modifier
                         .align(Alignment.BottomEnd)
-                        .padding(end = 14.dp, bottom = 12.dp),
+                        .padding(end = 14.dp, bottom = bottomOverlayHeightDp + 12.dp),
                 ) {
                     Surface(
                         onClick = {
@@ -613,100 +625,94 @@ fun SmsThreadContent(
                         }
                     }
                 }
-            }
 
-            Surface(
-                color = MaterialTheme.colorScheme.surfaceVariant,
-                contentColor = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.fillMaxWidth(),
-            ) {
-                val modeNotice = buildString {
-                    append("SMS & MMS (photos and GIFs) are supported.")
-                    if (!hasSendPermission) {
-                        append(" Grant SEND_SMS permission to send.")
-                    } else if (!isDefaultSmsApp) {
-                        append(" Set as Default SMS App to save sent texts.")
+            Column(
+                modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .fillMaxWidth()
+                    .onGloballyPositioned { coords ->
+                        bottomOverlayHeightPx = coords.size.height
                     }
-                }
-                Text(
-                    text = modeNotice,
-                    style = MaterialTheme.typography.labelSmall,
-                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp),
-                )
-            }
-
-            val stagedMediaPath = uiState.stagedMediaPath
-            if (!stagedMediaPath.isNullOrBlank()) {
-                val isStagedGif = uiState.stagedMediaMimeType?.contains("gif", ignoreCase = true) == true ||
-                    stagedMediaPath.endsWith(".gif", ignoreCase = true)
-                HorizontalDivider()
-                Surface(
-                    color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.6f),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .testTag("sms_staged_media_preview"),
-                ) {
-                    Row(
+                    .navigationBarsPadding()
+                    .imePadding(),
+            ) {
+                val stagedMediaPath = uiState.stagedMediaPath
+                if (!stagedMediaPath.isNullOrBlank()) {
+                    val isStagedGif = uiState.stagedMediaMimeType?.contains("gif", ignoreCase = true) == true ||
+                        stagedMediaPath.endsWith(".gif", ignoreCase = true)
+                    Surface(
+                        shape = RoundedCornerShape(18.dp),
+                        color = MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.88f),
+                        border = BorderStroke(
+                            width = 0.75.dp,
+                            color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f),
+                        ),
+                        shadowElevation = 4.dp,
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(start = 16.dp, end = 8.dp, top = 6.dp, bottom = 6.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                            .padding(horizontal = 12.dp, vertical = 2.dp)
+                            .testTag("sms_staged_media_preview"),
                     ) {
-                        if (isStagedGif) {
-                            AnimatedGifImage(
-                                source = stagedMediaPath,
-                                contentDescription = "Staged GIF",
-                                contentScale = ContentScale.Crop,
-                                modifier = Modifier
-                                    .size(44.dp)
-                                    .clip(RoundedCornerShape(8.dp)),
-                            )
-                        } else {
-                            SmsStaticImage(
-                                source = stagedMediaPath,
-                                contentDescription = "Staged photo",
-                                contentScale = ContentScale.Crop,
-                                maxDimensionPx = 256,
-                                modifier = Modifier
-                                    .size(44.dp)
-                                    .clip(RoundedCornerShape(8.dp)),
-                            )
-                        }
-                        Text(
-                            text = if (isStagedGif) "GIF" else "Photo",
-                            style = MaterialTheme.typography.labelLarge,
-                            modifier = Modifier.weight(1f),
-                        )
-                        IconButton(
-                            onClick = onClearStagedMedia,
-                            modifier = Modifier.testTag("btn_clear_staged_media"),
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(start = 16.dp, end = 8.dp, top = 6.dp, bottom = 6.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
                         ) {
-                            Icon(
-                                imageVector = Icons.Default.Close,
-                                contentDescription = "Remove attached media",
+                            if (isStagedGif) {
+                                AnimatedGifImage(
+                                    source = stagedMediaPath,
+                                    contentDescription = "Staged GIF",
+                                    contentScale = ContentScale.Crop,
+                                    modifier = Modifier
+                                        .size(44.dp)
+                                        .clip(RoundedCornerShape(8.dp)),
+                                )
+                            } else {
+                                SmsStaticImage(
+                                    source = stagedMediaPath,
+                                    contentDescription = "Staged photo",
+                                    contentScale = ContentScale.Crop,
+                                    maxDimensionPx = 256,
+                                    modifier = Modifier
+                                        .size(44.dp)
+                                        .clip(RoundedCornerShape(8.dp)),
+                                )
+                            }
+                            Text(
+                                text = if (isStagedGif) "GIF" else "Photo",
+                                style = MaterialTheme.typography.labelLarge,
+                                modifier = Modifier.weight(1f),
                             )
+                            IconButton(
+                                onClick = onClearStagedMedia,
+                                modifier = Modifier.testTag("btn_clear_staged_media"),
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.Close,
+                                    contentDescription = "Remove attached media",
+                                )
+                            }
                         }
                     }
                 }
-                HorizontalDivider()
-            }
 
-            FloatingComposerBar(
-                draft = uiState.draft,
-                onDraftChange = onDraftChange,
-                placeholder = if (!stagedMediaPath.isNullOrBlank()) "Caption" else "Text message",
-                sendEnabled = (uiState.draft.isNotBlank() || !stagedMediaPath.isNullOrBlank()) && !uiState.isSending,
-                onSend = onSend,
-                inputTestTag = "input_sms_composer",
-                sendButtonTestTag = "btn_send_sms",
-                onAttachClick = onAttachClick,
-                onReceiveMediaUri = onReceiveMediaUri,
-                hasStagedMedia = !stagedMediaPath.isNullOrBlank() && !uiState.isSending,
-            )
+                FloatingComposerBar(
+                    draft = uiState.draft,
+                    onDraftChange = onDraftChange,
+                    placeholder = if (!stagedMediaPath.isNullOrBlank()) "Caption" else "Text message",
+                    sendEnabled = (uiState.draft.isNotBlank() || !stagedMediaPath.isNullOrBlank()) && !uiState.isSending,
+                    onSend = onSend,
+                    inputTestTag = "input_sms_composer",
+                    sendButtonTestTag = "btn_send_sms",
+                    onAttachClick = onAttachClick,
+                    onReceiveMediaUri = onReceiveMediaUri,
+                    hasStagedMedia = !stagedMediaPath.isNullOrBlank() && !uiState.isSending,
+                )
+            }
         }
     }
-
     val activeLightbox = lightboxMedia
     if (activeLightbox != null) {
         SmsMediaLightboxDialog(

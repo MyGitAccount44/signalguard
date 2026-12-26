@@ -6515,6 +6515,7 @@ class TelegramChatScreenTest {
             assertEquals(0, composeRule.onAllNodesWithTag("attach_menu").fetchSemanticsNodes().size)
 
             composeRule.waitUntil(timeoutMillis = 5_000) {
+                ShadowLooper.idleMainLooper()
                 fakeClient.sentDocuments.isNotEmpty()
             }
 
@@ -6710,5 +6711,64 @@ class TelegramChatScreenTest {
         } finally {
             tempFile.delete()
         }
+    }
+
+    @Test
+    fun floatingBottomComposerOverlayPositionsNewestMessageAndScrollButtonAbovePill() {
+        val chatId = 701L
+        val messages = (1L..40L).map { id ->
+            TelegramChatMessage(
+                id = id,
+                chatId = chatId,
+                senderName = "Alice TG",
+                senderUserId = 9001L,
+                text = "Overlay spacing msg $id",
+                timestampEpochMs = 1_735_000_000_000L + id * 1_000L,
+                isOutgoing = id % 2L == 0L,
+            )
+        }
+        val uiState = TelegramChatUiState(
+            chatId = chatId,
+            title = "Alice TG",
+            kind = TelegramChatKind.PRIVATE,
+            peerUserId = 9001L,
+            messages = messages,
+        )
+
+        composeRule.setContent {
+            TgSpamShieldTheme {
+                TelegramChatContent(
+                    uiState = uiState,
+                    onBack = {},
+                    onOpenInTelegram = {},
+                    onDraftChange = {},
+                    onSend = {},
+                    onDismissError = {},
+                )
+            }
+        }
+
+        composeRule.waitForIdle()
+        val listBounds = composeRule.onNodeWithTag("tg_chat_message_list").fetchSemanticsNode().boundsInRoot
+        val composerBounds = composeRule.onNodeWithTag("input_tg_message").fetchSemanticsNode().boundsInRoot
+        val newestBubbleBounds = composeRule.onNodeWithTag("tg_bubble_40").fetchSemanticsNode().boundsInRoot
+
+        assertTrue(
+            "Expected full-bleed LazyColumn bottom (${listBounds.bottom}) to extend behind composer top (${composerBounds.top})",
+            listBounds.bottom > composerBounds.top,
+        )
+        assertTrue(
+            "Expected newest message bottom (${newestBubbleBounds.bottom}) to clear composer top (${composerBounds.top})",
+            newestBubbleBounds.bottom <= composerBounds.top,
+        )
+
+        composeRule.onNodeWithTag("tg_chat_message_list").performScrollToIndex(0)
+        composeRule.waitForIdle()
+
+        val scrollButtonBounds = composeRule.onNodeWithTag("btn_scroll_to_bottom").fetchSemanticsNode().boundsInRoot
+        assertTrue(
+            "Expected scroll-to-bottom button bottom (${scrollButtonBounds.bottom}) to clear composer top (${composerBounds.top})",
+            scrollButtonBounds.bottom <= composerBounds.top,
+        )
     }
 }
