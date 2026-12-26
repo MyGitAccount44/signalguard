@@ -84,7 +84,6 @@ import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.lerp
-import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.graphics.vector.path
 import androidx.compose.ui.layout.ContentScale
@@ -1000,14 +999,9 @@ fun FloatingComposerBar(
     val effectiveSendEnabled = sendEnabled || hasStagedMedia
     var showEmojiStrip by remember { mutableStateOf(false) }
 
-    val isDarkTheme = MaterialTheme.colorScheme.background.luminance() < 0.5f
-    val pillColor = if (isDarkTheme) {
-        MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.92f)
-    } else {
-        MaterialTheme.colorScheme.surfaceContainerHighest.copy(alpha = 0.96f)
-    }
+    val pillColor = MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.88f)
     val pillBorder = BorderStroke(
-        width = 1.dp,
+        width = 0.75.dp,
         color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f),
     )
 
@@ -1021,6 +1015,7 @@ fun FloatingComposerBar(
                 shape = RoundedCornerShape(22.dp),
                 color = pillColor,
                 border = pillBorder,
+                shadowElevation = 4.dp,
                 modifier = Modifier
                     .fillMaxWidth()
                     .padding(bottom = 6.dp)
@@ -1052,6 +1047,7 @@ fun FloatingComposerBar(
             shape = RoundedCornerShape(28.dp),
             color = pillColor,
             border = pillBorder,
+            shadowElevation = 4.dp,
             modifier = Modifier.fillMaxWidth(),
         ) {
             Row(
