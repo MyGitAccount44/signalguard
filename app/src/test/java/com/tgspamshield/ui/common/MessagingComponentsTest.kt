@@ -14,6 +14,10 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Size
@@ -27,6 +31,7 @@ import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertWidthIsEqualTo
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithTag
+import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
@@ -708,6 +713,136 @@ class MessagingComponentsTest {
 
         assertEquals(1, backClicks)
         assertEquals(1, actionClicks)
+    }
+
+    @Test
+    fun floatingComposerBarEmojiToggleShowsStripAndInsertsEmojiIntoDraft() {
+        var latestDraft = ""
+
+        composeRule.setContent {
+            MaterialTheme {
+                var draft by remember { mutableStateOf("Hi ") }
+                FloatingComposerBar(
+                    draft = draft,
+                    onDraftChange = {
+                        draft = it
+                        latestDraft = it
+                    },
+                    placeholder = "Message",
+                    sendEnabled = draft.isNotBlank(),
+                    onSend = {},
+                    inputTestTag = "test_composer_input",
+                    sendButtonTestTag = "test_composer_send",
+                )
+            }
+        }
+
+        assertEquals(0, composeRule.onAllNodesWithTag("composer_emoji_strip").fetchSemanticsNodes().size)
+        composeRule.onNodeWithTag("btn_composer_emoji").assertIsDisplayed().performClick()
+        composeRule.onNodeWithTag("composer_emoji_strip").assertIsDisplayed()
+
+        composeRule.onNodeWithTag("composer_emoji_🔥").assertIsDisplayed().performClick()
+        composeRule.waitForIdle()
+        assertEquals("Hi 🔥", latestDraft)
+
+        composeRule.onNodeWithTag("btn_composer_emoji").performClick()
+        assertEquals(0, composeRule.onAllNodesWithTag("composer_emoji_strip").fetchSemanticsNodes().size)
+    }
+
+    @Test
+    fun floatingComposerBarEmojiStripAlsoUpdatesBasicTextFieldDraftPath() {
+        var latestDraft = ""
+
+        composeRule.setContent {
+            MaterialTheme {
+                var draft by remember { mutableStateOf("") }
+                FloatingComposerBar(
+                    draft = draft,
+                    onDraftChange = {
+                        draft = it
+                        latestDraft = it
+                    },
+                    placeholder = "Text message",
+                    sendEnabled = draft.isNotBlank(),
+                    onSend = {},
+                    inputTestTag = "test_basic_input",
+                    sendButtonTestTag = "test_basic_send",
+                    onReceiveMediaUri = { _, _ -> },
+                )
+            }
+        }
+
+        composeRule.onNodeWithTag("btn_composer_emoji").performClick()
+        composeRule.onNodeWithTag("composer_emoji_strip").assertIsDisplayed()
+        composeRule.onNodeWithTag("composer_emoji_😀").performClick()
+        composeRule.waitForIdle()
+
+        assertEquals("😀", latestDraft)
+        composeRule.onNodeWithText("😀").assertIsDisplayed()
+    }
+
+    @Test
+    fun floatingComposerBarPaperclipAttachButtonIsDisplayedAndClickable() {
+        var attachClicks = 0
+
+        composeRule.setContent {
+            MaterialTheme {
+                FloatingComposerBar(
+                    draft = "",
+                    onDraftChange = {},
+                    placeholder = "Text message",
+                    sendEnabled = false,
+                    onSend = {},
+                    inputTestTag = "test_attach_input",
+                    sendButtonTestTag = "test_attach_send",
+                    onAttachClick = { attachClicks++ },
+                )
+            }
+        }
+
+        composeRule.onNodeWithTag("btn_attach_media")
+            .assertIsDisplayed()
+            .assertWidthIsEqualTo(38.dp)
+            .assertHeightIsEqualTo(38.dp)
+            .performClick()
+        composeRule.onNodeWithContentDescription("Attach media", useUnmergedTree = true).assertIsDisplayed()
+        assertEquals(1, attachClicks)
+    }
+
+    @Test
+    fun floatingComposerBarEditingModeShowsSaveEditActionAndSendModeShowsSendMessage() {
+        var isEditing by mutableStateOf(true)
+        var actionClicks = 0
+
+        composeRule.setContent {
+            MaterialTheme {
+                FloatingComposerBar(
+                    draft = "Edited text",
+                    onDraftChange = {},
+                    placeholder = "Edit message",
+                    sendEnabled = true,
+                    onSend = { actionClicks++ },
+                    inputTestTag = "test_edit_input",
+                    sendButtonTestTag = "test_edit_send",
+                    isEditing = isEditing,
+                )
+            }
+        }
+
+        composeRule.onNodeWithTag("test_edit_send")
+            .assertIsDisplayed()
+            .assertWidthIsEqualTo(40.dp)
+            .assertHeightIsEqualTo(40.dp)
+        composeRule.onNodeWithContentDescription("Save edit", useUnmergedTree = true)
+            .assertIsDisplayed()
+        composeRule.onNodeWithTag("test_edit_send").performClick()
+        assertEquals(1, actionClicks)
+
+        isEditing = false
+        composeRule.waitForIdle()
+        composeRule.onNodeWithContentDescription("Send message", useUnmergedTree = true)
+            .assertIsDisplayed()
+        assertEquals(0, composeRule.onAllNodesWithTag("btn_attach_media").fetchSemanticsNodes().size)
     }
 }
 
