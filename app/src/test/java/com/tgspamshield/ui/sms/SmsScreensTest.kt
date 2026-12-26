@@ -1837,4 +1837,42 @@ class SmsScreensTest {
         assertEquals("/tmp/huge.gif", viewModel.uiState.value.stagedMediaPath)
         assertEquals(expectedError, viewModel.uiState.value.errorMessage)
     }
+
+    @Test
+    @Config(qualifiers = "w411dp-h891dp")
+    fun smsThreadEmojiButtonOpensQuickEmojiStripAndInsertsEmojiIntoDraft() {
+        val app = ApplicationProvider.getApplicationContext<ShieldApplication>()
+        Shadows.shadowOf(app).grantPermissions(Manifest.permission.SEND_SMS)
+
+        val fakeStore = FakeSmsStore()
+        val viewModel = SmsThreadViewModel(
+            smsStore = fakeStore,
+            initialThreadId = 42L,
+            initialAddress = "+15550100",
+        )
+
+        composeRule.setContent {
+            TgSpamShieldTheme {
+                SmsThreadRoute(
+                    viewModel = viewModel,
+                    onBack = {},
+                )
+            }
+        }
+
+        assertEquals(0, composeRule.onAllNodesWithTag("composer_emoji_strip").fetchSemanticsNodes().size)
+        composeRule.onNodeWithTag("btn_composer_emoji").assertIsDisplayed().performClick()
+        composeRule.onNodeWithTag("composer_emoji_strip").assertIsDisplayed()
+
+        composeRule.onNodeWithTag("composer_emoji_👍").assertIsDisplayed().performClick()
+        composeRule.waitForIdle()
+        assertEquals("👍", viewModel.uiState.value.draft)
+
+        composeRule.onNodeWithTag("btn_send_sms").assertIsEnabled().performClick()
+        composeRule.waitForIdle()
+        assertEquals(listOf("+15550100" to "👍"), fakeStore.sentMessages)
+
+        composeRule.onNodeWithTag("btn_composer_emoji").performClick()
+        assertEquals(0, composeRule.onAllNodesWithTag("composer_emoji_strip").fetchSemanticsNodes().size)
+    }
 }

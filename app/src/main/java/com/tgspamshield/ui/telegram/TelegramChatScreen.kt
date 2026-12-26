@@ -53,7 +53,6 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ExitToApp
-import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Delete
@@ -96,6 +95,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.PathFillType
@@ -131,6 +131,7 @@ import com.tgspamshield.domain.messaging.formatGroupMemberCount
 import com.tgspamshield.domain.messaging.resolveTelegramDeliveryStatus
 import com.tgspamshield.domain.model.TelegramInlineResult
 import com.tgspamshield.domain.model.TelegramMentionSuggestion
+import com.tgspamshield.ui.common.AttachFileIcon
 import com.tgspamshield.ui.common.ChatBubbleBox
 import com.tgspamshield.ui.common.ChatDateDivider
 import com.tgspamshield.ui.common.ChatWallpaperBackground
@@ -1305,17 +1306,22 @@ fun TelegramChatContent(
                     onSend = onSend,
                     inputTestTag = "input_tg_message",
                     sendButtonTestTag = "btn_tg_send",
+                    isEditing = editingMessage != null,
                     leadingAction = if (editingMessage == null) {
                         {
                             var showAttachMenu by remember { mutableStateOf(false) }
                             Box {
                                 IconButton(
                                     onClick = { showAttachMenu = true },
-                                    modifier = Modifier.testTag("btn_attach_photo"),
+                                    modifier = Modifier
+                                        .size(38.dp)
+                                        .testTag("btn_attach_photo"),
                                 ) {
                                     Icon(
-                                        imageVector = Icons.Default.Add,
+                                        imageVector = AttachFileIcon,
                                         contentDescription = "Attach media",
+                                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        modifier = Modifier.rotate(-45f),
                                     )
                                 }
                                 DropdownMenu(
