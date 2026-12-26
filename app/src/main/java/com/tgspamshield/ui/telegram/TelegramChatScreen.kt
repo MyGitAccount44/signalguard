@@ -53,13 +53,13 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ExitToApp
-import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.KeyboardArrowUp
 import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.KeyboardArrowDown
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material3.AlertDialog
@@ -96,6 +96,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.PathFillType
@@ -128,9 +129,11 @@ import com.tgspamshield.domain.messaging.TelegramMessageReactor
 import com.tgspamshield.domain.messaging.TelegramReactionCount
 import com.tgspamshield.domain.messaging.TelegramStickerFormat
 import com.tgspamshield.domain.messaging.formatGroupMemberCount
+import com.tgspamshield.domain.messaging.isEditableByUser
 import com.tgspamshield.domain.messaging.resolveTelegramDeliveryStatus
 import com.tgspamshield.domain.model.TelegramInlineResult
 import com.tgspamshield.domain.model.TelegramMentionSuggestion
+import com.tgspamshield.ui.common.AttachFileIcon
 import com.tgspamshield.ui.common.ChatBubbleBox
 import com.tgspamshield.ui.common.ChatDateDivider
 import com.tgspamshield.ui.common.ChatWallpaperBackground
@@ -724,6 +727,23 @@ fun TelegramChatContent(
                     },
                     title = { Text("${uiState.selectedMessageIds.size} Selected") },
                     actions = {
+                        if (selectedMessages.size == 1 &&
+                            selectedMessages.first().isEditableByUser(allowReply = uiState.kind != TelegramChatKind.CHANNEL)
+                        ) {
+                            val selectedMessage = selectedMessages.first()
+                            IconButton(
+                                onClick = {
+                                    onClearSelection()
+                                    onStartEdit(selectedMessage)
+                                },
+                                modifier = Modifier.testTag("btn_tg_multiselect_edit"),
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Edit,
+                                    contentDescription = "Edit message",
+                                )
+                            }
+                        }
                         TextButton(
                             onClick = {
                                 val joined = selectedMessages
@@ -1305,17 +1325,22 @@ fun TelegramChatContent(
                     onSend = onSend,
                     inputTestTag = "input_tg_message",
                     sendButtonTestTag = "btn_tg_send",
+                    isEditing = editingMessage != null,
                     leadingAction = if (editingMessage == null) {
                         {
                             var showAttachMenu by remember { mutableStateOf(false) }
                             Box {
                                 IconButton(
                                     onClick = { showAttachMenu = true },
-                                    modifier = Modifier.testTag("btn_attach_photo"),
+                                    modifier = Modifier
+                                        .size(38.dp)
+                                        .testTag("btn_attach_photo"),
                                 ) {
                                     Icon(
-                                        imageVector = Icons.Default.Add,
+                                        imageVector = AttachFileIcon,
                                         contentDescription = "Attach media",
+                                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        modifier = Modifier.rotate(-45f),
                                     )
                                 }
                                 DropdownMenu(
@@ -2890,7 +2915,7 @@ private fun MessageActionDialog(
                         onClick = { onForward(message) },
                         testTag = "btn_forward_message",
                     )
-                    if (allowReply && (message.canBeEdited || (message.isOutgoing && message.media == null && !message.isAnimatedEmoji && !message.isLargeEmoji))) {
+                    if (message.isEditableByUser(allowReply = allowReply)) {
                         MessageActionMenuItem(
                             label = "Edit",
                             onClick = { onEdit(message) },

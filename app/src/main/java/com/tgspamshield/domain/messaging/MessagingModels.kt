@@ -89,6 +89,19 @@ data class TelegramChatMessage(
     val isLargeEmoji: Boolean = false,
 )
 
+fun TelegramChatMessage.isEditableByUser(allowReply: Boolean): Boolean =
+    allowReply &&
+        isOutgoing &&
+        !isAnimatedEmoji &&
+        !isLargeEmoji &&
+        !isPending &&
+        (canBeEdited || media == null || media.kind in setOf(
+            TelegramMediaKind.PHOTO,
+            TelegramMediaKind.VIDEO,
+            TelegramMediaKind.ANIMATION,
+            TelegramMediaKind.DOCUMENT,
+        ))
+
 enum class TelegramMediaKind {
     NONE,
     PHOTO,

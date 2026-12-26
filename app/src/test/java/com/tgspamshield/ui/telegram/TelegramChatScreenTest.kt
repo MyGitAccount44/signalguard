@@ -6537,4 +6537,178 @@ class TelegramChatScreenTest {
             copiedFileToDelete?.parentFile?.deleteRecursively()
         }
     }
+
+    @Test
+    fun longPressOutgoingDmShowsMultiselectEditAndEntersPrefilledEditModeAndSaves() {
+        val chatId = 701L
+        val msgId = 1L
+        val fakeClient = FakeTelegramClient().apply {
+            messagesByChat[chatId] = mutableListOf(
+                TelegramChatMessage(
+                    id = msgId,
+                    chatId = chatId,
+                    senderName = "Test User",
+                    senderUserId = 1001L,
+                    text = "Typo in message",
+                    timestampEpochMs = 1_735_000_100_000L,
+                    isOutgoing = true,
+                    canBeEdited = false,
+                ),
+                TelegramChatMessage(
+                    id = 2L,
+                    chatId = chatId,
+                    senderName = "Alice TG",
+                    senderUserId = 9001L,
+                    text = "Incoming reply",
+                    timestampEpochMs = 1_735_000_200_000L,
+                    isOutgoing = false,
+                ),
+            )
+        }
+        val viewModel = TelegramChatViewModel(
+            telegramClient = fakeClient,
+            chatId = chatId,
+            title = "Alice TG",
+            kind = TelegramChatKind.PRIVATE,
+            peerUserId = 9001L,
+        )
+
+        composeRule.setContent {
+            TgSpamShieldTheme {
+                TelegramChatRoute(
+                    viewModel = viewModel,
+                    onBack = {},
+                )
+            }
+        }
+
+        // Selecting an incoming message does NOT show multi-select edit
+        composeRule.onNodeWithText("Incoming reply").performTouchInput { longClick() }
+        composeRule.onNodeWithTag("tg_chat_multiselect_bar").assertIsDisplayed()
+        composeRule.onNodeWithText("1 Selected").assertIsDisplayed()
+        assertEquals(0, composeRule.onAllNodesWithTag("btn_tg_multiselect_edit").fetchSemanticsNodes().size)
+
+        // Selecting a second message (outgoing) -> 2 Selected -> still no multi-select edit
+        composeRule.onNodeWithText("Typo in message").performClick()
+        composeRule.onNodeWithText("2 Selected").assertIsDisplayed()
+        assertEquals(0, composeRule.onAllNodesWithTag("btn_tg_multiselect_edit").fetchSemanticsNodes().size)
+
+        // Deselect incoming message -> 1 Selected (outgoing) -> multi-select edit appears
+        composeRule.onNodeWithText("Incoming reply").performClick()
+        composeRule.onNodeWithText("1 Selected").assertIsDisplayed()
+        composeRule.onNodeWithTag("btn_tg_multiselect_edit").assertIsDisplayed().performClick()
+
+        // Multi-select exited, edit banner shown, composer pre-filled with original text
+        assertEquals(0, composeRule.onAllNodesWithTag("tg_chat_multiselect_bar").fetchSemanticsNodes().size)
+        composeRule.onNodeWithTag("edit_composer_banner").assertIsDisplayed()
+        assertEquals("Typo in message", viewModel.uiState.value.draft)
+
+        val fixedText = "Fixed message text"
+        composeRule.onNodeWithTag("input_tg_message").performTextReplacement(fixedText)
+        composeRule.onNodeWithTag("btn_tg_send").assertIsEnabled().performClick()
+
+        assertTrue(
+            fakeClient.editedMessages.contains(
+                FakeTelegramClient.EditedMessageRecord(
+                    chatId = chatId,
+                    messageId = msgId,
+                    newText = fixedText,
+                ),
+            ),
+        )
+        assertEquals(0, composeRule.onAllNodesWithTag("edit_composer_banner").fetchSemanticsNodes().size)
+        composeRule.onNodeWithText(fixedText).assertIsDisplayed()
+        composeRule.onNodeWithText("edited ", substring = true, useUnmergedTree = true).assertIsDisplayed()
+    }
+
+    @Test
+    fun singleTapOutgoingGroupAndCaptionedMediaShowsEditAndUpdatesCaption() {
+        val tempFile = createTempPngFile()
+        try {
+            val chatId = -100555L
+            val textMsgId = 1L
+            val photoMsgId = 2L
+            val fakeClient = FakeTelegramClient().apply {
+                messagesByChat[chatId] = mutableListOf(
+                    TelegramChatMessage(
+                        id = textMsgId,
+                        chatId = chatId,
+                        senderName = "Test User",
+                        senderUserId = 1001L,
+                        text = "Group text draft",
+                        timestampEpochMs = 1_735_000_100_000L,
+                        isOutgoing = true,
+                        canBeEdited = false,
+                    ),
+                    TelegramChatMessage(
+                        id = photoMsgId,
+                        chatId = chatId,
+                        senderName = "Test User",
+                        senderUserId = 1001L,
+                        text = "Old photo caption",
+                        timestampEpochMs = 1_735_000_200_000L,
+                        isOutgoing = true,
+                        isMediaPlaceholder = true,
+                        media = TelegramMediaInfo(
+                            kind = TelegramMediaKind.PHOTO,
+                            fileId = 777,
+                            localPath = tempFile.absolutePath,
+                        ),
+                        canBeEdited = false,
+                    ),
+                )
+            }
+            val viewModel = TelegramChatViewModel(
+                telegramClient = fakeClient,
+                chatId = chatId,
+                title = "Core Team",
+                kind = TelegramChatKind.BASIC_GROUP,
+                peerUserId = null,
+            )
+
+            composeRule.setContent {
+                TgSpamShieldTheme {
+                    TelegramChatRoute(
+                        viewModel = viewModel,
+                        onBack = {},
+                    )
+                }
+            }
+
+            // Single-tap outgoing group text message -> Edit button shown
+            composeRule.onNodeWithText("Group text draft").performClick()
+            composeRule.mainClock.advanceTimeBy(400L)
+            composeRule.onNodeWithTag("message_action_dialog").assertIsDisplayed()
+            composeRule.onNodeWithTag("btn_edit_message").assertIsDisplayed()
+
+            // Dismiss and tap captioned photo message -> Edit button shown and edits caption
+            composeRule.runOnIdle { viewModel.closeMessageActions() }
+            composeRule.waitForIdle()
+            composeRule.onNodeWithText("Old photo caption", useUnmergedTree = true).performClick()
+            composeRule.mainClock.advanceTimeBy(400L)
+            composeRule.onNodeWithTag("message_action_dialog").assertIsDisplayed()
+            composeRule.onNodeWithTag("btn_edit_message").assertIsDisplayed().performClick()
+
+            composeRule.onNodeWithTag("edit_composer_banner").assertIsDisplayed()
+            assertEquals("Old photo caption", viewModel.uiState.value.draft)
+
+            val updatedCaption = "Updated photo caption"
+            composeRule.onNodeWithTag("input_tg_message").performTextReplacement(updatedCaption)
+            composeRule.onNodeWithTag("btn_tg_send").assertIsEnabled().performClick()
+
+            assertTrue(
+                fakeClient.editedMessages.contains(
+                    FakeTelegramClient.EditedMessageRecord(
+                        chatId = chatId,
+                        messageId = photoMsgId,
+                        newText = updatedCaption,
+                    ),
+                ),
+            )
+            composeRule.onNodeWithText(updatedCaption).assertIsDisplayed()
+            composeRule.onNodeWithText("edited ", substring = true, useUnmergedTree = true).assertIsDisplayed()
+        } finally {
+            tempFile.delete()
+        }
+    }
 }

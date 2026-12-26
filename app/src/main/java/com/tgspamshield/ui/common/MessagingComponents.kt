@@ -20,6 +20,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.IntrinsicSize
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
@@ -31,6 +32,8 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
@@ -40,8 +43,7 @@ import androidx.compose.foundation.text.input.rememberTextFieldState
 import androidx.compose.foundation.text.input.setTextAndPlaceCursorAtEnd
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
-import androidx.compose.material.icons.automirrored.filled.Send
-import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.automirrored.rounded.Send
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Search
@@ -69,6 +71,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
@@ -81,6 +84,7 @@ import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.lerp
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.graphics.vector.path
 import androidx.compose.ui.layout.ContentScale
@@ -885,6 +889,93 @@ fun ChatWallpaperBackground(
     }
 }
 
+private val ComposerQuickEmojis = listOf(
+    "😀", "😂", "🤣", "❤️", "👍", "🔥", "🎉", "😍",
+    "🤔", "😭", "🙌", "🙏", "😎", "🥺", "💯", "✨",
+)
+
+internal val SentimentSatisfiedIcon: ImageVector by lazy {
+    ImageVector.Builder(
+        name = "SentimentSatisfied",
+        defaultWidth = 24.dp,
+        defaultHeight = 24.dp,
+        viewportWidth = 24f,
+        viewportHeight = 24f,
+    ).apply {
+        path(fill = SolidColor(Color.Black)) {
+            moveTo(11.99f, 2.0f)
+            curveTo(6.47f, 2.0f, 2.0f, 6.48f, 2.0f, 12.0f)
+            reflectiveCurveToRelative(4.47f, 10.0f, 9.99f, 10.0f)
+            curveTo(17.52f, 22.0f, 22.0f, 17.52f, 22.0f, 12.0f)
+            reflectiveCurveTo(17.52f, 2.0f, 11.99f, 2.0f)
+            close()
+            moveTo(12.0f, 20.0f)
+            curveToRelative(-4.42f, 0.0f, -8.0f, -3.58f, -8.0f, -8.0f)
+            reflectiveCurveToRelative(3.58f, -8.0f, 8.0f, -8.0f)
+            reflectiveCurveToRelative(8.0f, 3.58f, 8.0f, 8.0f)
+            reflectiveCurveToRelative(-3.58f, 8.0f, -8.0f, 8.0f)
+            close()
+            moveTo(15.5f, 8.0f)
+            curveToRelative(0.83f, 0.0f, 1.5f, 0.67f, 1.5f, 1.5f)
+            reflectiveCurveToRelative(-0.67f, 1.5f, -1.5f, 1.5f)
+            reflectiveCurveToRelative(-1.5f, -0.67f, -1.5f, -1.5f)
+            reflectiveCurveToRelative(0.67f, -1.5f, 1.5f, -1.5f)
+            close()
+            moveTo(8.5f, 8.0f)
+            curveToRelative(0.83f, 0.0f, 1.5f, 0.67f, 1.5f, 1.5f)
+            reflectiveCurveToRelative(-0.67f, 1.5f, -1.5f, 1.5f)
+            reflectiveCurveToRelative(-1.5f, -0.67f, -1.5f, -1.5f)
+            reflectiveCurveToRelative(0.67f, -1.5f, 1.5f, -1.5f)
+            close()
+            moveTo(12.0f, 16.0f)
+            curveToRelative(-1.48f, 0.0f, -2.75f, -0.81f, -3.45f, -2.0f)
+            horizontalLineTo(6.88f)
+            curveToRelative(0.8f, 2.05f, 2.79f, 3.5f, 5.12f, 3.5f)
+            reflectiveCurveToRelative(4.32f, -1.45f, 5.12f, -3.5f)
+            horizontalLineToRelative(-1.67f)
+            curveToRelative(-0.7f, 1.19f, -1.97f, 2.0f, -3.45f, 2.0f)
+            close()
+        }
+    }.build()
+}
+
+internal val AttachFileIcon: ImageVector by lazy {
+    ImageVector.Builder(
+        name = "AttachFile",
+        defaultWidth = 24.dp,
+        defaultHeight = 24.dp,
+        viewportWidth = 24f,
+        viewportHeight = 24f,
+    ).apply {
+        path(fill = SolidColor(Color.Black)) {
+            moveTo(16.5f, 6.0f)
+            verticalLineToRelative(11.5f)
+            curveToRelative(0.0f, 2.21f, -1.79f, 4.0f, -4.0f, 4.0f)
+            reflectiveCurveToRelative(-4.0f, -1.79f, -4.0f, -4.0f)
+            verticalLineTo(5.0f)
+            curveToRelative(0.0f, -1.38f, 1.12f, -2.5f, 2.5f, -2.5f)
+            reflectiveCurveToRelative(2.5f, 1.12f, 2.5f, 2.5f)
+            verticalLineToRelative(10.5f)
+            curveToRelative(0.0f, 0.55f, -0.45f, 1.0f, -1.0f, 1.0f)
+            reflectiveCurveToRelative(-1.0f, -0.45f, -1.0f, -1.0f)
+            verticalLineTo(6.0f)
+            horizontalLineTo(10.0f)
+            verticalLineToRelative(9.5f)
+            curveToRelative(0.0f, 1.38f, 1.12f, 2.5f, 2.5f, 2.5f)
+            reflectiveCurveToRelative(2.5f, -1.12f, 2.5f, -2.5f)
+            verticalLineTo(5.0f)
+            curveToRelative(0.0f, -2.21f, -1.79f, -4.0f, -4.0f, -4.0f)
+            reflectiveCurveTo(7.0f, 2.79f, 7.0f, 5.0f)
+            verticalLineToRelative(12.5f)
+            curveToRelative(0.0f, 3.04f, 2.46f, 5.5f, 5.5f, 5.5f)
+            reflectiveCurveToRelative(5.5f, -2.46f, 5.5f, -5.5f)
+            verticalLineTo(6.0f)
+            horizontalLineToRelative(-1.5f)
+            close()
+        }
+    }.build()
+}
+
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
 fun FloatingComposerBar(
@@ -900,45 +991,94 @@ fun FloatingComposerBar(
     onAttachClick: (() -> Unit)? = null,
     onReceiveMediaUri: ((uri: Uri, mimeType: String) -> Unit)? = null,
     hasStagedMedia: Boolean = false,
+    isEditing: Boolean = false,
 ) {
     val context = LocalContext.current
+    val latestDraft by rememberUpdatedState(draft)
+    val latestOnDraftChange by rememberUpdatedState(onDraftChange)
     val latestOnReceiveMediaUri by rememberUpdatedState(onReceiveMediaUri)
     val effectiveSendEnabled = sendEnabled || hasStagedMedia
+    var showEmojiStrip by remember { mutableStateOf(false) }
 
-    Box(
+    val isDarkTheme = MaterialTheme.colorScheme.background.luminance() < 0.5f
+    val pillColor = if (isDarkTheme) {
+        MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.92f)
+    } else {
+        MaterialTheme.colorScheme.surfaceContainerHighest.copy(alpha = 0.96f)
+    }
+    val pillBorder = BorderStroke(
+        width = 1.dp,
+        color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f),
+    )
+
+    Column(
         modifier = modifier
             .fillMaxWidth()
             .padding(horizontal = 12.dp, vertical = 8.dp),
     ) {
+        if (showEmojiStrip) {
+            Surface(
+                shape = RoundedCornerShape(22.dp),
+                color = pillColor,
+                border = pillBorder,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(bottom = 6.dp)
+                    .testTag("composer_emoji_strip"),
+            ) {
+                LazyRow(
+                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
+                    horizontalArrangement = Arrangement.spacedBy(2.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    items(ComposerQuickEmojis, key = { it }) { emoji ->
+                        IconButton(
+                            onClick = { latestOnDraftChange(latestDraft + emoji) },
+                            modifier = Modifier
+                                .size(36.dp)
+                                .testTag("composer_emoji_$emoji"),
+                        ) {
+                            Text(
+                                text = emoji,
+                                fontSize = 20.sp,
+                            )
+                        }
+                    }
+                }
+            }
+        }
+
         Surface(
-            shape = RoundedCornerShape(26.dp),
-            tonalElevation = 3.dp,
-            color = MaterialTheme.colorScheme.surfaceContainerHigh,
+            shape = RoundedCornerShape(28.dp),
+            color = pillColor,
+            border = pillBorder,
             modifier = Modifier.fillMaxWidth(),
         ) {
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 6.dp, vertical = 2.dp),
+                    .padding(horizontal = 6.dp, vertical = 4.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                if (leadingAction != null) {
-                    leadingAction()
-                } else if (onAttachClick != null) {
-                    IconButton(
-                        onClick = onAttachClick,
-                        modifier = Modifier.testTag("btn_attach_media"),
-                    ) {
-                        Icon(
-                            imageVector = Icons.Default.Add,
-                            contentDescription = "Attach media",
-                        )
-                    }
+                IconButton(
+                    onClick = { showEmojiStrip = !showEmojiStrip },
+                    modifier = Modifier
+                        .size(38.dp)
+                        .testTag("btn_composer_emoji"),
+                ) {
+                    Icon(
+                        imageVector = SentimentSatisfiedIcon,
+                        contentDescription = "Emoji",
+                        tint = if (showEmojiStrip) {
+                            MaterialTheme.colorScheme.primary
+                        } else {
+                            MaterialTheme.colorScheme.onSurfaceVariant
+                        },
+                    )
                 }
+
                 if (onReceiveMediaUri != null) {
                     val textFieldState = rememberTextFieldState(initialText = draft)
-                    val latestDraft by rememberUpdatedState(draft)
-                    val latestOnDraftChange by rememberUpdatedState(onDraftChange)
 
                     LaunchedEffect(textFieldState) {
                         snapshotFlow { textFieldState.text.toString() }
@@ -1000,7 +1140,7 @@ fun FloatingComposerBar(
                             Box(
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .padding(horizontal = 12.dp, vertical = 14.dp),
+                                    .padding(horizontal = 8.dp, vertical = 12.dp),
                                 contentAlignment = Alignment.CenterStart,
                             ) {
                                 if (textFieldState.text.isEmpty()) {
@@ -1037,30 +1177,55 @@ fun FloatingComposerBar(
                             .testTag(inputTestTag),
                     )
                 }
+
+                if (leadingAction != null) {
+                    leadingAction()
+                } else if (onAttachClick != null) {
+                    IconButton(
+                        onClick = onAttachClick,
+                        modifier = Modifier
+                            .size(38.dp)
+                            .testTag("btn_attach_media"),
+                    ) {
+                        Icon(
+                            imageVector = AttachFileIcon,
+                            contentDescription = "Attach media",
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.rotate(-45f),
+                        )
+                    }
+                }
+
+                Spacer(modifier = Modifier.width(4.dp))
+
                 IconButton(
                     onClick = onSend,
                     enabled = effectiveSendEnabled,
                     modifier = Modifier
-                        .padding(end = 4.dp)
                         .size(40.dp)
                         .background(
                             color = if (effectiveSendEnabled) {
                                 MaterialTheme.colorScheme.primary
                             } else {
-                                MaterialTheme.colorScheme.surfaceVariant
+                                MaterialTheme.colorScheme.primary.copy(alpha = 0.38f)
                             },
                             shape = CircleShape,
                         )
                         .testTag(sendButtonTestTag),
                 ) {
                     Icon(
-                        imageVector = Icons.AutoMirrored.Filled.Send,
-                        contentDescription = "Send",
+                        imageVector = if (isEditing) {
+                            Icons.Rounded.Check
+                        } else {
+                            Icons.AutoMirrored.Rounded.Send
+                        },
+                        contentDescription = if (isEditing) "Save edit" else "Send message",
                         tint = if (effectiveSendEnabled) {
                             MaterialTheme.colorScheme.onPrimary
                         } else {
-                            MaterialTheme.colorScheme.onSurfaceVariant
+                            MaterialTheme.colorScheme.onPrimary.copy(alpha = 0.7f)
                         },
+                        modifier = Modifier.size(20.dp),
                     )
                 }
             }

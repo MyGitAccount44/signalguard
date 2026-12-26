@@ -56,6 +56,7 @@
 | M38: Hotfix v1.4.2 — MMS Thread Inbox Previews/Sorting & MMS Message Deletion (`versionCode = 22`) | `milestone-38-mms-inbox-delete-fix` | Completed | PASS (`508/508` tests, `0` lint errors) | `local/git` |
 | M39: Carrier MMS Delivery — WAP-230-WSP Quoted-String `Content-ID`, Carrier Max MMS Size Check & Async `MmsSentReceiver` Confirmation (`v1.4.2`, `versionCode = 22`) | `milestone-39-carrier-mms-delivery` | Completed | PASS (`516/516` tests, `0` lint errors) | `local/git` |
 | M41: Share & Attach Any File/APK to Telegram (`SignalGuard v1.5.1`, `versionCode = 24`) | `milestone-41-share-any-file` | Completed | PASS (`543/543` tests, `0` lint errors) | `local/git` |
+| M42: Message Editing Everywhere & Telegram-Style Glassy Pill Composer (`SignalGuard v1.6.0`, `versionCode = 25`) | `milestone-42-edit-and-composer` | Completed | PASS (`553/553` tests, `0` lint errors) | `local/git` |
 
 ## Ticket Board
 | ID | GH Issue / PR | Milestone | Tier | Role | Summary | Status |
@@ -198,6 +199,11 @@
 | `T-4101` | `local/git` | M41 | `flash` | `dev_worker` | Accept `*/*` `ACTION_SEND` in `AndroidManifest.xml`, preserve sanitized filename/size, add `TelegramClient.sendDocument` (`TdLibClientImpl`), Telegram-only share picker for non-images (`ShareTargetPicker`, `ShieldApp`, `TelegramChatViewModel`), & `v1.5.1` (`versionCode = 24`) bump | DONE (Merged `1e6678e` into `milestone-41-share-any-file`) |
 | `T-4101b` | `local/git` | M41 | `flash` | `dev_worker` | Extract `SharedFileHelper` (`copyUriToShareCacheAsync`), add `Photo / Video` & `File / Document` attach menu with `OpenDocument` launcher in `TelegramChatScreen` (`TelegramChatScreenTest`) | DONE (Committed `5994989` on `milestone-41-share-any-file`) |
 | `T-4102` | `local/git` | M41 | `flash` | `qa_worker` | Mandatory QA & Audit: `TICKETS.md` updated, invariant audit (all PASS) & Gradle QA (`543/543` tests, `0` lint errors, `assembleDebug`/`lintDebug` PASS) | DONE |
+| `T-4201` | `local/git` | M42 | `flash` | `dev_worker` | Enable message editing everywhere: multi-select Edit button, single-tap edit & `TdLibClientImpl.editMessageCaption` for captioned media (`MessagingModels`, `TelegramChatViewModel`, `TelegramChatScreen`) | DONE (Merged `836f990` into `milestone-42-edit-and-composer`) |
+| `T-4202` | `local/git` | M42 | `flash` | `dev_worker` | Telegram-style glassy pill `FloatingComposerBar`, emoji quick-insert strip, paperclip attach styling & `v1.6.0` (`versionCode = 25`) bump (`MessagingComponents`, `TelegramChatScreen`) | DONE (Merged `0a0d2ca` into `milestone-42-edit-and-composer`) |
+| `BUG-4201` | `N/A` | M42 | `flash` | `dev_worker` | Assert emoji insertion via `onNodeWithTag("test_basic_input").assertTextContains("😀")` in `MessagingComponentsTest` (`BasicTextField` test tag semantics) | DONE (Merged `d2f68ef` into `milestone-42-edit-and-composer`) |
+| `BUG-4202` | `N/A` | M42 | `flash` | `dev_worker` | Pass `useUnmergedTree = true` when clicking captioned photo text `"Old photo caption"` in `TelegramChatScreenTest` | DONE (Merged `d2f68ef` into `milestone-42-edit-and-composer`) |
+| `T-4203` | `local/git` | M42 | `flash` | `qa_worker` | Mandatory QA & Audit (re-run after `BUG-4201` & `BUG-4202`): `TICKETS.md` updated, invariant audit (all PASS) & Gradle QA (`553/553` tests, `0` lint errors, `assembleDebug`/`lintDebug` PASS) | DONE |
 
 ## Bug Tracker (`BUG-*` synced with GitHub Issues)
 | Bug ID | GH Issue | Milestone | Found By | Summary | Status |
@@ -236,3 +242,5 @@
 | `BUG-3701` | `N/A` | M37 | `qa_worker` (`T-3703`) | `AndroidSmsStoreTest.kt` imported `java.awt.image.BufferedImage` and `javax.imageio.ImageIO` unavailable on Android compileSdk classpath, breaking `:app:compileDebugUnitTestKotlin`; replaced with pure-Kotlin GIF89a bytes | Closed (`35bc711`) |
 | `BUG-3702` | `N/A` | M37 | `qa_worker` (`T-3703`) | `LocalBitmapCache.loadDownsampledBitmapFromSource` returned `null` via `?: return@withContext null` on `inJustDecodeBounds=true` decode, plus missing `ContentProvider.attachInfo` and `ShadowBitmapFactory.setAllowInvalidImageData(false)` in T-3702 tests | Closed (`6680fc8`) |
 | `BUG-3901` | `N/A` | M39 | `qa_worker` (`T-3903`) | `AndroidSmsStoreTest` invoked `MmsSentReceiver.onReceive(...)` without `BroadcastReceiver` `resultCode`; added `onReceiveWithResult(intent, resultCode)` and updated test invocation | Closed (`66f1d6f`, merged `f0445ef`) |
+| `BUG-4201` | `N/A` | M42 | `qa_worker` (`T-4203`) | `MessagingComponentsTest` asserted `onNodeWithText("😀")` across `BasicTextField` + emoji strip duplicate nodes; updated to `onNodeWithTag("test_basic_input").assertTextContains("😀")` | Closed (`416fdec`, merged `d2f68ef`) |
+| `BUG-4202` | `N/A` | M42 | `qa_worker` (`T-4203`) | `TelegramChatScreenTest` captioned photo tap-to-edit assertion clicked `"Old photo caption"` without `useUnmergedTree = true` inside merged bubble semantics; updated to `useUnmergedTree = true` | Closed (`416fdec`, merged `d2f68ef`) |

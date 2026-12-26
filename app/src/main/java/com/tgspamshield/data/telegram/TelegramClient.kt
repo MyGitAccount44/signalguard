@@ -73,6 +73,8 @@ interface TelegramClient {
     suspend fun markChatRead(chatId: Long, messageIds: List<Long>)
     suspend fun deleteMessages(chatId: Long, messageIds: List<Long>, revoke: Boolean)
     suspend fun editTextMessage(chatId: Long, messageId: Long, newText: String): TelegramChatMessage
+    suspend fun editMessageCaption(chatId: Long, messageId: Long, newCaption: String): TelegramChatMessage =
+        editTextMessage(chatId, messageId, newCaption)
     suspend fun forwardMessages(fromChatId: Long, toChatId: Long, messageIds: List<Long>)
     suspend fun setChatMuted(chatId: Long, muted: Boolean)
     suspend fun setChatArchived(chatId: Long, archived: Boolean)
