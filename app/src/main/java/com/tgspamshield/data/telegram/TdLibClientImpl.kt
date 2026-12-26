@@ -587,7 +587,11 @@ class TdLibClientImpl(
                 ),
             ),
         )
-        return mapTdMessage(sent, chatCache[chatId]?.title.orEmpty())
+        val mapped = mapTdMessage(sent, chatCache[chatId]?.title.orEmpty())
+        return mapped.copy(
+            isOutgoing = true,
+            canBeEdited = mapped.canBeEdited || !mapped.isPending,
+        )
     }
 
     override suspend fun sendPhotoMessage(
@@ -622,7 +626,11 @@ class TdLibClientImpl(
                 ),
             ),
         )
-        return mapTdMessage(sent, chatCache[chatId]?.title.orEmpty())
+        val mapped = mapTdMessage(sent, chatCache[chatId]?.title.orEmpty())
+        return mapped.copy(
+            isOutgoing = true,
+            canBeEdited = mapped.canBeEdited || !mapped.isPending,
+        )
     }
 
     override suspend fun sendDocument(
@@ -915,16 +923,46 @@ class TdLibClientImpl(
         messageId: Long,
         newText: String,
     ): TelegramChatMessage {
+        val edited = try {
+            sendQuery<TdApi.Message>(
+                TdApi.EditMessageText(
+                    /* chatId = */ chatId,
+                    /* messageId = */ messageId,
+                    /* replyMarkup = */ null,
+                    /* inputMessageContent = */ TdApi.InputMessageText(
+                        /* text = */ TdApi.FormattedText(newText, null),
+                        /* linkPreviewOptions = */ null,
+                        /* clearDraft = */ true,
+                    ),
+                ),
+            )
+        } catch (_: TdLibException) {
+            sendQuery<TdApi.Message>(
+                TdApi.EditMessageCaption(
+                    /* chatId = */ chatId,
+                    /* messageId = */ messageId,
+                    /* replyMarkup = */ null,
+                    /* caption = */ TdApi.FormattedText(newText, emptyArray()),
+                    /* showCaptionAboveMedia = */ false,
+                ),
+            )
+        }
+        _chatUpdates.tryEmit(chatId)
+        return mapTdMessage(edited, chatCache[chatId]?.title.orEmpty())
+    }
+
+    override suspend fun editMessageCaption(
+        chatId: Long,
+        messageId: Long,
+        newCaption: String,
+    ): TelegramChatMessage {
         val edited = sendQuery<TdApi.Message>(
-            TdApi.EditMessageText(
+            TdApi.EditMessageCaption(
                 /* chatId = */ chatId,
                 /* messageId = */ messageId,
                 /* replyMarkup = */ null,
-                /* inputMessageContent = */ TdApi.InputMessageText(
-                    /* text = */ TdApi.FormattedText(newText, null),
-                    /* linkPreviewOptions = */ null,
-                    /* clearDraft = */ true,
-                ),
+                /* caption = */ TdApi.FormattedText(newCaption, emptyArray()),
+                /* showCaptionAboveMedia = */ false,
             ),
         )
         _chatUpdates.tryEmit(chatId)
@@ -2025,7 +2063,13 @@ class TdLibClientImpl(
             senderAvatarFileId = senderAvatarFileId,
             senderAvatarLocalPath = senderAvatarLocalPath,
             linkPreview = content.extractLinkPreview(),
-            canBeEdited = message.isOutgoing && content is TdApi.MessageText,
+            canBeEdited = message.isOutgoing && !message.isSendingPending() && (
+                content is TdApi.MessageText ||
+                    content is TdApi.MessagePhoto ||
+                    content is TdApi.MessageVideo ||
+                    content is TdApi.MessageAnimation ||
+                    content is TdApi.MessageDocument
+                ),
             canBeDeletedForAll = message.isOutgoing,
             isPending = message.isSendingPending(),
             isEdited = message.isEditedMessage() || (editedMessageDates[message.chatId to message.id] ?: 0) > 0,

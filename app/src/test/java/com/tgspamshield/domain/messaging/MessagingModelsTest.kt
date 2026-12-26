@@ -124,4 +124,48 @@ class MessagingModelsTest {
         assertEquals("4 members", formatGroupMemberCount(4))
         assertEquals("1500 members", formatGroupMemberCount(1500))
     }
+
+    @Test
+    fun isEditableByUserAllowsOutgoingTextAndCaptionableMediaOnlyWhenAllowedAndNotPending() {
+        val base = TelegramChatMessage(
+            id = 1L,
+            chatId = 100L,
+            senderName = "Self",
+            senderUserId = 1001L,
+            text = "Hello",
+            timestampEpochMs = 1_735_000_100_000L,
+            isOutgoing = true,
+            canBeEdited = false,
+        )
+
+        assertTrue(base.isEditableByUser(allowReply = true))
+        assertFalse(base.isEditableByUser(allowReply = false))
+        assertFalse(base.copy(isOutgoing = false, canBeEdited = true).isEditableByUser(allowReply = true))
+        assertFalse(base.copy(isPending = true, canBeEdited = true).isEditableByUser(allowReply = true))
+        assertFalse(base.copy(isAnimatedEmoji = true, canBeEdited = true).isEditableByUser(allowReply = true))
+        assertFalse(base.copy(isLargeEmoji = true, canBeEdited = true).isEditableByUser(allowReply = true))
+
+        listOf(
+            TelegramMediaKind.PHOTO,
+            TelegramMediaKind.VIDEO,
+            TelegramMediaKind.ANIMATION,
+            TelegramMediaKind.DOCUMENT,
+        ).forEach { kind ->
+            val mediaMsg = base.copy(
+                media = TelegramMediaInfo(kind = kind, fileId = 10),
+            )
+            assertTrue("Expected $kind to be editable", mediaMsg.isEditableByUser(allowReply = true))
+        }
+
+        listOf(
+            TelegramMediaKind.STICKER,
+            TelegramMediaKind.VOICE_NOTE,
+            TelegramMediaKind.AUDIO,
+        ).forEach { kind ->
+            val mediaMsg = base.copy(
+                media = TelegramMediaInfo(kind = kind, fileId = 11),
+            )
+            assertFalse("Expected $kind not to be editable", mediaMsg.isEditableByUser(allowReply = true))
+        }
+    }
 }

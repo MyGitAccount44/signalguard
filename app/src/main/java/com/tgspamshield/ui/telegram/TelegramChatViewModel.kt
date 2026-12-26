@@ -833,6 +833,7 @@ class TelegramChatViewModel(
                 replyingTo = null,
                 pendingPhotoPath = null,
                 actionMenuMessage = null,
+                selectedMessageIds = emptySet(),
                 mentionSuggestions = emptyList(),
                 showQuickBotChips = false,
                 quickBotSuggestions = emptyList(),
@@ -1352,10 +1353,18 @@ class TelegramChatViewModel(
             _uiState.update { it.copy(isSending = true, errorMessage = null) }
             viewModelScope.launch {
                 try {
-                    val editedMessage = telegramClient.editTextMessage(chatId, editing.id, text)
+                    val editedMessage = if (editing.media != null && editing.media.kind != TelegramMediaKind.NONE) {
+                        telegramClient.editMessageCaption(chatId, editing.id, text)
+                    } else {
+                        telegramClient.editTextMessage(chatId, editing.id, text)
+                    }
+                    val normalizedEdited = editedMessage.copy(
+                        isOutgoing = true,
+                        isEdited = true,
+                    )
                     _uiState.update { state ->
                         val updatedMessages = state.messages.map { existing ->
-                            if (existing.id == editedMessage.id) editedMessage else existing
+                            if (existing.id == normalizedEdited.id) normalizedEdited else existing
                         }.resolveMissingReplyPreviews()
                         state.copy(
                             messages = updatedMessages,
@@ -1402,10 +1411,14 @@ class TelegramChatViewModel(
                         replyToMessageId = replyToId,
                     )
                 }
+                val normalizedSent = sentMessage.copy(
+                    isOutgoing = true,
+                    canBeEdited = sentMessage.canBeEdited || !sentMessage.isPending,
+                )
                 mentionSearchJob?.cancel()
                 inlineQueryJob?.cancel()
                 _uiState.update { state ->
-                    val updatedMessages = (state.messages.filterNot { it.id == sentMessage.id } + sentMessage)
+                    val updatedMessages = (state.messages.filterNot { it.id == normalizedSent.id } + normalizedSent)
                         .sortedWith(compareBy<TelegramChatMessage> { it.timestampEpochMs }.thenBy { it.id })
                         .resolveMissingReplyPreviews()
                     state.copy(
