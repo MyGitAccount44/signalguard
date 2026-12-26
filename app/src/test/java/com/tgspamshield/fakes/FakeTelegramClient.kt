@@ -13,6 +13,7 @@ import com.tgspamshield.domain.messaging.TelegramMessageReactor
 import com.tgspamshield.domain.messaging.TelegramReactionCount
 import com.tgspamshield.domain.messaging.TelegramReactionUpdate
 import com.tgspamshield.domain.messaging.TelegramReplyPreview
+import com.tgspamshield.domain.messaging.toReplyPreview
 import com.tgspamshield.domain.model.IncomingEvent
 import com.tgspamshield.domain.model.TelegramInlineResult
 import com.tgspamshield.domain.model.TelegramMentionSuggestion
@@ -390,13 +391,7 @@ class FakeTelegramClient(
             .joinToString(" ")
             .ifBlank { currentUser.username?.let { "@$it" } ?: "User ${currentUser.id}" }
         val replyPreview = replyToMessageId?.let { targetId ->
-            chatMessages.find { it.id == targetId }?.let { target ->
-                TelegramReplyPreview(
-                    messageId = target.id,
-                    senderName = target.senderName,
-                    snippet = target.text,
-                )
-            }
+            chatMessages.find { it.id == targetId }?.toReplyPreview()
         }
         val message = TelegramChatMessage(
             id = nextId,
@@ -442,13 +437,7 @@ class FakeTelegramClient(
             .joinToString(" ")
             .ifBlank { currentUser.username?.let { "@$it" } ?: "User ${currentUser.id}" }
         val replyPreview = replyToMessageId?.let { targetId ->
-            chatMessages.find { it.id == targetId }?.let { target ->
-                TelegramReplyPreview(
-                    messageId = target.id,
-                    senderName = target.senderName,
-                    snippet = target.text,
-                )
-            }
+            chatMessages.find { it.id == targetId }?.toReplyPreview()
         }
         val message = TelegramChatMessage(
             id = nextId,
@@ -499,13 +488,7 @@ class FakeTelegramClient(
         val senderName = formatCurrentUserName()
         val effectiveReplyId = replyToMessageId.takeIf { it > 0L }
         val replyPreview = effectiveReplyId?.let { targetId ->
-            chatMessages.find { it.id == targetId }?.let { target ->
-                TelegramReplyPreview(
-                    messageId = target.id,
-                    senderName = target.senderName,
-                    snippet = target.text,
-                )
-            }
+            chatMessages.find { it.id == targetId }?.toReplyPreview()
         }
         val docFile = java.io.File(filePath)
         val message = TelegramChatMessage(

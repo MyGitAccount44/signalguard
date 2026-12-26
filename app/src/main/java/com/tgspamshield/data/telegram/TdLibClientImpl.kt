@@ -11,6 +11,8 @@ import com.tgspamshield.domain.messaging.TelegramMessageReactor
 import com.tgspamshield.domain.messaging.TelegramReactionSender
 import com.tgspamshield.domain.messaging.TelegramReactionUpdate
 import com.tgspamshield.domain.messaging.TelegramReplyPreview
+import com.tgspamshield.domain.messaging.extractReplyThumbnail
+import com.tgspamshield.domain.messaging.toReplyPreview
 import com.tgspamshield.domain.model.GroupAddEvent
 import com.tgspamshield.domain.model.GroupMessageEvent
 import com.tgspamshield.domain.model.IncomingEvent
@@ -522,11 +524,20 @@ class TdLibClientImpl(
                             senderId = replied.senderId,
                             fallbackChatTitle = fallbackChatTitle,
                         )
-                        val baseSnippet = replied.content.extractMessageSnippet()
+                        val baseSnippet = replied.content.extractReplySnippet()
+                        val repliedMedia = replied.content.extractMediaInfo()
+                        val (rawThumbFileId, rawThumbPath) = replied.content.extractPreviewThumbnail()
+                        val mediaThumb = extractReplyThumbnail(repliedMedia)
+                        val thumbFileId = rawThumbFileId ?: mediaThumb.fileId
+                        val thumbPath = rawThumbPath
+                            ?: mediaThumb.path
+                            ?: thumbFileId?.let { downloadedFilePathCache[it] }
                         replyPreviewCache[chatId to replyId] = TelegramReplyPreview(
                             messageId = replied.id.takeIf { it > 0L } ?: replyId,
                             senderName = senderName,
                             snippet = baseSnippet,
+                            thumbnailPath = thumbPath,
+                            thumbnailFileId = thumbFileId,
                         )
                     }
                 }.awaitAll()
@@ -539,16 +550,47 @@ class TdLibClientImpl(
                 val quoteText = quoteTextByMessageId[message.id]
                 val target = if (replyId != null) byId[replyId] else null
                 val preview = when {
-                    target != null -> TelegramReplyPreview(
-                        messageId = target.id,
-                        senderName = target.senderName,
-                        snippet = quoteText ?: target.text,
-                    )
+                    target != null -> {
+                        val rawTarget = collectedById[replyId]
+                        val basePreview = target.toReplyPreview(
+                            quoteText = quoteText,
+                            downloadedPaths = downloadedFilePathCache,
+                        )
+                        val resolvedSnippet = if (
+                            quoteText == null &&
+                            target.media == null &&
+                            basePreview.snippet == "[Media]"
+                        ) {
+                            rawTarget?.content?.extractReplySnippet() ?: basePreview.snippet
+                        } else {
+                            basePreview.snippet
+                        }
+                        val (rawThumbFileId, rawThumbPath) =
+                            rawTarget?.content?.extractPreviewThumbnail() ?: (null to null)
+                        val resolvedThumbPath = basePreview.thumbnailPath
+                            ?: rawThumbPath
+                            ?: rawThumbFileId?.let { downloadedFilePathCache[it] }
+                        val resolvedThumbFileId = when {
+                            basePreview.thumbnailPath != null -> basePreview.thumbnailFileId
+                            rawThumbPath != null -> rawThumbFileId ?: basePreview.thumbnailFileId
+                            rawThumbFileId?.let { downloadedFilePathCache[it] } != null -> rawThumbFileId
+                            else -> basePreview.thumbnailFileId ?: rawThumbFileId
+                        }
+                        basePreview.copy(
+                            snippet = resolvedSnippet,
+                            thumbnailPath = resolvedThumbPath,
+                            thumbnailFileId = resolvedThumbFileId,
+                        )
+                    }
                     replyId != null -> replyPreviewCache[chatId to replyId]?.let { cached ->
+                        val resolvedThumbPath = cached.thumbnailPath?.takeIf { it.isNotBlank() }
+                            ?: cached.thumbnailFileId?.let { downloadedFilePathCache[it] }
                         TelegramReplyPreview(
                             messageId = cached.messageId,
                             senderName = cached.senderName,
                             snippet = quoteText ?: cached.snippet,
+                            thumbnailPath = resolvedThumbPath,
+                            thumbnailFileId = cached.thumbnailFileId,
                         )
                     }
                     else -> null
