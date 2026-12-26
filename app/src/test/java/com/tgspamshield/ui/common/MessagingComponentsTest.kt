@@ -28,6 +28,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertHeightIsEqualTo
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertTextContains
 import androidx.compose.ui.test.assertWidthIsEqualTo
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithTag
@@ -778,7 +779,7 @@ class MessagingComponentsTest {
         composeRule.waitForIdle()
 
         assertEquals("😀", latestDraft)
-        composeRule.onNodeWithText("😀").assertIsDisplayed()
+        composeRule.onNodeWithTag("test_basic_input").assertIsDisplayed().assertTextContains("😀")
     }
 
     @Test

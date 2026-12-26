@@ -6684,7 +6684,7 @@ class TelegramChatScreenTest {
             // Dismiss and tap captioned photo message -> Edit button shown and edits caption
             composeRule.runOnIdle { viewModel.closeMessageActions() }
             composeRule.waitForIdle()
-            composeRule.onNodeWithText("Old photo caption").performClick()
+            composeRule.onNodeWithText("Old photo caption", useUnmergedTree = true).performClick()
             composeRule.mainClock.advanceTimeBy(400L)
             composeRule.onNodeWithTag("message_action_dialog").assertIsDisplayed()
             composeRule.onNodeWithTag("btn_edit_message").assertIsDisplayed().performClick()
