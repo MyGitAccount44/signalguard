@@ -61,6 +61,7 @@
 | M44: Reply Media Thumbnails & Descriptive Labels (`SignalGuard v1.6.2`, `versionCode = 27`) | `milestone-44-reply-media-previews` | Completed | PASS (`563/563` tests, `0` lint errors) | `PR #313` |
 | M45: Bot Inline Keyboards, Callback Queries, Reply Keyboards & Bot Header Polish (`SignalGuard v1.7.0`, `versionCode = 28`) | `milestone-45-bot-keyboards` | Completed | PASS (`575/575` tests, `0` lint errors) | `PR #318` |
 | M46: In-App Auto-Updater via GitHub Releases (`SignalGuard v1.8.0`, `versionCode = 29`) | `milestone-46-in-app-updater` | Completed | PASS (`594/594` tests, `0` lint errors) | `PR #323` |
+| M47: Fast Non-Starving Inbox Loading & Collapsible Floating Search (`SignalGuard v1.8.1`, `versionCode = 30`) | `milestone-47-fast-inbox-floating-search` | Completed | PASS (`599/599` tests, `0` lint errors) | `PR #328` |
 
 ## Ticket Board
 | ID | GH Issue / PR | Milestone | Tier | Role | Summary | Status |
@@ -216,6 +217,8 @@
 | `T-4502` | `#317` | M45 | `flash` | `qa_worker` | Full Verification & Invariant Audit: `TICKETS.md` updated, invariant audit (all PASS) & Gradle QA (`575/575` tests passed, `0` failures/errors/skipped; `assembleDebug` PASS; `lintDebug` `0` errors / `58` pre-existing warnings / `2` info; 0 bugs found) | DONE |
 | `T-4601` | `#321` / `PR #323` | M46 | `flash` | `dev_worker` | In-App Auto-Updater via GitHub Releases (Domain + Data + Settings + UI + Tests) (`SemanticVersion`, `AppReleaseInfo`, `UpdateDownloadState`, `UpdateRepository`, `GitHubReleaseParser`, `GitHubUpdateRepository`, `ApkInstaller`, `SettingsStore`, `AppContainer`, `AppUpdateViewModel`, `UpdateDialog`, `SettingsScreen`, `ShieldApp`, `AndroidManifest.xml`, `file_paths.xml`) & `v1.8.0` (`versionCode = 29`) bump | DONE (Merged `b4c8edc`, `PR #323`) |
 | `T-4602` | `#322` | M46 | `flash` | `qa_worker` | Milestone 46 QA Verification, Invariant Audit & `docs/TICKETS.md` Update: invariant audit (all PASS) & Gradle QA (`594/594` tests passed, `0` failures/errors/skipped; `assembleDebug` PASS; `lintDebug` `0` errors / `58` pre-existing warnings; 0 bugs found) | DONE |
+| `T-4701` | `#326` / `PR #328` | M47 | `flash` | `dev_worker` | Fast non-starving inbox loading & collapsible floating search button (`TdLibClientImpl`, `UnifiedInboxViewModel`, `TelegramInboxViewModel`, `MessagingComponents`, `UnifiedInboxScreen`, `TelegramInboxScreen`, `SmsInboxScreen`) & `v1.8.1` (`versionCode = 30`) bump | DONE (Merged `a983bb2`, `PR #328`) |
+| `T-4702` | `#327` | M47 | `flash` | `qa_worker` | Full verification, invariant audit & `docs/TICKETS.md` update: invariant audit (all PASS) & Gradle QA (`599/599` tests passed, `0` failures/errors/skipped; `assembleDebug` PASS; `lintDebug` `0` errors / `58` pre-existing warnings / `2` info) | DONE |
 
 ## Bug Tracker (`BUG-*` synced with GitHub Issues)
 | Bug ID | GH Issue | Milestone | Found By | Summary | Status |
