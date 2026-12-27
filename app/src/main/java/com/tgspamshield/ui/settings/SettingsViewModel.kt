@@ -38,6 +38,7 @@ data class SettingsUiState(
     val isLoggingOut: Boolean = false,
     val errorMessage: String? = null,
     val appVersion: String = BuildConfig.VERSION_NAME,
+    val appVersionCode: Int = BuildConfig.VERSION_CODE,
     val smsRuleCount: Int = 0,
     val blockedSmsSenderCount: Int = 0,
 )
@@ -58,6 +59,7 @@ class SettingsViewModel(
     private val serviceController: ShieldServiceController,
     private val appVersion: String = BuildConfig.VERSION_NAME,
     private val smsRuleRepository: SmsRuleRepository? = null,
+    private val appVersionCode: Int = BuildConfig.VERSION_CODE,
 ) : ViewModel() {
 
     private val localState = MutableStateFlow(LocalSettingsState())
@@ -94,6 +96,7 @@ class SettingsViewModel(
             isLoggingOut = local.isLoggingOut,
             errorMessage = local.errorMessage,
             appVersion = appVersion,
+            appVersionCode = appVersionCode,
             smsRuleCount = smsCounts.first,
             blockedSmsSenderCount = smsCounts.second,
         )
@@ -106,6 +109,7 @@ class SettingsViewModel(
             connectionState = telegramClient.connectionState.value,
             currentUser = (telegramClient.authState.value as? AuthState.Ready)?.currentUser,
             appVersion = appVersion,
+            appVersionCode = appVersionCode,
         ),
     )
 
@@ -203,6 +207,14 @@ class SettingsViewModel(
         viewModelScope.launch {
             runSettingsAction {
                 settingsRepository.setDefaultReactionEmoji(emoji)
+            }
+        }
+    }
+
+    fun setAutoCheckUpdatesEnabled(enabled: Boolean) {
+        viewModelScope.launch {
+            runSettingsAction {
+                settingsRepository.setAutoCheckUpdatesEnabled(enabled)
             }
         }
     }
@@ -360,6 +372,7 @@ class SettingsViewModel(
             serviceController: ShieldServiceController,
             appVersion: String = BuildConfig.VERSION_NAME,
             smsRuleRepository: SmsRuleRepository? = null,
+            appVersionCode: Int = BuildConfig.VERSION_CODE,
         ): ViewModelProvider.Factory = object : ViewModelProvider.Factory {
             @Suppress("UNCHECKED_CAST")
             override fun <T : ViewModel> create(modelClass: Class<T>): T {
@@ -373,6 +386,7 @@ class SettingsViewModel(
                     serviceController = serviceController,
                     appVersion = appVersion,
                     smsRuleRepository = smsRuleRepository,
+                    appVersionCode = appVersionCode,
                 ) as T
             }
         }

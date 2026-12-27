@@ -637,6 +637,67 @@ class SettingsScreenTest {
         assertTrue(openedAppearance)
     }
 
+    @Test
+    fun appUpdatesSectionDisplaysVersionToggleCheckButtonAndStatusUnderGlobal() {
+        val viewModel = SettingsViewModel(
+            telegramClient = fakeTelegramClient,
+            settingsRepository = settingsRepository,
+            allowlistRepository = allowlistRepository,
+            serviceController = serviceController,
+            appVersion = "1.8.0",
+            appVersionCode = 29,
+        )
+        var checkClicks = 0
+
+        composeRule.setContent {
+            TgSpamShieldTheme {
+                SettingsRoute(
+                    viewModel = viewModel,
+                    onOpenLocalAllowlist = {},
+                    updateCheckInProgress = false,
+                    updateCheckStatusMessage = "You're up to date",
+                    onCheckForUpdates = { checkClicks += 1 },
+                )
+            }
+        }
+
+        composeRule.onNodeWithTag("settings_app_updates_card")
+            .performScrollTo()
+            .assertIsDisplayed()
+        composeRule.onNodeWithText("App Updates").assertIsDisplayed()
+        composeRule.onNodeWithText("SignalGuard v1.8.0 (29)").assertIsDisplayed()
+
+        val globalTop = composeRule.onNodeWithTag("section_header_global")
+            .fetchSemanticsNode()
+            .positionInRoot.y
+        val appUpdatesTop = composeRule.onNodeWithTag("settings_app_updates_card")
+            .fetchSemanticsNode()
+            .positionInRoot.y
+        val telegramTop = composeRule.onNodeWithTag("section_header_telegram")
+            .fetchSemanticsNode()
+            .positionInRoot.y
+        assertTrue(globalTop < appUpdatesTop)
+        assertTrue(appUpdatesTop < telegramTop)
+
+        composeRule.onNodeWithTag("switch_auto_update")
+            .performScrollTo()
+            .assertIsOn()
+            .performClick()
+        assertFalse(settingsRepository.settings.value.autoCheckUpdatesEnabled)
+        composeRule.onNodeWithTag("switch_auto_update").assertIsOff()
+
+        composeRule.onNodeWithTag("text_update_check_status")
+            .performScrollTo()
+            .assertIsDisplayed()
+        composeRule.onNodeWithText("You're up to date").assertIsDisplayed()
+
+        composeRule.onNodeWithTag("btn_check_updates")
+            .performScrollTo()
+            .assertIsEnabled()
+            .performClick()
+        assertEquals(1, checkClicks)
+    }
+
     private fun createViewModel(appVersion: String = "0.1.0"): SettingsViewModel {
         return SettingsViewModel(
             telegramClient = fakeTelegramClient,

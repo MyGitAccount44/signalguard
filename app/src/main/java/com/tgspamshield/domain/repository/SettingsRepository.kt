@@ -30,6 +30,9 @@ interface SettingsRepository {
     suspend fun setMessageCornerRadiusDp(radiusDp: Int)
     suspend fun setChatBackgroundPattern(pattern: ChatBackgroundPattern)
     suspend fun setGradientBubblesEnabled(enabled: Boolean)
+    suspend fun setAutoCheckUpdatesEnabled(enabled: Boolean)
+    suspend fun setLastUpdateCheckEpochMs(epochMs: Long)
+    suspend fun setSkippedUpdateVersion(versionName: String)
     suspend fun updateSettings(transform: (ShieldSettings) -> ShieldSettings)
 }
 

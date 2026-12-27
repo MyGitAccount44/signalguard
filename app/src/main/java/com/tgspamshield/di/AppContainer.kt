@@ -9,6 +9,9 @@ import com.tgspamshield.data.repository.RoomSmsRuleRepository
 import com.tgspamshield.data.telegram.AuthState
 import com.tgspamshield.data.telegram.TdLibClientImpl
 import com.tgspamshield.data.telegram.TelegramClient
+import com.tgspamshield.data.update.AndroidApkInstaller
+import com.tgspamshield.data.update.ApkInstaller
+import com.tgspamshield.data.update.GitHubUpdateRepository
 import com.tgspamshield.domain.filter.FilterPipeline
 import com.tgspamshield.domain.notifier.AllowedMessageNotifier
 import com.tgspamshield.domain.processor.ActionThrottler
@@ -20,6 +23,7 @@ import com.tgspamshield.domain.sms.IncomingSmsNotifier
 import com.tgspamshield.domain.sms.SmsProcessor
 import com.tgspamshield.domain.sms.SmsRuleRepository
 import com.tgspamshield.domain.sms.SmsStore
+import com.tgspamshield.domain.update.UpdateRepository
 import com.tgspamshield.service.AndroidAllowedMessageNotifier
 import com.tgspamshield.service.AndroidShieldServiceController
 import com.tgspamshield.service.ShieldServiceController
@@ -51,6 +55,8 @@ interface AppContainer {
     val smsStore: SmsStore
     val incomingSmsNotifier: IncomingSmsNotifier
     val smsProcessor: SmsProcessor
+    val updateRepository: UpdateRepository
+    val apkInstaller: ApkInstaller
     fun close()
 }
 
@@ -71,6 +77,8 @@ class DefaultAppContainer(
     smsStoreOverride: SmsStore? = null,
     incomingSmsNotifierOverride: IncomingSmsNotifier? = null,
     smsProcessorOverride: SmsProcessor? = null,
+    updateRepositoryOverride: UpdateRepository? = null,
+    apkInstallerOverride: ApkInstaller? = null,
 ) : AppContainer {
     override val appContext: Context = context.applicationContext
     override val applicationScope: CoroutineScope = CoroutineScope(SupervisorJob() + mainDispatcher)
@@ -129,6 +137,12 @@ class DefaultAppContainer(
         settingsRepository = this.settingsRepository,
         incomingSmsNotifier = this.incomingSmsNotifier,
     )
+
+    override val updateRepository: UpdateRepository =
+        updateRepositoryOverride ?: GitHubUpdateRepository(appContext)
+
+    override val apkInstaller: ApkInstaller =
+        apkInstallerOverride ?: AndroidApkInstaller(appContext)
 
     init {
         applicationScope.launch {
