@@ -124,6 +124,18 @@ class InMemorySettingsRepository(initial: ShieldSettings = ShieldSettings()) : S
         stateFlow.update { it.copy(gradientBubblesEnabled = enabled) }
     }
 
+    override suspend fun setAutoCheckUpdatesEnabled(enabled: Boolean) {
+        stateFlow.update { it.copy(autoCheckUpdatesEnabled = enabled) }
+    }
+
+    override suspend fun setLastUpdateCheckEpochMs(epochMs: Long) {
+        stateFlow.update { it.copy(lastUpdateCheckEpochMs = epochMs.coerceAtLeast(0L)) }
+    }
+
+    override suspend fun setSkippedUpdateVersion(versionName: String) {
+        stateFlow.update { it.copy(skippedUpdateVersion = versionName.trim()) }
+    }
+
     override suspend fun updateSettings(transform: (ShieldSettings) -> ShieldSettings) {
         stateFlow.update { current ->
             val updated = transform(current)

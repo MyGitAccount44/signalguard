@@ -86,6 +86,9 @@ fun SettingsRoute(
     onOpenSmsFilterRules: () -> Unit = {},
     onOpenBlockedSmsSenders: () -> Unit = {},
     onOpenAppearance: () -> Unit = {},
+    updateCheckInProgress: Boolean = false,
+    updateCheckStatusMessage: String? = null,
+    onCheckForUpdates: () -> Unit = {},
 ) {
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
     val context = LocalContext.current
@@ -172,6 +175,10 @@ fun SettingsRoute(
         },
         onDefaultReactionEmojiChange = viewModel::setDefaultReactionEmoji,
         onOpenAppearance = onOpenAppearance,
+        onAutoCheckUpdatesChange = viewModel::setAutoCheckUpdatesEnabled,
+        updateCheckInProgress = updateCheckInProgress,
+        updateCheckStatusMessage = updateCheckStatusMessage,
+        onCheckForUpdates = onCheckForUpdates,
     )
 }
 
@@ -204,6 +211,10 @@ fun SettingsContent(
     onRequestBatteryExemption: () -> Unit = {},
     onDefaultReactionEmojiChange: (String) -> Unit = {},
     onOpenAppearance: () -> Unit = {},
+    onAutoCheckUpdatesChange: (Boolean) -> Unit = {},
+    updateCheckInProgress: Boolean = false,
+    updateCheckStatusMessage: String? = null,
+    onCheckForUpdates: () -> Unit = {},
 ) {
     Column(
         modifier = modifier
@@ -321,6 +332,52 @@ fun SettingsContent(
                 label = "Activated",
                 value = formatActivatedAt(uiState.settings.activatedAtEpochSec),
             )
+        }
+
+        SettingsSectionCard(
+            title = "App Updates",
+            modifier = Modifier.testTag("settings_app_updates_card"),
+        ) {
+            val normalizedVersion = uiState.appVersion.trim().removePrefix("v").removePrefix("V")
+            Text(
+                text = "SignalGuard v$normalizedVersion (${uiState.appVersionCode})",
+                style = MaterialTheme.typography.bodyMedium,
+                fontWeight = FontWeight.Medium,
+            )
+            HorizontalDivider(modifier = Modifier.padding(vertical = 8.dp))
+            SettingsToggleRow(
+                title = "Auto-check for updates",
+                subtitle = "Periodically check GitHub Releases for newer SignalGuard versions.",
+                checked = uiState.settings.autoCheckUpdatesEnabled,
+                onCheckedChange = onAutoCheckUpdatesChange,
+                switchTestTag = "switch_auto_update",
+            )
+            Spacer(modifier = Modifier.height(12.dp))
+            OutlinedButton(
+                onClick = onCheckForUpdates,
+                enabled = !updateCheckInProgress,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("btn_check_updates"),
+            ) {
+                if (updateCheckInProgress) {
+                    CircularProgressIndicator(
+                        modifier = Modifier.size(16.dp),
+                        strokeWidth = 2.dp,
+                    )
+                    Spacer(modifier = Modifier.width(8.dp))
+                }
+                Text(text = "Check for Updates")
+            }
+            if (!updateCheckStatusMessage.isNullOrBlank()) {
+                Spacer(modifier = Modifier.height(8.dp))
+                Text(
+                    text = updateCheckStatusMessage,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.testTag("text_update_check_status"),
+                )
+            }
         }
 
         Spacer(modifier = Modifier.height(4.dp))
