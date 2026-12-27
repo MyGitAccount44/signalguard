@@ -1,12 +1,16 @@
 package com.tgspamshield.data.telegram
 
+import com.tgspamshield.domain.messaging.TelegramCallbackAnswer
 import com.tgspamshield.domain.messaging.TelegramChatKind
 import com.tgspamshield.domain.messaging.TelegramChatSummary
+import com.tgspamshield.domain.messaging.TelegramInlineButtonType
+import com.tgspamshield.domain.messaging.TelegramInlineKeyboardButton
 import com.tgspamshield.domain.messaging.TelegramLinkPreview
 import com.tgspamshield.domain.messaging.TelegramMediaInfo
 import com.tgspamshield.domain.messaging.TelegramMediaKind
 import com.tgspamshield.domain.messaging.TelegramReactionCount
 import com.tgspamshield.domain.messaging.TelegramReactionSender
+import com.tgspamshield.domain.messaging.TelegramReplyKeyboard
 import com.tgspamshield.domain.messaging.TelegramStickerFormat
 import com.tgspamshield.domain.messaging.formatInboxMediaLabel
 import com.tgspamshield.domain.messaging.formatNotificationMediaText
@@ -14,6 +18,7 @@ import com.tgspamshield.domain.messaging.formatReplyMediaSnippet
 import com.tgspamshield.domain.model.TelegramInlineResult
 import com.tgspamshield.domain.model.UserProfile
 import com.tgspamshield.domain.model.UserType
+import java.util.Base64
 import org.drinkless.tdlib.TdApi
 
 fun TdApi.User.toUserProfile(): UserProfile {
@@ -255,6 +260,7 @@ fun TdApi.UserPrivacySettingRules.isContactsOnlyInvitePrivacy(): Boolean {
 fun TdApi.Chat.toTelegramChatSummary(
     onlineUserIds: Set<Long> = emptySet(),
     memberCount: Int? = null,
+    isBot: Boolean = false,
     resolveSenderName: (TdApi.Message) -> String? = { null },
     resolveDownloadedFilePath: (Int) -> String? = { null },
 ): TelegramChatSummary {
@@ -271,7 +277,8 @@ fun TdApi.Chat.toTelegramChatSummary(
         }
         else -> TelegramChatKind.PRIVATE to null
     }
-    val isOnline = kind == TelegramChatKind.PRIVATE &&
+    val isOnline = !isBot &&
+        kind == TelegramChatKind.PRIVATE &&
         peerUserId != null &&
         peerUserId in onlineUserIds
     val lastMsg = lastMessage
@@ -304,6 +311,7 @@ fun TdApi.Chat.toTelegramChatSummary(
         lastMessageThumbnailFileId = thumbFileId,
         lastMessageIsMedia = lastContent.isInboxMediaContent(),
         memberCount = memberCount?.takeIf { it > 0 },
+        isBot = isBot,
     )
 }
 
@@ -689,3 +697,62 @@ fun TdApi.InlineQueryResult.toTelegramInlineResult(queryId: Long): TelegramInlin
         else -> null
     }
 }
+
+private fun TdApi.InlineKeyboardButtonType?.toInlineButtonType(): TelegramInlineButtonType = when (this) {
+    is TdApi.InlineKeyboardButtonTypeCallback -> TelegramInlineButtonType.Callback(
+        dataBase64 = Base64.getEncoder().encodeToString(data ?: ByteArray(0)),
+    )
+    is TdApi.InlineKeyboardButtonTypeUrl -> TelegramInlineButtonType.Url(url = url.orEmpty())
+    is TdApi.InlineKeyboardButtonTypeCopyText -> TelegramInlineButtonType.CopyText(text = text.orEmpty())
+    is TdApi.InlineKeyboardButtonTypeWebApp -> TelegramInlineButtonType.WebApp(url = url.orEmpty())
+    is TdApi.InlineKeyboardButtonTypeSwitchInline -> TelegramInlineButtonType.SwitchInline(
+        query = query.orEmpty(),
+        inCurrentChat = targetChat is TdApi.TargetChatCurrent,
+    )
+    else -> TelegramInlineButtonType.Unsupported
+}
+
+fun TdApi.ReplyMarkup?.extractInlineKeyboard(): List<List<TelegramInlineKeyboardButton>> {
+    val markup = this as? TdApi.ReplyMarkupInlineKeyboard ?: return emptyList()
+    return markup.rows
+        ?.filterNotNull()
+        ?.mapNotNull { row ->
+            val buttons = row.filterNotNull().mapNotNull { button ->
+                val text = button.text ?: return@mapNotNull null
+                TelegramInlineKeyboardButton(
+                    text = text,
+                    type = button.type.toInlineButtonType(),
+                )
+            }
+            buttons.takeIf { it.isNotEmpty() }
+        }
+        .orEmpty()
+}
+
+fun TdApi.ReplyMarkup?.extractReplyKeyboard(): TelegramReplyKeyboard? {
+    val markup = this as? TdApi.ReplyMarkupShowKeyboard ?: return null
+    val mappedRows = markup.rows
+        ?.filterNotNull()
+        ?.mapNotNull { row ->
+            val labels = row.filterNotNull()
+                .mapNotNull { button -> button.text?.takeIf { it.isNotEmpty() } }
+            labels.takeIf { it.isNotEmpty() }
+        }
+        .orEmpty()
+    if (mappedRows.isEmpty()) return null
+    return TelegramReplyKeyboard(
+        rows = mappedRows,
+        isOneTime = markup.oneTime,
+        placeholder = markup.inputFieldPlaceholder?.takeIf { it.isNotBlank() },
+    )
+}
+
+fun TdApi.ReplyMarkup?.isRemoveReplyKeyboard(): Boolean =
+    this is TdApi.ReplyMarkupRemoveKeyboard
+
+fun TdApi.CallbackQueryAnswer.toTelegramCallbackAnswer(): TelegramCallbackAnswer =
+    TelegramCallbackAnswer(
+        text = text.orEmpty(),
+        showAlert = showAlert,
+        url = url.orEmpty(),
+    )

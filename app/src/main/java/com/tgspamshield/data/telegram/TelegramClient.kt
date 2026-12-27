@@ -1,5 +1,6 @@
 package com.tgspamshield.data.telegram
 
+import com.tgspamshield.domain.messaging.TelegramCallbackAnswer
 import com.tgspamshield.domain.messaging.TelegramChatMessage
 import com.tgspamshield.domain.messaging.TelegramChatSummary
 import com.tgspamshield.domain.messaging.TelegramMessageReactor
@@ -94,6 +95,12 @@ interface TelegramClient {
         resultId: String,
         replyToMessageId: Long = 0L,
     ): Boolean = false
+
+    suspend fun answerCallbackQuery(
+        chatId: Long,
+        messageId: Long,
+        dataBase64: String,
+    ): Result<TelegramCallbackAnswer> = Result.success(TelegramCallbackAnswer())
 
     suspend fun blockSender(userId: Long)
     suspend fun unblockSender(userId: Long)

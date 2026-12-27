@@ -321,7 +321,8 @@ fun TelegramInboxContent(
                             val thumbnailLocalPath = chat.lastMessageThumbnailPath?.takeIf { it.isNotBlank() }
                                 ?: chat.lastMessageThumbnailFileId?.let { uiState.downloadedThumbnailPaths[it] }
                             val isSelected = chat.chatId in uiState.selectedChatIds
-                            val isOnline = chat.kind == TelegramChatKind.PRIVATE &&
+                            val isOnline = !chat.isBot &&
+                                chat.kind == TelegramChatKind.PRIVATE &&
                                 (chat.isOnline || (chat.peerUserId != null && chat.peerUserId in uiState.onlineUserIds))
                             TelegramChatRow(
                                 chat = chat,

@@ -64,7 +64,7 @@ class TelegramInboxViewModel(
                 _uiState.update { state ->
                     val updatedChats = state.chats.map { chat ->
                         if (chat.kind == TelegramChatKind.PRIVATE && chat.peerUserId != null) {
-                            val online = chat.peerUserId in onlineIds
+                            val online = !chat.isBot && chat.peerUserId in onlineIds
                             if (chat.isOnline != online) chat.copy(isOnline = online) else chat
                         } else {
                             chat
@@ -86,7 +86,7 @@ class TelegramInboxViewModel(
             .filterNot { it.isArchived }
             .map { chat ->
                 if (chat.kind == TelegramChatKind.PRIVATE && chat.peerUserId != null) {
-                    chat.copy(isOnline = chat.isOnline || chat.peerUserId in onlineIds)
+                    chat.copy(isOnline = !chat.isBot && (chat.isOnline || chat.peerUserId in onlineIds))
                 } else {
                     chat
                 }

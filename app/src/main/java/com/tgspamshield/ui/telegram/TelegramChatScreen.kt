@@ -126,10 +126,13 @@ import com.tgspamshield.data.telegram.normalizeTelegramReactionEmoji
 import com.tgspamshield.domain.messaging.TelegramChatKind
 import com.tgspamshield.domain.messaging.TelegramChatMessage
 import com.tgspamshield.domain.messaging.TelegramChatSummary
+import com.tgspamshield.domain.messaging.TelegramInlineButtonType
+import com.tgspamshield.domain.messaging.TelegramInlineKeyboardButton
 import com.tgspamshield.domain.messaging.TelegramMediaInfo
 import com.tgspamshield.domain.messaging.TelegramMediaKind
 import com.tgspamshield.domain.messaging.TelegramMessageReactor
 import com.tgspamshield.domain.messaging.TelegramReactionCount
+import com.tgspamshield.domain.messaging.TelegramReplyKeyboard
 import com.tgspamshield.domain.messaging.TelegramStickerFormat
 import com.tgspamshield.domain.messaging.extractReplyThumbnail
 import com.tgspamshield.domain.messaging.formatGroupMemberCount
@@ -178,10 +181,12 @@ fun TelegramChatRoute(
     onOpenChat: ((TelegramChatSummary) -> Unit)? = null,
     onPickPhotoOverride: (() -> Unit)? = null,
     onPickDocumentOverride: (((Uri?) -> Unit) -> Unit)? = null,
+    onOpenUrlOverride: ((String) -> Unit)? = null,
 ) {
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
     val context = LocalContext.current
     val clipboardManager = LocalClipboardManager.current
+    val uriHandler = LocalUriHandler.current
     val scope = rememberCoroutineScope()
     val photoPickerLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.PickVisualMedia(),
@@ -205,6 +210,23 @@ fun TelegramChatRoute(
         contract = ActivityResultContracts.OpenDocument(),
         onResult = handlePickedDocumentUri,
     )
+
+    LaunchedEffect(viewModel) {
+        viewModel.effects.collect { effect ->
+            when (effect) {
+                is TelegramChatEffect.OpenUrl -> {
+                    if (onOpenUrlOverride != null) {
+                        onOpenUrlOverride(effect.url)
+                    } else {
+                        runCatching { uriHandler.openUri(effect.url) }
+                    }
+                }
+                is TelegramChatEffect.CopyToClipboard -> {
+                    clipboardManager.setText(AnnotatedString(effect.text))
+                }
+            }
+        }
+    }
 
     TelegramChatContent(
         uiState = uiState,
@@ -284,6 +306,10 @@ fun TelegramChatRoute(
                 },
             )
         },
+        onInlineButtonClick = viewModel::onInlineButtonClick,
+        onDismissCallbackAlert = viewModel::dismissCallbackAlert,
+        onReplyKeyboardButtonClick = viewModel::onReplyKeyboardButtonClick,
+        onToggleReplyKeyboard = viewModel::toggleReplyKeyboard,
         modifier = modifier,
     )
 }
@@ -332,6 +358,10 @@ fun TelegramChatContent(
     onDismissReactionInspector: () -> Unit = {},
     onLoadOlderMessages: () -> Unit = {},
     onMentionClick: ((String) -> Unit)? = null,
+    onInlineButtonClick: (Long, Int, Int, TelegramInlineKeyboardButton) -> Unit = { _, _, _, _ -> },
+    onDismissCallbackAlert: () -> Unit = {},
+    onReplyKeyboardButtonClick: (String) -> Unit = {},
+    onToggleReplyKeyboard: () -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     val listState = rememberLazyListState()
@@ -711,6 +741,28 @@ fun TelegramChatContent(
         )
     }
 
+    val callbackAlertText = uiState.callbackAlertText
+    if (callbackAlertText != null) {
+        AlertDialog(
+            onDismissRequest = onDismissCallbackAlert,
+            modifier = Modifier.testTag("callback_alert_dialog"),
+            text = {
+                Text(
+                    text = callbackAlertText,
+                    style = MaterialTheme.typography.bodyMedium,
+                )
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = onDismissCallbackAlert,
+                    modifier = Modifier.testTag("btn_callback_alert_ok"),
+                ) {
+                    Text("OK")
+                }
+            },
+        )
+    }
+
     Scaffold(
         modifier = modifier.fillMaxSize(),
         snackbarHost = { SnackbarHost(hostState = snackbarHostState) },
@@ -961,6 +1013,8 @@ fun TelegramChatContent(
                                         },
                                         onJumpToMessage = onJumpToMessage,
                                         onMentionClick = effectiveOnMentionClick,
+                                        loadingInlineButtonKey = uiState.loadingInlineButtonKey,
+                                        onInlineButtonClick = onInlineButtonClick,
                                         modifier = Modifier.padding(
                                             top = if (isGroupedWithPrevious) 2.dp else 8.dp,
                                         ),
@@ -1013,8 +1067,9 @@ fun TelegramChatContent(
                 ) {
                     if (!isMultiSelectMode) {
                         val showOnlineSubtitle =
-                            uiState.kind == TelegramChatKind.PRIVATE && uiState.isPeerOnline
+                            !uiState.isBot && uiState.kind == TelegramChatKind.PRIVATE && uiState.isPeerOnline
                         val subtitle = when {
+                            uiState.isBot -> "bot"
                             showOnlineSubtitle -> "Online"
                             uiState.kind == TelegramChatKind.BASIC_GROUP ||
                                 uiState.kind == TelegramChatKind.SUPERGROUP -> {
@@ -1036,7 +1091,7 @@ fun TelegramChatContent(
                             },
                             avatarLocalPath = uiState.chatAvatarLocalPath,
                             avatarTestTag = "chat_topbar_avatar",
-                            showOnlineIndicator = uiState.isPeerOnline,
+                            showOnlineIndicator = uiState.isPeerOnline && !uiState.isBot,
                             onBack = onBack,
                             backButtonTestTag = "btn_tg_chat_back",
                             barTestTag = "floating_chat_top_bar",
@@ -1408,13 +1463,24 @@ fun TelegramChatContent(
                         )
                     }
 
+                    val activeReplyKeyboard = uiState.activeReplyKeyboard
+                    if (activeReplyKeyboard != null &&
+                        uiState.isReplyKeyboardVisible &&
+                        editingMessage == null
+                    ) {
+                        ReplyKeyboardPanel(
+                            keyboard = activeReplyKeyboard,
+                            onButtonClick = onReplyKeyboardButtonClick,
+                        )
+                    }
+
                     FloatingComposerBar(
                         draft = uiState.draft,
                         onDraftChange = onDraftChange,
                         placeholder = when {
                             editingMessage != null -> "Edit message"
                             pendingPhotoPath != null -> "Caption"
-                            else -> "Message"
+                            else -> activeReplyKeyboard?.placeholder?.takeIf { it.isNotBlank() } ?: "Message"
                         },
                         sendEnabled = (uiState.draft.isNotBlank() || pendingPhotoPath != null) && !uiState.isSending,
                         onSend = onSend,
@@ -1424,53 +1490,77 @@ fun TelegramChatContent(
                         leadingAction = if (editingMessage == null) {
                             {
                                 var showAttachMenu by remember { mutableStateOf(false) }
-                                Box {
-                                    IconButton(
-                                        onClick = { showAttachMenu = true },
-                                        modifier = Modifier
-                                            .size(38.dp)
-                                            .testTag("btn_attach_photo"),
-                                    ) {
-                                        Icon(
-                                            imageVector = AttachFileIcon,
-                                            contentDescription = "Attach media",
-                                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                                            modifier = Modifier.rotate(-45f),
-                                        )
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    if (activeReplyKeyboard != null) {
+                                        IconButton(
+                                            onClick = onToggleReplyKeyboard,
+                                            modifier = Modifier
+                                                .size(38.dp)
+                                                .testTag("btn_toggle_reply_keyboard"),
+                                        ) {
+                                            Icon(
+                                                imageVector = ReplyKeyboardGridIcon,
+                                                contentDescription = if (uiState.isReplyKeyboardVisible) {
+                                                    "Hide bot keyboard"
+                                                } else {
+                                                    "Show bot keyboard"
+                                                },
+                                                tint = if (uiState.isReplyKeyboardVisible) {
+                                                    MaterialTheme.colorScheme.primary
+                                                } else {
+                                                    MaterialTheme.colorScheme.onSurfaceVariant
+                                                },
+                                            )
+                                        }
                                     }
-                                    DropdownMenu(
-                                        expanded = showAttachMenu,
-                                        onDismissRequest = { showAttachMenu = false },
-                                        modifier = Modifier.testTag("attach_menu"),
-                                    ) {
-                                        DropdownMenuItem(
-                                            text = { Text("Photo / Video") },
-                                            leadingIcon = {
-                                                Icon(
-                                                    imageVector = PhotoImageIcon,
-                                                    contentDescription = null,
-                                                )
-                                            },
-                                            onClick = {
-                                                showAttachMenu = false
-                                                onPickPhoto()
-                                            },
-                                            modifier = Modifier.testTag("attach_menu_photo"),
-                                        )
-                                        DropdownMenuItem(
-                                            text = { Text("File / Document") },
-                                            leadingIcon = {
-                                                Icon(
-                                                    imageVector = DocumentDescriptionIcon,
-                                                    contentDescription = null,
-                                                )
-                                            },
-                                            onClick = {
-                                                showAttachMenu = false
-                                                onPickDocument()
-                                            },
-                                            modifier = Modifier.testTag("attach_menu_document"),
-                                        )
+                                    Box {
+                                        IconButton(
+                                            onClick = { showAttachMenu = true },
+                                            modifier = Modifier
+                                                .size(38.dp)
+                                                .testTag("btn_attach_photo"),
+                                        ) {
+                                            Icon(
+                                                imageVector = AttachFileIcon,
+                                                contentDescription = "Attach media",
+                                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                modifier = Modifier.rotate(-45f),
+                                            )
+                                        }
+                                        DropdownMenu(
+                                            expanded = showAttachMenu,
+                                            onDismissRequest = { showAttachMenu = false },
+                                            modifier = Modifier.testTag("attach_menu"),
+                                        ) {
+                                            DropdownMenuItem(
+                                                text = { Text("Photo / Video") },
+                                                leadingIcon = {
+                                                    Icon(
+                                                        imageVector = PhotoImageIcon,
+                                                        contentDescription = null,
+                                                    )
+                                                },
+                                                onClick = {
+                                                    showAttachMenu = false
+                                                    onPickPhoto()
+                                                },
+                                                modifier = Modifier.testTag("attach_menu_photo"),
+                                            )
+                                            DropdownMenuItem(
+                                                text = { Text("File / Document") },
+                                                leadingIcon = {
+                                                    Icon(
+                                                        imageVector = DocumentDescriptionIcon,
+                                                        contentDescription = null,
+                                                    )
+                                                },
+                                                onClick = {
+                                                    showAttachMenu = false
+                                                    onPickDocument()
+                                                },
+                                                modifier = Modifier.testTag("attach_menu_document"),
+                                            )
+                                        }
                                     }
                                 }
                             }
@@ -1521,6 +1611,8 @@ private fun TelegramMessageBubble(
     onInspectReaction: (TelegramChatMessage, String) -> Unit = { _, _ -> },
     onJumpToMessage: (Long) -> Unit = {},
     onMentionClick: ((String) -> Unit)? = null,
+    loadingInlineButtonKey: String? = null,
+    onInlineButtonClick: (Long, Int, Int, TelegramInlineKeyboardButton) -> Unit = { _, _, _, _ -> },
     modifier: Modifier = Modifier,
 ) {
     val uriHandler = LocalUriHandler.current
@@ -2688,6 +2780,17 @@ private fun TelegramMessageBubble(
                         ),
                 )
             }
+        }
+        if (message.inlineKeyboard.isNotEmpty()) {
+            InlineKeyboardPanel(
+                messageId = message.id,
+                rows = message.inlineKeyboard,
+                loadingInlineButtonKey = loadingInlineButtonKey,
+                enabled = !isMultiSelectMode,
+                onButtonClick = { rowIndex, colIndex, button ->
+                    onInlineButtonClick(message.id, rowIndex, colIndex, button)
+                },
+            )
         }
         }
     }
@@ -4051,6 +4154,188 @@ private val DocumentDownloadIcon: ImageVector by lazy {
             reflectiveCurveToRelative(-0.45f, -1.0f, -1.0f, -1.0f)
             horizontalLineTo(6.0f)
             curveToRelative(-0.55f, 0.0f, -1.0f, 0.45f, -1.0f, 1.0f)
+            close()
+        }
+    }.build()
+}
+
+@Composable
+private fun InlineKeyboardPanel(
+    messageId: Long,
+    rows: List<List<TelegramInlineKeyboardButton>>,
+    loadingInlineButtonKey: String?,
+    enabled: Boolean,
+    onButtonClick: (rowIndex: Int, colIndex: Int, button: TelegramInlineKeyboardButton) -> Unit,
+) {
+    Column(
+        modifier = Modifier
+            .widthIn(max = 300.dp)
+            .fillMaxWidth()
+            .testTag("inline_keyboard_$messageId"),
+        verticalArrangement = Arrangement.spacedBy(4.dp),
+    ) {
+        rows.forEachIndexed { rowIndex, row ->
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(4.dp),
+            ) {
+                row.forEachIndexed { colIndex, button ->
+                    val buttonKey = "$messageId:$rowIndex:$colIndex"
+                    val isLoading = loadingInlineButtonKey == buttonKey
+                    val isExternalLink = button.type is TelegramInlineButtonType.Url ||
+                        button.type is TelegramInlineButtonType.WebApp
+                    Surface(
+                        onClick = { onButtonClick(rowIndex, colIndex, button) },
+                        enabled = enabled && !isLoading,
+                        shape = RoundedCornerShape(10.dp),
+                        color = MaterialTheme.colorScheme.surfaceContainerHighest.copy(alpha = 0.72f),
+                        contentColor = MaterialTheme.colorScheme.onSurface,
+                        border = BorderStroke(
+                            width = 0.5.dp,
+                            color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f),
+                        ),
+                        modifier = Modifier
+                            .weight(1f)
+                            .heightIn(min = 42.dp)
+                            .testTag("inline_btn_${messageId}_${rowIndex}_${colIndex}"),
+                    ) {
+                        Box(
+                            modifier = Modifier.fillMaxWidth(),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            if (isLoading) {
+                                CircularProgressIndicator(
+                                    modifier = Modifier
+                                        .padding(vertical = 8.dp)
+                                        .size(16.dp)
+                                        .testTag("inline_btn_loading_${messageId}_${rowIndex}_${colIndex}"),
+                                    strokeWidth = 2.dp,
+                                )
+                            } else {
+                                Text(
+                                    text = button.text,
+                                    style = MaterialTheme.typography.labelLarge,
+                                    fontWeight = FontWeight.Medium,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.padding(
+                                        horizontal = if (isExternalLink) 16.dp else 10.dp,
+                                        vertical = 8.dp,
+                                    ),
+                                )
+                                if (isExternalLink) {
+                                    Text(
+                                        text = "↗",
+                                        fontSize = 10.sp,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        modifier = Modifier
+                                            .align(Alignment.TopEnd)
+                                            .padding(top = 3.dp, end = 5.dp)
+                                            .testTag("inline_btn_link_icon_${messageId}_${rowIndex}_${colIndex}"),
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun ReplyKeyboardPanel(
+    keyboard: TelegramReplyKeyboard,
+    onButtonClick: (String) -> Unit,
+) {
+    Surface(
+        shape = RoundedCornerShape(18.dp),
+        color = MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.92f),
+        border = BorderStroke(0.75.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f)),
+        shadowElevation = 4.dp,
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 12.dp, vertical = 2.dp)
+            .testTag("reply_keyboard_panel"),
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .heightIn(max = 220.dp)
+                .verticalScroll(rememberScrollState())
+                .padding(8.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+            keyboard.rows.forEachIndexed { rowIndex, row ->
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    row.forEachIndexed { colIndex, label ->
+                        Surface(
+                            onClick = { onButtonClick(label) },
+                            shape = RoundedCornerShape(10.dp),
+                            color = MaterialTheme.colorScheme.surfaceContainerHighest.copy(alpha = 0.85f),
+                            contentColor = MaterialTheme.colorScheme.onSurface,
+                            border = BorderStroke(
+                                width = 0.5.dp,
+                                color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f),
+                            ),
+                            modifier = Modifier
+                                .weight(1f)
+                                .heightIn(min = 42.dp)
+                                .testTag("reply_kb_btn_${rowIndex}_${colIndex}"),
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 10.dp, vertical = 8.dp),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                Text(
+                                    text = label,
+                                    style = MaterialTheme.typography.labelLarge,
+                                    fontWeight = FontWeight.Medium,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+private val ReplyKeyboardGridIcon: ImageVector by lazy {
+    ImageVector.Builder(
+        name = "ReplyKeyboardGrid",
+        defaultWidth = 24.dp,
+        defaultHeight = 24.dp,
+        viewportWidth = 24f,
+        viewportHeight = 24f,
+    ).apply {
+        path(fill = SolidColor(Color.Black)) {
+            moveTo(4.0f, 4.0f)
+            horizontalLineToRelative(6.0f)
+            verticalLineToRelative(6.0f)
+            horizontalLineTo(4.0f)
+            close()
+            moveTo(14.0f, 4.0f)
+            horizontalLineToRelative(6.0f)
+            verticalLineToRelative(6.0f)
+            horizontalLineToRelative(-6.0f)
+            close()
+            moveTo(4.0f, 14.0f)
+            horizontalLineToRelative(6.0f)
+            verticalLineToRelative(6.0f)
+            horizontalLineTo(4.0f)
+            close()
+            moveTo(14.0f, 14.0f)
+            horizontalLineToRelative(6.0f)
+            verticalLineToRelative(6.0f)
+            horizontalLineToRelative(-6.0f)
             close()
         }
     }.build()

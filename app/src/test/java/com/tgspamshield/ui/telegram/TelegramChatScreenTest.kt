@@ -46,9 +46,12 @@ import androidx.compose.ui.test.performTouchInput
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.ViewModelStore
 import com.tgspamshield.data.repository.InMemorySettingsRepository
+import com.tgspamshield.domain.messaging.TelegramCallbackAnswer
 import com.tgspamshield.domain.messaging.TelegramChatKind
 import com.tgspamshield.domain.messaging.TelegramChatMessage
 import com.tgspamshield.domain.messaging.TelegramChatSummary
+import com.tgspamshield.domain.messaging.TelegramInlineButtonType
+import com.tgspamshield.domain.messaging.TelegramInlineKeyboardButton
 import com.tgspamshield.domain.messaging.TelegramLinkPreview
 import com.tgspamshield.domain.messaging.TelegramMediaInfo
 import com.tgspamshield.domain.messaging.TelegramMediaKind
@@ -56,6 +59,7 @@ import com.tgspamshield.domain.messaging.TelegramMessageReactor
 import com.tgspamshield.domain.messaging.TelegramReactionCount
 import com.tgspamshield.domain.messaging.TelegramReactionSender
 import com.tgspamshield.domain.messaging.TelegramReactionUpdate
+import com.tgspamshield.domain.messaging.TelegramReplyKeyboard
 import com.tgspamshield.domain.messaging.TelegramReplyPreview
 import com.tgspamshield.domain.messaging.TelegramStickerFormat
 import com.tgspamshield.domain.model.AppColorTheme
@@ -64,6 +68,7 @@ import com.tgspamshield.domain.model.TelegramInlineResult
 import com.tgspamshield.domain.model.TelegramMentionSuggestion
 import com.tgspamshield.domain.model.ThemeMode
 import com.tgspamshield.domain.model.UserProfile
+import com.tgspamshield.domain.model.UserType
 import com.tgspamshield.domain.notifier.AllowedMessageNotification
 import com.tgspamshield.domain.notifier.AllowedMessageNotifier
 import com.tgspamshield.fakes.FakeTelegramClient
@@ -6944,5 +6949,181 @@ class TelegramChatScreenTest {
         } finally {
             thumbFile.delete()
         }
+    }
+
+    @Test
+    fun botInlineKeyboardRendersBeneathMessageTriggersCallbackAlertAndUrlWithoutOpeningActionMenu() {
+        val chatId = 850L
+        val fakeClient = FakeTelegramClient().apply {
+            onlineUserIdsFlow.value = setOf(850L)
+            chats.add(
+                TelegramChatSummary(
+                    chatId = chatId,
+                    title = "OrderBot",
+                    kind = TelegramChatKind.PRIVATE,
+                    peerUserId = 850L,
+                    isOnline = false,
+                    isBot = true,
+                ),
+            )
+            users[850L] = UserProfile(id = 850L, firstName = "OrderBot", type = UserType.BOT)
+            messagesByChat[chatId] = mutableListOf(
+                TelegramChatMessage(
+                    id = 501L,
+                    chatId = chatId,
+                    senderName = "OrderBot",
+                    senderUserId = 850L,
+                    text = "Select an action:",
+                    timestampEpochMs = 1_735_000_100_000L,
+                    isOutgoing = false,
+                    inlineKeyboard = listOf(
+                        listOf(
+                            TelegramInlineKeyboardButton(
+                                text = "Confirm",
+                                type = TelegramInlineButtonType.Callback("Y29uZmlybQ=="),
+                            ),
+                            TelegramInlineKeyboardButton(
+                                text = "Cancel",
+                                type = TelegramInlineButtonType.Callback("Y2FuY2Vs"),
+                            ),
+                        ),
+                        listOf(
+                            TelegramInlineKeyboardButton(
+                                text = "Open Store",
+                                type = TelegramInlineButtonType.Url("https://shop.example.com"),
+                            ),
+                        ),
+                    ),
+                ),
+            )
+            callbackQueryAnswer = TelegramCallbackAnswer(
+                text = "Order confirmed!",
+                showAlert = true,
+            )
+        }
+        val viewModel = TelegramChatViewModel(
+            telegramClient = fakeClient,
+            chatId = chatId,
+            title = "OrderBot",
+            kind = TelegramChatKind.PRIVATE,
+            peerUserId = 850L,
+        )
+        val openedUrls = mutableListOf<String>()
+
+        composeRule.setContent {
+            TgSpamShieldTheme {
+                TelegramChatRoute(
+                    viewModel = viewModel,
+                    onBack = {},
+                    onOpenUrlOverride = { url -> openedUrls.add(url) },
+                )
+            }
+        }
+
+        // Bot header displays "bot" subtitle and not "Online"
+        composeRule.onNodeWithText("OrderBot").assertIsDisplayed()
+        composeRule.onNodeWithText("bot").assertIsDisplayed()
+        assertEquals(0, composeRule.onAllNodesWithText("Online").fetchSemanticsNodes().size)
+
+        // Multi-row inline keyboard renders beneath the bubble
+        composeRule.onNodeWithTag("inline_keyboard_501").assertIsDisplayed()
+        composeRule.onNodeWithTag("inline_btn_501_0_0").assertIsDisplayed()
+        composeRule.onNodeWithTag("inline_btn_501_0_1").assertIsDisplayed()
+        composeRule.onNodeWithTag("inline_btn_501_1_0").assertIsDisplayed()
+        composeRule.onNodeWithTag("inline_btn_link_icon_501_1_0", useUnmergedTree = true).assertIsDisplayed()
+
+        val bubbleBottom = composeRule.onNodeWithTag("tg_bubble_501").fetchSemanticsNode().boundsInRoot.bottom
+        val keyboardTop = composeRule.onNodeWithTag("inline_keyboard_501").fetchSemanticsNode().boundsInRoot.top
+        assertTrue(keyboardTop >= bubbleBottom)
+
+        // Tapping callback button invokes callback query and displays alert dialog (without opening action menu)
+        composeRule.onNodeWithTag("inline_btn_501_0_0").performClick()
+        composeRule.waitForIdle()
+
+        assertEquals(
+            listOf(FakeTelegramClient.CallbackQueryRecord(chatId, 501L, "Y29uZmlybQ==")),
+            fakeClient.callbackQueries,
+        )
+        composeRule.onNodeWithTag("callback_alert_dialog").assertIsDisplayed()
+        composeRule.onNodeWithText("Order confirmed!").assertIsDisplayed()
+        assertEquals(0, composeRule.onAllNodesWithTag("tg_message_actions_dialog").fetchSemanticsNodes().size)
+
+        // Dismiss alert dialog
+        composeRule.onNodeWithTag("btn_callback_alert_ok").performClick()
+        composeRule.waitForIdle()
+        assertEquals(0, composeRule.onAllNodesWithTag("callback_alert_dialog").fetchSemanticsNodes().size)
+
+        // Tapping URL button triggers URL handler
+        composeRule.onNodeWithTag("inline_btn_501_1_0").performClick()
+        composeRule.waitForIdle()
+        assertEquals(listOf("https://shop.example.com"), openedUrls)
+    }
+
+    @Test
+    fun botReplyKeyboardPanelTogglesAndSendsOneTimeMessage() {
+        val chatId = 851L
+        val fakeClient = FakeTelegramClient().apply {
+            chats.add(
+                TelegramChatSummary(
+                    chatId = chatId,
+                    title = "MenuBot",
+                    kind = TelegramChatKind.PRIVATE,
+                    peerUserId = 851L,
+                    isBot = true,
+                ),
+            )
+            messagesByChat[chatId] = mutableListOf(
+                TelegramChatMessage(
+                    id = 601L,
+                    chatId = chatId,
+                    senderName = "MenuBot",
+                    senderUserId = 851L,
+                    text = "Pick an option:",
+                    timestampEpochMs = 1_735_000_100_000L,
+                    isOutgoing = false,
+                    replyKeyboard = TelegramReplyKeyboard(
+                        rows = listOf(listOf("Status", "Help")),
+                        isOneTime = true,
+                        placeholder = "Choose command",
+                    ),
+                ),
+            )
+        }
+        val viewModel = TelegramChatViewModel(
+            telegramClient = fakeClient,
+            chatId = chatId,
+            title = "MenuBot",
+            kind = TelegramChatKind.PRIVATE,
+            peerUserId = 851L,
+        )
+
+        composeRule.setContent {
+            TgSpamShieldTheme {
+                TelegramChatRoute(
+                    viewModel = viewModel,
+                    onBack = {},
+                )
+            }
+        }
+
+        composeRule.onNodeWithTag("btn_toggle_reply_keyboard").assertIsDisplayed()
+        composeRule.onNodeWithTag("reply_keyboard_panel").assertIsDisplayed()
+        composeRule.onNodeWithTag("reply_kb_btn_0_0").assertIsDisplayed()
+        composeRule.onNodeWithTag("reply_kb_btn_0_1").assertIsDisplayed()
+
+        // Toggle collapse and expand
+        composeRule.onNodeWithTag("btn_toggle_reply_keyboard").performClick()
+        composeRule.waitForIdle()
+        assertEquals(0, composeRule.onAllNodesWithTag("reply_keyboard_panel").fetchSemanticsNodes().size)
+
+        composeRule.onNodeWithTag("btn_toggle_reply_keyboard").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("reply_keyboard_panel").assertIsDisplayed()
+
+        // Clicking one-time reply keyboard button sends message and hides panel
+        composeRule.onNodeWithTag("reply_kb_btn_0_0").performClick()
+        composeRule.waitForIdle()
+        assertEquals(listOf(chatId to "Status"), fakeClient.sentMessages)
+        assertEquals(0, composeRule.onAllNodesWithTag("reply_keyboard_panel").fetchSemanticsNodes().size)
     }
 }

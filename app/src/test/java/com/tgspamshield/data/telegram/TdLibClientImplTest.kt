@@ -6,14 +6,19 @@ import com.tgspamshield.data.repository.InMemoryAllowlistRepository
 import com.tgspamshield.data.repository.InMemoryBlockedEventRepository
 import com.tgspamshield.data.repository.InMemorySettingsRepository
 import com.tgspamshield.domain.filter.FilterPipeline
+import com.tgspamshield.domain.messaging.TelegramCallbackAnswer
 import com.tgspamshield.domain.messaging.TelegramChatKind
+import com.tgspamshield.domain.messaging.TelegramInlineButtonType
+import com.tgspamshield.domain.messaging.TelegramInlineKeyboardButton
 import com.tgspamshield.domain.messaging.TelegramMediaKind
 import com.tgspamshield.domain.messaging.TelegramMessageReactor
 import com.tgspamshield.domain.messaging.TelegramReactionCount
 import com.tgspamshield.domain.messaging.TelegramReactionSender
 import com.tgspamshield.domain.messaging.TelegramReactionUpdate
+import com.tgspamshield.domain.messaging.TelegramReplyKeyboard
 import com.tgspamshield.domain.messaging.TelegramReplyPreview
 import com.tgspamshield.domain.messaging.TelegramStickerFormat
+import java.util.Base64
 import com.tgspamshield.domain.model.ActionTaken
 import com.tgspamshield.domain.model.EnforcementMode
 import com.tgspamshield.domain.model.GroupAddEvent
@@ -5640,5 +5645,233 @@ class TdLibClientImplTest {
             TelegramReplyPreview(5L, "Alice", "Photo", "/cache/older_photo.jpg", 1050),
             byId[27L]?.replyPreview,
         )
+    }
+
+    @Test
+    fun answerCallbackQueryHandlesToastAlertUrlAndErrors() = runTest {
+        val fakeRaw = FakeTdRawClient()
+        val client = createClient(fakeRaw = fakeRaw)
+        bringClientToReady(client = client, fakeRaw = fakeRaw)
+
+        val payloadBytes = "action:vote".toByteArray(Charsets.UTF_8)
+        val payloadBase64 = Base64.getEncoder().encodeToString(payloadBytes)
+
+        fakeRaw.registerHandler<TdApi.GetCallbackQueryAnswer> { query ->
+            assertEquals(777L, query.chatId)
+            assertEquals(99L, query.messageId)
+            val dataPayload = query.payload as TdApi.CallbackQueryPayloadData
+            assertTrue(payloadBytes.contentEquals(dataPayload.data))
+            TdApi.CallbackQueryAnswer("Voted!", false, "")
+        }
+
+        val toastResult = client.answerCallbackQuery(777L, 99L, payloadBase64)
+        assertTrue(toastResult.isSuccess)
+        assertEquals(
+            TelegramCallbackAnswer(text = "Voted!", showAlert = false, url = ""),
+            toastResult.getOrNull(),
+        )
+
+        fakeRaw.registerHandler<TdApi.GetCallbackQueryAnswer> {
+            TdApi.CallbackQueryAnswer("Confirm purchase?", true, "https://example.com/pay")
+        }
+        val alertResult = client.answerCallbackQuery(777L, 99L, payloadBase64)
+        assertTrue(alertResult.isSuccess)
+        assertEquals(
+            TelegramCallbackAnswer(
+                text = "Confirm purchase?",
+                showAlert = true,
+                url = "https://example.com/pay",
+            ),
+            alertResult.getOrNull(),
+        )
+
+        fakeRaw.registerHandler<TdApi.GetCallbackQueryAnswer> {
+            TdApi.Error(400, "QUERY_ID_INVALID")
+        }
+        val errorResult = client.answerCallbackQuery(777L, 99L, payloadBase64)
+        assertTrue(errorResult.isFailure)
+        assertEquals("QUERY_ID_INVALID", (errorResult.exceptionOrNull() as? TdLibException)?.errorMessage)
+    }
+
+    @Test
+    fun getChatMessagesMapsInlineAndReplyKeyboardsAndUpdateMessageEditedRefreshesInlineKeyboard() = runTest {
+        val fakeRaw = FakeTdRawClient()
+        val botUser = tdUser(id = 8801L, firstName = "HelperBot", type = TdApi.UserTypeBot())
+        val client = createClient(fakeRaw = fakeRaw)
+        bringClientToReady(client = client, fakeRaw = fakeRaw, contacts = listOf(botUser))
+
+        val chatId = 8801L
+        fakeRaw.pushUpdate(TdApi.UpdateNewChat(tdChat(id = chatId, type = TdApi.ChatTypePrivate(chatId), title = "HelperBot")))
+
+        val initialData = Base64.getEncoder().encodeToString(byteArrayOf(10, 20))
+        val msg1 = tdMessage(
+            id = 1L,
+            chatId = chatId,
+            senderUserId = 8801L,
+            date = 1_700_000_100,
+        ).apply {
+            replyMarkup = TdApi.ReplyMarkupInlineKeyboard(
+                arrayOf(
+                    arrayOf(
+                        TdApi.InlineKeyboardButton(
+                            "Step 1",
+                            TdApi.InlineKeyboardButtonTypeCallback(byteArrayOf(10, 20)),
+                        ),
+                    ),
+                ),
+            )
+        }
+        val msg2 = tdMessage(
+            id = 2L,
+            chatId = chatId,
+            senderUserId = 8801L,
+            date = 1_700_000_200,
+        ).apply {
+            replyMarkup = TdApi.ReplyMarkupShowKeyboard(
+                arrayOf(arrayOf(TdApi.KeyboardButton("Help", TdApi.KeyboardButtonTypeText()))),
+                false,
+                true,
+                true,
+                false,
+                "Pick command",
+            )
+        }
+        val msg3 = tdMessage(
+            id = 3L,
+            chatId = chatId,
+            senderUserId = 8801L,
+            date = 1_700_000_300,
+        ).apply {
+            replyMarkup = TdApi.ReplyMarkupRemoveKeyboard(false)
+        }
+
+        fakeRaw.registerHandler<TdApi.GetChatHistory> { query ->
+            if (query.fromMessageId == 0L) {
+                TdApi.Messages(3, arrayOf(msg3, msg2, msg1))
+            } else {
+                TdApi.Messages(0, emptyArray())
+            }
+        }
+
+        val initial = client.getChatMessages(chatId = chatId, limit = 20)
+        assertEquals(3, initial.size)
+        assertEquals(
+            listOf(
+                listOf(
+                    TelegramInlineKeyboardButton(
+                        text = "Step 1",
+                        type = TelegramInlineButtonType.Callback(initialData),
+                    ),
+                ),
+            ),
+            initial[0].inlineKeyboard,
+        )
+        assertEquals(
+            TelegramReplyKeyboard(
+                rows = listOf(listOf("Help")),
+                isOneTime = true,
+                placeholder = "Pick command",
+            ),
+            initial[1].replyKeyboard,
+        )
+        assertTrue(initial[2].removesReplyKeyboard)
+
+        val emittedChatIds = mutableListOf<Long>()
+        val collectJob = backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) {
+            client.chatUpdates.toList(emittedChatIds)
+        }
+
+        val updatedMarkup = TdApi.ReplyMarkupInlineKeyboard(
+            arrayOf(
+                arrayOf(
+                    TdApi.InlineKeyboardButton(
+                        "Updated Button",
+                        TdApi.InlineKeyboardButtonTypeUrl("https://example.org"),
+                    ),
+                ),
+            ),
+        )
+        fakeRaw.pushUpdate(
+            TdApi.UpdateMessageEdited(
+                /* chatId = */ chatId,
+                /* messageId = */ 1L,
+                /* editDate = */ 1_700_000_400,
+                /* replyMarkup = */ updatedMarkup,
+            ),
+        )
+        advanceUntilIdle()
+
+        assertTrue(chatId in emittedChatIds)
+
+        val refreshed = client.getChatMessages(chatId = chatId, limit = 20)
+        assertEquals(
+            listOf(
+                listOf(
+                    TelegramInlineKeyboardButton(
+                        text = "Updated Button",
+                        type = TelegramInlineButtonType.Url("https://example.org"),
+                    ),
+                ),
+            ),
+            refreshed[0].inlineKeyboard,
+        )
+        collectJob.cancel()
+    }
+
+    @Test
+    fun isBotPropagatesToChatSummariesAndSuppressesOnlineIndicator() = runTest {
+        val fakeRaw = FakeTdRawClient()
+        val botUser = tdUser(
+            id = 5501L,
+            firstName = "QuizBot",
+            type = TdApi.UserTypeBot(),
+        ).apply {
+            status = TdApi.UserStatusOnline(1_700_000_999)
+        }
+        val humanUser = tdUser(
+            id = 5502L,
+            firstName = "Alice",
+            type = TdApi.UserTypeRegular(),
+        ).apply {
+            status = TdApi.UserStatusOnline(1_700_000_999)
+        }
+        val client = createClient(fakeRaw = fakeRaw)
+        bringClientToReady(client = client, fakeRaw = fakeRaw, contacts = listOf(humanUser))
+
+        val botChat = tdChat(id = 5501L, type = TdApi.ChatTypePrivate(5501L), title = "QuizBot")
+        val humanChat = tdChat(id = 5502L, type = TdApi.ChatTypePrivate(5502L), title = "Alice")
+        fakeRaw.registerHandler<TdApi.GetUser> { query ->
+            when (query.userId) {
+                5501L -> botUser
+                5502L -> humanUser
+                else -> TdApi.Error(404, "Not found")
+            }
+        }
+        fakeRaw.registerHandler<TdApi.GetChats> {
+            TdApi.Chats(2, longArrayOf(5501L, 5502L))
+        }
+        fakeRaw.registerHandler<TdApi.GetChat> { query ->
+            when (query.chatId) {
+                5501L -> botChat
+                5502L -> humanChat
+                else -> TdApi.Error(404, "Not found")
+            }
+        }
+
+        val summaries = client.getChats(10).associateBy { it.chatId }
+        assertTrue(summaries[5501L]!!.isBot)
+        assertFalse(summaries[5501L]!!.isOnline)
+        assertFalse(summaries[5502L]!!.isBot)
+        assertTrue(summaries[5502L]!!.isOnline)
+
+        val singleBotSummary = client.getChatSummary(5501L)!!
+        assertTrue(singleBotSummary.isBot)
+        assertFalse(singleBotSummary.isOnline)
+
+        // Even if UpdateUserStatus reports online for the bot, it stays offline
+        fakeRaw.pushUpdate(TdApi.UpdateUserStatus(5501L, TdApi.UserStatusOnline(1_700_001_500)))
+        advanceUntilIdle()
+        assertFalse(5501L in client.onlineUserIds.value)
+        assertFalse(client.cachedChats.value.first { it.chatId == 5501L }.isOnline)
     }
 }
