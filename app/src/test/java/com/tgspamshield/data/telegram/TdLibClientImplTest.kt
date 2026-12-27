@@ -34,10 +34,12 @@ import com.tgspamshield.domain.processor.EventProcessor
 import com.tgspamshield.fakes.FakeTdRawClient
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.async
 import kotlinx.coroutines.flow.toList
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
+import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.advanceUntilIdle
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
@@ -5873,5 +5875,91 @@ class TdLibClientImplTest {
         advanceUntilIdle()
         assertFalse(5501L in client.onlineUserIds.value)
         assertFalse(client.cachedChats.value.first { it.chatId == 5501L }.isOnline)
+    }
+
+    @Test
+    fun getChatsDoesNotBlockOnSlowMissingUsersAndHydratesInBackground() = runTest {
+        val fakeRaw = FakeTdRawClient()
+        val client = createClient(fakeRaw = fakeRaw)
+        bringClientToReady(client = client, fakeRaw = fakeRaw)
+
+        val chat901 = tdChat(
+            id = 901L,
+            type = TdApi.ChatTypePrivate(901L),
+            title = "Slow User",
+            lastMessage = tdMessage(
+                id = 1L,
+                chatId = 901L,
+                senderUserId = 901L,
+                date = 1_700_000_600,
+            ),
+        )
+        val groupChat = tdChat(
+            id = -902L,
+            type = TdApi.ChatTypeBasicGroup(902L),
+            title = "Cold Group",
+            lastMessage = tdMessage(
+                id = 2L,
+                chatId = -902L,
+                senderUserId = 903L,
+                date = 1_700_000_500,
+            ),
+        )
+        fakeRaw.registerHandler<TdApi.GetChats> {
+            TdApi.Chats(2, longArrayOf(901L, -902L))
+        }
+        fakeRaw.registerHandler<TdApi.GetChat> { query ->
+            when (query.chatId) {
+                901L -> chat901
+                -902L -> groupChat
+                else -> TdApi.Error(404, "Not found")
+            }
+        }
+        fakeRaw.registerHandler<TdApi.GetBasicGroup> { query ->
+            TdApi.BasicGroup().apply {
+                id = query.basicGroupId
+                memberCount = 5
+            }
+        }
+
+        val pendingUsers = mutableListOf<Pair<Long, FakeTdRawClient.PendingQuery>>()
+        fakeRaw.registerAsyncHandler<TdApi.GetUser> { query, pending ->
+            pendingUsers += query.userId to pending
+        }
+
+        val chatUpdates = mutableListOf<Long>()
+        val collectJob = backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) {
+            client.chatUpdates.toList(chatUpdates)
+        }
+
+        val chatsDeferred = async { client.getChats(limit = 50) }
+        runCurrent()
+        assertFalse(chatsDeferred.isCompleted)
+        pendingUsers.clear()
+
+        // Past the 1200ms inline hydration timeout, getChats must return immediately
+        advanceTimeBy(1250L)
+        runCurrent()
+        assertTrue(chatsDeferred.isCompleted)
+
+        val summaries = chatsDeferred.await()
+        assertEquals(2, summaries.size)
+        assertEquals(listOf(901L, -902L), summaries.map { it.chatId })
+        assertTrue(chatUpdates.isEmpty())
+
+        // Background hydration on externalScope resolves the uncached users and emits 1 notification
+        assertEquals(setOf(901L, 903L), pendingUsers.map { it.first }.toSet())
+        for ((uid, pending) in pendingUsers) {
+            pending.complete(tdUser(id = uid, firstName = "Hydrated$uid"))
+        }
+        advanceUntilIdle()
+
+        assertEquals(1, chatUpdates.size)
+        fakeRaw.clearSentQueries()
+        assertEquals("Hydrated901", client.getUser(901L)?.firstName)
+        assertEquals("Hydrated903", client.getUser(903L)?.firstName)
+        assertTrue(fakeRaw.queriesOfType<TdApi.GetUser>().isEmpty())
+
+        collectJob.cancel()
     }
 }

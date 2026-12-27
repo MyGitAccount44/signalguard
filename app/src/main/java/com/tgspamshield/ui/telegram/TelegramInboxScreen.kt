@@ -1,5 +1,6 @@
 package com.tgspamshield.ui.telegram
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.combinedClickable
@@ -29,6 +30,7 @@ import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Done
 import androidx.compose.material.icons.filled.Notifications
 import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material.icons.filled.Search
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -40,18 +42,21 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SmallFloatingActionButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
@@ -70,6 +75,7 @@ import com.tgspamshield.ui.common.ConversationAvatar
 import com.tgspamshield.ui.common.InboxMediaPreview
 import com.tgspamshield.ui.common.InboxSearchBar
 import com.tgspamshield.ui.common.formatRelativeTimestamp
+import kotlinx.coroutines.yield
 
 @Composable
 fun TelegramInboxRoute(
@@ -128,9 +134,24 @@ fun TelegramInboxContent(
     onCreateGroupChat: suspend (List<Long>, String) -> TelegramChatSummary = { _, _ -> error("Not configured") },
     modifier: Modifier = Modifier,
 ) {
+    var isSearchExpanded by remember { mutableStateOf(false) }
     var searchQuery by remember { mutableStateOf("") }
+    val searchFocusRequester = remember { FocusRequester() }
     var showDeleteConfirmDialog by remember { mutableStateOf(false) }
     var showNewChatDialog by remember { mutableStateOf(false) }
+
+    LaunchedEffect(isSearchExpanded) {
+        if (isSearchExpanded) {
+            yield()
+            runCatching { searchFocusRequester.requestFocus() }
+        }
+    }
+
+    BackHandler(enabled = isSearchExpanded) {
+        isSearchExpanded = false
+        searchQuery = ""
+    }
+
     val trimmedQuery = searchQuery.trim()
     val displayedChats = remember(uiState.filteredChats, trimmedQuery) {
         if (trimmedQuery.isEmpty()) {
@@ -211,14 +232,30 @@ fun TelegramInboxContent(
         },
         floatingActionButton = {
             if (!selectionActive) {
-                FloatingActionButton(
-                    onClick = { showNewChatDialog = true },
-                    modifier = Modifier.testTag("fab_new_telegram_chat"),
+                Column(
+                    horizontalAlignment = Alignment.End,
+                    verticalArrangement = Arrangement.spacedBy(12.dp),
                 ) {
-                    Icon(
-                        imageVector = Icons.Default.Add,
-                        contentDescription = "New Telegram chat",
-                    )
+                    if (!isSearchExpanded) {
+                        SmallFloatingActionButton(
+                            onClick = { isSearchExpanded = true },
+                            modifier = Modifier.testTag("fab_search_telegram"),
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.Search,
+                                contentDescription = "Search Telegram chats",
+                            )
+                        }
+                    }
+                    FloatingActionButton(
+                        onClick = { showNewChatDialog = true },
+                        modifier = Modifier.testTag("fab_new_telegram_chat"),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.Add,
+                            contentDescription = "New Telegram chat",
+                        )
+                    }
                 }
             }
         },
@@ -228,12 +265,19 @@ fun TelegramInboxContent(
                 .fillMaxSize()
                 .padding(innerPadding),
         ) {
-            InboxSearchBar(
-                query = searchQuery,
-                onQueryChange = { searchQuery = it },
-                placeholder = "Search Telegram chats",
-                modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp),
-            )
+            androidx.compose.animation.AnimatedVisibility(visible = isSearchExpanded) {
+                InboxSearchBar(
+                    query = searchQuery,
+                    onQueryChange = { searchQuery = it },
+                    placeholder = "Search Telegram chats",
+                    onClose = {
+                        isSearchExpanded = false
+                        searchQuery = ""
+                    },
+                    focusRequester = searchFocusRequester,
+                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp),
+                )
+            }
 
             Row(
                 modifier = Modifier

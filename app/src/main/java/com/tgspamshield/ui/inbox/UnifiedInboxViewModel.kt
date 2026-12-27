@@ -15,13 +15,13 @@ import com.tgspamshield.domain.repository.SettingsRepository
 import com.tgspamshield.domain.sms.SmsStore
 import com.tgspamshield.domain.sms.SmsThreadSummary
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.FlowPreview
 import kotlinx.coroutines.Job
-import kotlinx.coroutines.async
-import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
-import kotlinx.coroutines.flow.conflate
+import kotlinx.coroutines.flow.debounce
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 
@@ -62,7 +62,12 @@ class UnifiedInboxViewModel(
     )
     val uiState: StateFlow<UnifiedInboxUiState> = _uiState.asStateFlow()
 
-    private var refreshJob: Job? = null
+    private var telegramRefreshJob: Job? = null
+    private var smsRefreshJob: Job? = null
+    private var pendingTelegramRefresh: Boolean = false
+    private var pendingSmsRefresh: Boolean = false
+    private var lastTelegramError: Throwable? = null
+    private var lastSmsError: Throwable? = null
     private val inFlightAvatarFileIds = mutableSetOf<Int>()
     private val failedAvatarFileIds = mutableSetOf<Int>()
     private val inFlightThumbnailFileIds = mutableSetOf<Int>()
@@ -120,76 +125,114 @@ class UnifiedInboxViewModel(
         }
         refresh()
         viewModelScope.launch {
+            @OptIn(FlowPreview::class)
             telegramClient.chatUpdates
-                .conflate()
+                .debounce(CHAT_UPDATES_DEBOUNCE_MS)
                 .collect {
-                    refresh()
+                    refreshTelegram()
                 }
         }
     }
 
     fun refresh() {
-        refreshJob?.cancel()
+        refreshTelegram()
+        refreshSms()
+    }
+
+    fun refreshTelegram() {
+        if (telegramRefreshJob?.isActive == true) {
+            pendingTelegramRefresh = true
+            return
+        }
+        lastTelegramError = null
         _uiState.update { it.copy(isLoading = it.items.isEmpty(), errorMessage = null) }
-        refreshJob = viewModelScope.launch {
-            val (telegramResult, smsResult) = coroutineScope {
-                val telegramDeferred = async {
-                    try {
-                        Result.success(telegramClient.getChats(50))
-                    } catch (e: CancellationException) {
-                        throw e
-                    } catch (t: Throwable) {
-                        Result.failure(t)
-                    }
+        telegramRefreshJob = viewModelScope.launch {
+            do {
+                pendingTelegramRefresh = false
+                val result = try {
+                    Result.success(telegramClient.getChats(50))
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (t: Throwable) {
+                    Result.failure(t)
                 }
-                val smsDeferred = async {
-                    try {
-                        Result.success(smsStore.getThreads())
-                    } catch (e: CancellationException) {
-                        throw e
-                    } catch (t: Throwable) {
-                        Result.failure(t)
-                    }
+
+                if (result.isSuccess) {
+                    cachedTelegramChats = result.getOrThrow()
+                    lastTelegramError = null
+                    enqueueMissingAvatarDownloads(cachedTelegramChats)
+                    enqueueMissingThumbnailDownloads(cachedTelegramChats)
+                } else {
+                    lastTelegramError = result.exceptionOrNull()
                 }
-                telegramDeferred.await() to smsDeferred.await()
-            }
 
-            if (telegramResult.isSuccess) {
-                cachedTelegramChats = telegramResult.getOrThrow()
-                enqueueMissingAvatarDownloads(cachedTelegramChats)
-                enqueueMissingThumbnailDownloads(cachedTelegramChats)
-            }
-            if (smsResult.isSuccess) {
-                cachedSmsThreads = smsResult.getOrThrow()
-            }
+                emitMergedState(isLoading = false)
 
-            val telegramError = telegramResult.exceptionOrNull()
-            val smsError = smsResult.exceptionOrNull()
-            val bothFailed = telegramError != null && smsError != null
-
-            _uiState.update { current ->
-                val filter = current.selectedFilter
-                val filterIncludesTelegram =
-                    filter == InboxSourceFilter.ALL || filter == InboxSourceFilter.TELEGRAM
-                val errorMessage = when {
-                    bothFailed ->
-                        telegramError?.message ?: smsError?.message ?: "Failed to load messages."
-                    telegramError != null && filterIncludesTelegram ->
-                        telegramError.message ?: "Failed to load Telegram chats."
-                    else -> null
+                if (pendingTelegramRefresh) {
+                    delay(REFRESH_COALESCE_DELAY_MS)
                 }
-                current.copy(
-                    items = UnifiedInboxMerger.merge(
-                        telegramChats = cachedTelegramChats,
-                        smsThreads = cachedSmsThreads,
-                        filter = filter,
-                        mutedSmsThreadIds = currentMutedSmsThreadIds,
-                        onlineUserIds = currentOnlineUserIds,
-                    ),
-                    isLoading = false,
-                    errorMessage = errorMessage,
-                )
+            } while (pendingTelegramRefresh)
+        }
+    }
+
+    fun refreshSms() {
+        if (smsRefreshJob?.isActive == true) {
+            pendingSmsRefresh = true
+            return
+        }
+        lastSmsError = null
+        _uiState.update { it.copy(isLoading = it.items.isEmpty(), errorMessage = null) }
+        smsRefreshJob = viewModelScope.launch {
+            do {
+                pendingSmsRefresh = false
+                val result = try {
+                    Result.success(smsStore.getThreads())
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (t: Throwable) {
+                    Result.failure(t)
+                }
+
+                if (result.isSuccess) {
+                    cachedSmsThreads = result.getOrThrow()
+                    lastSmsError = null
+                } else {
+                    lastSmsError = result.exceptionOrNull()
+                }
+
+                emitMergedState(isLoading = false)
+
+                if (pendingSmsRefresh) {
+                    delay(REFRESH_COALESCE_DELAY_MS)
+                }
+            } while (pendingSmsRefresh)
+        }
+    }
+
+    private fun emitMergedState(isLoading: Boolean = false) {
+        _uiState.update { current ->
+            val filter = current.selectedFilter
+            val filterIncludesTelegram =
+                filter == InboxSourceFilter.ALL || filter == InboxSourceFilter.TELEGRAM
+            val bothFailed = lastTelegramError != null && lastSmsError != null
+            val errorMessage = when {
+                bothFailed ->
+                    lastTelegramError?.message ?: lastSmsError?.message ?: "Failed to load messages."
+                lastTelegramError != null && filterIncludesTelegram ->
+                    lastTelegramError?.message ?: "Failed to load Telegram chats."
+                else -> null
             }
+            current.copy(
+                items = UnifiedInboxMerger.merge(
+                    telegramChats = cachedTelegramChats,
+                    smsThreads = cachedSmsThreads,
+                    filter = filter,
+                    mutedSmsThreadIds = currentMutedSmsThreadIds,
+                    onlineUserIds = currentOnlineUserIds,
+                ),
+                isLoading = isLoading,
+                errorMessage = errorMessage,
+            )
         }
     }
 
@@ -376,10 +419,15 @@ class UnifiedInboxViewModel(
         telegramClient.createBasicGroupChat(userIds, title)
 
     fun dismissError() {
+        lastTelegramError = null
+        lastSmsError = null
         _uiState.update { it.copy(errorMessage = null) }
     }
 
     companion object {
+        private const val REFRESH_COALESCE_DELAY_MS = 350L
+        private const val CHAT_UPDATES_DEBOUNCE_MS = 350L
+
         fun factory(
             telegramClient: TelegramClient,
             smsStore: SmsStore,

@@ -1,5 +1,6 @@
 package com.tgspamshield.ui.inbox
 
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.ExperimentalFoundationApi
@@ -30,6 +31,7 @@ import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Notifications
 import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material.icons.filled.Search
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
@@ -45,6 +47,7 @@ import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SmallFloatingActionButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -52,6 +55,7 @@ import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -59,6 +63,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -89,6 +94,7 @@ import com.tgspamshield.ui.common.InboxSearchBar
 import com.tgspamshield.ui.common.formatRelativeTimestamp
 import com.tgspamshield.ui.telegram.NewTelegramChatDialog
 import com.tgspamshield.ui.telegram.NewTelegramChatMode
+import kotlinx.coroutines.yield
 
 @Composable
 fun UnifiedInboxRoute(
@@ -188,7 +194,9 @@ fun UnifiedInboxContent(
         )
     },
 ) {
+    var isSearchExpanded by remember { mutableStateOf(false) }
     var searchQuery by remember { mutableStateOf("") }
+    val searchFocusRequester = remember { FocusRequester() }
     val trimmedQuery = searchQuery.trim()
     val displayedItems = remember(uiState.items, trimmedQuery) {
         if (trimmedQuery.isEmpty()) {
@@ -201,6 +209,18 @@ fun UnifiedInboxContent(
                     (item.lastMessageSenderName?.contains(trimmedQuery, ignoreCase = true) == true)
             }
         }
+    }
+
+    LaunchedEffect(isSearchExpanded) {
+        if (isSearchExpanded) {
+            yield()
+            runCatching { searchFocusRequester.requestFocus() }
+        }
+    }
+
+    BackHandler(enabled = isSearchExpanded) {
+        isSearchExpanded = false
+        searchQuery = ""
     }
 
     var showDeleteConfirmDialog by remember { mutableStateOf(false) }
@@ -286,14 +306,30 @@ fun UnifiedInboxContent(
         },
         floatingActionButton = {
             if (!isSelectionMode) {
-                FloatingActionButton(
-                    onClick = { showComposePickerDialog = true },
-                    modifier = Modifier.testTag("fab_new_unified_message"),
+                Column(
+                    horizontalAlignment = Alignment.End,
+                    verticalArrangement = Arrangement.spacedBy(12.dp),
                 ) {
-                    Icon(
-                        imageVector = Icons.Default.Add,
-                        contentDescription = "New message",
-                    )
+                    if (!isSearchExpanded) {
+                        SmallFloatingActionButton(
+                            onClick = { isSearchExpanded = true },
+                            modifier = Modifier.testTag("fab_search_messages"),
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.Search,
+                                contentDescription = "Search messages",
+                            )
+                        }
+                    }
+                    FloatingActionButton(
+                        onClick = { showComposePickerDialog = true },
+                        modifier = Modifier.testTag("fab_new_unified_message"),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.Add,
+                            contentDescription = "New message",
+                        )
+                    }
                 }
             }
         },
@@ -303,12 +339,19 @@ fun UnifiedInboxContent(
                 .fillMaxSize()
                 .padding(innerPadding),
         ) {
-            InboxSearchBar(
-                query = searchQuery,
-                onQueryChange = { searchQuery = it },
-                placeholder = "Search messages",
-                modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp),
-            )
+            androidx.compose.animation.AnimatedVisibility(visible = isSearchExpanded) {
+                InboxSearchBar(
+                    query = searchQuery,
+                    onQueryChange = { searchQuery = it },
+                    placeholder = "Search messages",
+                    onClose = {
+                        isSearchExpanded = false
+                        searchQuery = ""
+                    },
+                    focusRequester = searchFocusRequester,
+                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp),
+                )
+            }
 
             Row(
                 modifier = Modifier

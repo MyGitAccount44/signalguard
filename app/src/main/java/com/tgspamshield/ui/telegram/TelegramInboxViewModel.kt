@@ -8,11 +8,13 @@ import com.tgspamshield.domain.messaging.TelegramChatKind
 import com.tgspamshield.domain.messaging.TelegramChatSummary
 import com.tgspamshield.domain.model.UserProfile
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.FlowPreview
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
-import kotlinx.coroutines.flow.conflate
+import kotlinx.coroutines.flow.debounce
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 
@@ -43,6 +45,7 @@ class TelegramInboxViewModel(
     val uiState: StateFlow<TelegramInboxUiState> = _uiState.asStateFlow()
 
     private var refreshJob: Job? = null
+    private var pendingRefresh: Boolean = false
     private val downloadingAvatarFileIds = mutableSetOf<Int>()
     private val failedAvatarFileIds = mutableSetOf<Int>()
     private val downloadingThumbnailFileIds = mutableSetOf<Int>()
@@ -53,8 +56,9 @@ class TelegramInboxViewModel(
         requestMissingThumbnails(_uiState.value.chats)
         refresh()
         viewModelScope.launch {
+            @OptIn(FlowPreview::class)
             telegramClient.chatUpdates
-                .conflate()
+                .debounce(CHAT_UPDATES_DEBOUNCE_MS)
                 .collect {
                     refresh()
                 }
@@ -99,7 +103,10 @@ class TelegramInboxViewModel(
     }
 
     fun refresh() {
-        refreshJob?.cancel()
+        if (refreshJob?.isActive == true) {
+            pendingRefresh = true
+            return
+        }
         val hasCachedChats = _uiState.value.chats.isNotEmpty()
         _uiState.update {
             it.copy(
@@ -108,30 +115,36 @@ class TelegramInboxViewModel(
             )
         }
         refreshJob = viewModelScope.launch {
-            try {
-                val chats = telegramClient.getChats(50).filterNot { it.isArchived }
-                val visibleIds = chats.mapTo(mutableSetOf()) { it.chatId }
-                _uiState.update { state ->
-                    state.copy(
-                        chats = chats,
-                        filteredChats = applyFilter(chats, state.selectedFilter),
-                        isLoading = false,
-                        errorMessage = null,
-                        selectedChatIds = state.selectedChatIds.intersect(visibleIds),
-                    )
+            do {
+                pendingRefresh = false
+                try {
+                    val chats = telegramClient.getChats(50).filterNot { it.isArchived }
+                    val visibleIds = chats.mapTo(mutableSetOf()) { it.chatId }
+                    _uiState.update { state ->
+                        state.copy(
+                            chats = chats,
+                            filteredChats = applyFilter(chats, state.selectedFilter),
+                            isLoading = false,
+                            errorMessage = null,
+                            selectedChatIds = state.selectedChatIds.intersect(visibleIds),
+                        )
+                    }
+                    requestMissingAvatars(chats)
+                    requestMissingThumbnails(chats)
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    _uiState.update {
+                        it.copy(
+                            isLoading = false,
+                            errorMessage = e.message ?: "Failed to load Telegram chats.",
+                        )
+                    }
                 }
-                requestMissingAvatars(chats)
-                requestMissingThumbnails(chats)
-            } catch (e: CancellationException) {
-                throw e
-            } catch (e: Exception) {
-                _uiState.update {
-                    it.copy(
-                        isLoading = false,
-                        errorMessage = e.message ?: "Failed to load Telegram chats.",
-                    )
+                if (pendingRefresh) {
+                    delay(REFRESH_COALESCE_DELAY_MS)
                 }
-            }
+            } while (pendingRefresh)
         }
     }
 
@@ -320,6 +333,9 @@ class TelegramInboxViewModel(
     }
 
     companion object {
+        private const val REFRESH_COALESCE_DELAY_MS = 350L
+        private const val CHAT_UPDATES_DEBOUNCE_MS = 350L
+
         fun factory(telegramClient: TelegramClient): ViewModelProvider.Factory =
             object : ViewModelProvider.Factory {
                 @Suppress("UNCHECKED_CAST")
