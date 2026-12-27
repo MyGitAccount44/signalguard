@@ -1,6 +1,11 @@
 package com.tgspamshield.data.telegram
 
+import com.tgspamshield.domain.messaging.TelegramCallbackAnswer
 import com.tgspamshield.domain.messaging.TelegramChatKind
+import com.tgspamshield.domain.messaging.TelegramInlineButtonType
+import com.tgspamshield.domain.messaging.TelegramInlineKeyboardButton
+import com.tgspamshield.domain.messaging.TelegramReplyKeyboard
+import java.util.Base64
 import org.drinkless.tdlib.TdApi
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -286,5 +291,127 @@ class TdLibMappersTest {
             "Hello",
             TdApi.MessageText(TdApi.FormattedText("Hello", null), null, null).extractReplySnippet(),
         )
+    }
+
+    @Test
+    fun extractInlineKeyboardMapsAllButtonTypes() {
+        val callbackBytes = byteArrayOf(1, 2, 3, 4)
+        val expectedBase64 = Base64.getEncoder().encodeToString(callbackBytes)
+        val markup = TdApi.ReplyMarkupInlineKeyboard(
+            arrayOf(
+                arrayOf(
+                    TdApi.InlineKeyboardButton(
+                        "Confirm",
+                        TdApi.InlineKeyboardButtonTypeCallback(callbackBytes),
+                    ),
+                    TdApi.InlineKeyboardButton(
+                        "Docs",
+                        TdApi.InlineKeyboardButtonTypeUrl("https://example.com"),
+                    ),
+                ),
+                arrayOf(
+                    TdApi.InlineKeyboardButton(
+                        "Copy Code",
+                        TdApi.InlineKeyboardButtonTypeCopyText("ABC123"),
+                    ),
+                    TdApi.InlineKeyboardButton(
+                        "Open App",
+                        TdApi.InlineKeyboardButtonTypeWebApp("https://app.example.com"),
+                    ),
+                ),
+                arrayOf(
+                    TdApi.InlineKeyboardButton(
+                        "Share Inline",
+                        TdApi.InlineKeyboardButtonTypeSwitchInline("search", TdApi.TargetChatCurrent()),
+                    ),
+                    TdApi.InlineKeyboardButton(
+                        "Buy",
+                        TdApi.InlineKeyboardButtonTypeBuy(),
+                    ),
+                ),
+            ),
+        )
+
+        val mapped = markup.extractInlineKeyboard()
+        assertEquals(3, mapped.size)
+        assertEquals(
+            listOf(
+                TelegramInlineKeyboardButton("Confirm", TelegramInlineButtonType.Callback(expectedBase64)),
+                TelegramInlineKeyboardButton("Docs", TelegramInlineButtonType.Url("https://example.com")),
+            ),
+            mapped[0],
+        )
+        assertEquals(
+            listOf(
+                TelegramInlineKeyboardButton("Copy Code", TelegramInlineButtonType.CopyText("ABC123")),
+                TelegramInlineKeyboardButton("Open App", TelegramInlineButtonType.WebApp("https://app.example.com")),
+            ),
+            mapped[1],
+        )
+        assertEquals(
+            listOf(
+                TelegramInlineKeyboardButton(
+                    "Share Inline",
+                    TelegramInlineButtonType.SwitchInline("search", inCurrentChat = true),
+                ),
+                TelegramInlineKeyboardButton("Buy", TelegramInlineButtonType.Unsupported),
+            ),
+            mapped[2],
+        )
+        assertTrue((null as TdApi.ReplyMarkup?).extractInlineKeyboard().isEmpty())
+    }
+
+    @Test
+    fun extractReplyKeyboardAndRemoveKeyboardMapCorrectly() {
+        val showMarkup = TdApi.ReplyMarkupShowKeyboard(
+            arrayOf(
+                arrayOf(
+                    TdApi.KeyboardButton("Option A", TdApi.KeyboardButtonTypeText()),
+                    TdApi.KeyboardButton("Option B", TdApi.KeyboardButtonTypeText()),
+                ),
+                arrayOf(
+                    TdApi.KeyboardButton("Cancel", TdApi.KeyboardButtonTypeText()),
+                ),
+            ),
+            false,
+            true,
+            true,
+            false,
+            "Choose an option",
+        )
+        assertEquals(
+            TelegramReplyKeyboard(
+                rows = listOf(listOf("Option A", "Option B"), listOf("Cancel")),
+                isOneTime = true,
+                placeholder = "Choose an option",
+            ),
+            showMarkup.extractReplyKeyboard(),
+        )
+        assertFalse(showMarkup.isRemoveReplyKeyboard())
+
+        val removeMarkup = TdApi.ReplyMarkupRemoveKeyboard(false)
+        assertNull(removeMarkup.extractReplyKeyboard())
+        assertTrue(removeMarkup.isRemoveReplyKeyboard())
+    }
+
+    @Test
+    fun callbackQueryAnswerAndBotChatSummaryMapCorrectly() {
+        val answer = TdApi.CallbackQueryAnswer("Saved!", true, "https://example.com/ok")
+        assertEquals(
+            TelegramCallbackAnswer(text = "Saved!", showAlert = true, url = "https://example.com/ok"),
+            answer.toTelegramCallbackAnswer(),
+        )
+
+        val botChat = TdApi.Chat().apply {
+            id = 777001L
+            title = "Helper Bot"
+            type = TdApi.ChatTypePrivate(777001L)
+        }
+        val summary = botChat.toTelegramChatSummary(
+            onlineUserIds = setOf(777001L),
+            isBot = true,
+        )
+        assertTrue(summary.isBot)
+        assertFalse(summary.isOnline)
     }
 }

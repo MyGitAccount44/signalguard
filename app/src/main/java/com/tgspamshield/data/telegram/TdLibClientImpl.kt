@@ -3,6 +3,7 @@ package com.tgspamshield.data.telegram
 import android.content.Context
 import android.os.Build
 import com.tgspamshield.BuildConfig
+import com.tgspamshield.domain.messaging.TelegramCallbackAnswer
 import com.tgspamshield.domain.messaging.TelegramChatKind
 import com.tgspamshield.domain.messaging.TelegramChatMessage
 import com.tgspamshield.domain.messaging.TelegramChatSummary
@@ -20,8 +21,10 @@ import com.tgspamshield.domain.model.PrivateMessageEvent
 import com.tgspamshield.domain.model.TelegramInlineResult
 import com.tgspamshield.domain.model.TelegramMentionSuggestion
 import com.tgspamshield.domain.model.UserProfile
+import com.tgspamshield.domain.model.UserType
 import com.tgspamshield.domain.repository.SettingsRepository
 import java.io.File
+import java.util.Base64
 import java.util.Locale
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicBoolean
@@ -73,6 +76,11 @@ class TdLibClientImpl(
         val seq: Long,
     )
 
+    private data class CachedEditedReplyMarkup(
+        val editDate: Int,
+        val replyMarkup: TdApi.ReplyMarkup?,
+    )
+
     private val userCache = ConcurrentHashMap<Long, UserProfile>()
     private val userAvatarCache = ConcurrentHashMap<Long, Pair<Int, String?>>()
     private val chatCache = ConcurrentHashMap<Long, TdApi.Chat>()
@@ -81,6 +89,7 @@ class TdLibClientImpl(
     private val latestReactionSeq = ConcurrentHashMap<Pair<Long, Long>, Long>()
     private val latestInteractionInfo = ConcurrentHashMap<Pair<Long, Long>, CachedInteractionInfo>()
     private val editedMessageDates = ConcurrentHashMap<Pair<Long, Long>, Int>()
+    private val editedReplyMarkups = ConcurrentHashMap<Pair<Long, Long>, CachedEditedReplyMarkup>()
     private val inFlightAvatarDownloads = ConcurrentHashMap<Int, Deferred<String?>>()
     private val downloadedFilePathCache = ConcurrentHashMap<Int, String>()
     private val inFlightInboxThumbnailDownloads = ConcurrentHashMap.newKeySet<Int>()
@@ -198,6 +207,7 @@ class TdLibClientImpl(
             latestReactionSeq.clear()
             latestInteractionInfo.clear()
             editedMessageDates.clear()
+            editedReplyMarkups.clear()
             inFlightAvatarDownloads.clear()
             downloadedFilePathCache.clear()
             inFlightInboxThumbnailDownloads.clear()
@@ -316,11 +326,16 @@ class TdLibClientImpl(
             }
             .mapNotNull { (it.lastMessage?.senderId as? TdApi.MessageSenderUser)?.userId }
             .filter { it > 0L && !userCache.containsKey(it) }
+        val missingPrivatePeerIds = validChats
+            .asSequence()
+            .mapNotNull { (it.type as? TdApi.ChatTypePrivate)?.userId }
+            .filter { it > 0L && !userCache.containsKey(it) }
+        val missingUserIds = (missingGroupSenderIds + missingPrivatePeerIds)
             .distinct()
             .toList()
-        if (missingGroupSenderIds.isNotEmpty()) {
+        if (missingUserIds.isNotEmpty()) {
             coroutineScope {
-                missingGroupSenderIds.map { uid ->
+                missingUserIds.map { uid ->
                     async {
                         try {
                             getUser(uid)
@@ -351,16 +366,18 @@ class TdLibClientImpl(
         val chat = getOrFetchChat(chatId) ?: return null
         val isGroup = chat.type is TdApi.ChatTypeBasicGroup ||
             (chat.type as? TdApi.ChatTypeSupergroup)?.isChannel == false
-        if (isGroup) {
-            val senderUserId = (chat.lastMessage?.senderId as? TdApi.MessageSenderUser)?.userId
-            if (senderUserId != null && senderUserId > 0L && !userCache.containsKey(senderUserId)) {
-                try {
-                    getUser(senderUserId)
-                } catch (e: CancellationException) {
-                    throw e
-                } catch (_: Throwable) {
-                    // best-effort sender resolution
-                }
+        val userIdToFetch = when {
+            isGroup -> (chat.lastMessage?.senderId as? TdApi.MessageSenderUser)?.userId
+            chat.type is TdApi.ChatTypePrivate -> (chat.type as TdApi.ChatTypePrivate).userId
+            else -> null
+        }
+        if (userIdToFetch != null && userIdToFetch > 0L && !userCache.containsKey(userIdToFetch)) {
+            try {
+                getUser(userIdToFetch)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Throwable) {
+                // best-effort user resolution
             }
         }
         return mapChatSummary(chat, _onlineUserIds.value)
@@ -1059,6 +1076,15 @@ class TdLibClientImpl(
     override suspend fun createPrivateChat(userId: Long): TelegramChatSummary {
         val chat = sendQuery<TdApi.Chat>(TdApi.CreatePrivateChat(userId, false))
         chatCache[chat.id] = chat
+        if (userId > 0L && !userCache.containsKey(userId)) {
+            try {
+                getUser(userId)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Throwable) {
+                // best-effort peer resolution
+            }
+        }
         _chatUpdates.tryEmit(chat.id)
         return mapChatSummary(chat, _onlineUserIds.value)
     }
@@ -1090,6 +1116,16 @@ class TdLibClientImpl(
             null
         } ?: return null
         chatCache[chat.id] = chat
+        val privatePeerId = (chat.type as? TdApi.ChatTypePrivate)?.userId
+        if (privatePeerId != null && privatePeerId > 0L && !userCache.containsKey(privatePeerId)) {
+            try {
+                getUser(privatePeerId)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Throwable) {
+                // best-effort peer resolution
+            }
+        }
         return mapChatSummary(chat, _onlineUserIds.value)
     }
 
@@ -1236,6 +1272,28 @@ class TdLibClientImpl(
         }
     }
 
+    override suspend fun answerCallbackQuery(
+        chatId: Long,
+        messageId: Long,
+        dataBase64: String,
+    ): Result<TelegramCallbackAnswer> {
+        return try {
+            val decoded = Base64.getDecoder().decode(dataBase64)
+            val answer = sendQuery<TdApi.CallbackQueryAnswer>(
+                TdApi.GetCallbackQueryAnswer(
+                    /* chatId = */ chatId,
+                    /* messageId = */ messageId,
+                    /* payload = */ TdApi.CallbackQueryPayloadData(decoded),
+                ),
+            )
+            Result.success(answer.toTelegramCallbackAnswer())
+        } catch (e: CancellationException) {
+            throw e
+        } catch (t: Throwable) {
+            Result.failure(t)
+        }
+    }
+
     override suspend fun blockSender(userId: Long) {
         sendUnitQuery(
             TdApi.SetMessageSenderBlockList(
@@ -1311,6 +1369,25 @@ class TdLibClientImpl(
                 if (cachedCurrentUser?.id == profile.id) {
                     cachedCurrentUser = profile
                 }
+                val userIsBot = profile.type == UserType.BOT
+                _cachedChats.update { list ->
+                    var changed = false
+                    val updated = list.map { summary ->
+                        if (summary.kind == TelegramChatKind.PRIVATE &&
+                            summary.peerUserId == profile.id &&
+                            summary.isBot != userIsBot
+                        ) {
+                            changed = true
+                            summary.copy(
+                                isBot = userIsBot,
+                                isOnline = if (userIsBot) false else summary.isOnline,
+                            )
+                        } else {
+                            summary
+                        }
+                    }
+                    if (changed) updated else list
+                }
             }
             is TdApi.UpdateUserStatus -> {
                 updateOnlineStatus(
@@ -1372,12 +1449,20 @@ class TdLibClientImpl(
                 handleUpdateNewMessage(update)
             }
             is TdApi.UpdateMessageEdited -> {
+                val key = update.chatId to update.messageId
                 if (update.editDate > 0) {
-                    editedMessageDates[update.chatId to update.messageId] = update.editDate
-                    chatCache[update.chatId]?.lastMessage?.let { lastMsg ->
-                        if (lastMsg.id == update.messageId) {
+                    editedMessageDates[key] = update.editDate
+                }
+                editedReplyMarkups[key] = CachedEditedReplyMarkup(
+                    editDate = update.editDate,
+                    replyMarkup = update.replyMarkup,
+                )
+                chatCache[update.chatId]?.lastMessage?.let { lastMsg ->
+                    if (lastMsg.id == update.messageId) {
+                        if (update.editDate > 0) {
                             lastMsg.editDate = update.editDate
                         }
+                        lastMsg.replyMarkup = update.replyMarkup
                     }
                 }
                 _chatUpdates.tryEmit(update.chatId)
@@ -1479,6 +1564,7 @@ class TdLibClientImpl(
                     latestReactionSeq.clear()
                     latestInteractionInfo.clear()
                     editedMessageDates.clear()
+                    editedReplyMarkups.clear()
                     inFlightAvatarDownloads.clear()
                     downloadedFilePathCache.clear()
                     inFlightInboxThumbnailDownloads.clear()
@@ -1788,18 +1874,20 @@ class TdLibClientImpl(
 
     private fun updateOnlineStatus(userId: Long, isOnline: Boolean) {
         if (userId <= 0L) return
+        val effectiveOnline = isOnline && userCache[userId]?.type != UserType.BOT
         _onlineUserIds.update { current ->
-            if (isOnline) current + userId else current - userId
+            if (effectiveOnline) current + userId else current - userId
         }
         _cachedChats.update { list ->
             var changed = false
             val updated = list.map { summary ->
+                val targetOnline = if (summary.isBot) false else effectiveOnline
                 if (summary.kind == TelegramChatKind.PRIVATE &&
                     summary.peerUserId == userId &&
-                    summary.isOnline != isOnline
+                    summary.isOnline != targetOnline
                 ) {
                     changed = true
-                    summary.copy(isOnline = isOnline)
+                    summary.copy(isOnline = targetOnline)
                 } else {
                     summary
                 }
@@ -2087,6 +2175,12 @@ class TdLibClientImpl(
         val media = content.extractMediaInfo()
         val isAnimatedEmoji = content is TdApi.MessageAnimatedEmoji
         val isLargeEmoji = isAnimatedEmoji && (media == null || media.kind == TelegramMediaKind.NONE)
+        val cachedMarkup = editedReplyMarkups[message.chatId to message.id]
+        val effectiveReplyMarkup = if (cachedMarkup != null && cachedMarkup.editDate >= message.editDate) {
+            cachedMarkup.replyMarkup
+        } else {
+            message.replyMarkup
+        }
 
         return TelegramChatMessage(
             id = message.id,
@@ -2117,6 +2211,9 @@ class TdLibClientImpl(
             isEdited = message.isEditedMessage() || (editedMessageDates[message.chatId to message.id] ?: 0) > 0,
             isAnimatedEmoji = isAnimatedEmoji,
             isLargeEmoji = isLargeEmoji,
+            inlineKeyboard = effectiveReplyMarkup.extractInlineKeyboard(),
+            replyKeyboard = effectiveReplyMarkup.extractReplyKeyboard(),
+            removesReplyKeyboard = effectiveReplyMarkup.isRemoveReplyKeyboard(),
         )
     }
 
@@ -2174,12 +2271,17 @@ class TdLibClientImpl(
     private suspend fun mapChatSummary(
         chat: TdApi.Chat,
         onlineIds: Set<Long>,
-    ): TelegramChatSummary = chat.toTelegramChatSummary(
-        onlineUserIds = onlineIds,
-        memberCount = fetchChatMemberCount(chat),
-        resolveSenderName = { msg -> resolveChatLastMessageSenderName(chat, msg) },
-        resolveDownloadedFilePath = { fileId -> downloadedFilePathCache[fileId] },
-    )
+    ): TelegramChatSummary {
+        val peerUserId = (chat.type as? TdApi.ChatTypePrivate)?.userId
+        val isBot = peerUserId != null && userCache[peerUserId]?.type == UserType.BOT
+        return chat.toTelegramChatSummary(
+            onlineUserIds = onlineIds,
+            memberCount = fetchChatMemberCount(chat),
+            isBot = isBot,
+            resolveSenderName = { msg -> resolveChatLastMessageSenderName(chat, msg) },
+            resolveDownloadedFilePath = { fileId -> downloadedFilePathCache[fileId] },
+        )
+    }
 
     private suspend fun fetchChatMemberCount(chat: TdApi.Chat): Int? = when (val chatType = chat.type) {
         is TdApi.ChatTypeBasicGroup -> {

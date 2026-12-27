@@ -4,6 +4,7 @@ import com.tgspamshield.data.telegram.AuthState
 import com.tgspamshield.data.telegram.ConnectionState
 import com.tgspamshield.data.telegram.TelegramClient
 import com.tgspamshield.data.telegram.normalizeTelegramReactionEmoji
+import com.tgspamshield.domain.messaging.TelegramCallbackAnswer
 import com.tgspamshield.domain.messaging.TelegramChatKind
 import com.tgspamshield.domain.messaging.TelegramChatMessage
 import com.tgspamshield.domain.messaging.TelegramChatSummary
@@ -18,6 +19,7 @@ import com.tgspamshield.domain.model.IncomingEvent
 import com.tgspamshield.domain.model.TelegramInlineResult
 import com.tgspamshield.domain.model.TelegramMentionSuggestion
 import com.tgspamshield.domain.model.UserProfile
+import com.tgspamshield.domain.model.UserType
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableSharedFlow
@@ -134,6 +136,12 @@ class FakeTelegramClient(
         val replyToMessageId: Long,
     )
 
+    data class CallbackQueryRecord(
+        val chatId: Long,
+        val messageId: Long,
+        val dataBase64: String,
+    )
+
     val mentionSuggestionsByChat: MutableMap<Long, List<TelegramMentionSuggestion>> = mutableMapOf()
     val defaultMentionSuggestions: MutableList<TelegramMentionSuggestion> = mutableListOf()
     val mentionSearchQueries: MutableList<Pair<Long, String>> = mutableListOf()
@@ -142,6 +150,11 @@ class FakeTelegramClient(
     val inlineBotQueries: MutableList<Triple<Long, String, String>> = mutableListOf()
     val sentInlineResults: MutableList<SentInlineResultRecord> = mutableListOf()
     var sendInlineQueryResultSuccess: Boolean = true
+    val callbackQueries: MutableList<CallbackQueryRecord> = mutableListOf()
+    var callbackQueryAnswer: TelegramCallbackAnswer = TelegramCallbackAnswer()
+    var callbackQueryHandler: (suspend (chatId: Long, messageId: Long, dataBase64: String) -> Result<TelegramCallbackAnswer>)? = null
+    var callbackQueryGate: CompletableDeferred<Unit>? = null
+    var failNextCallbackQuery: Throwable? = null
 
     val blockedUserIds: MutableList<Long> = mutableListOf()
     val unblockedUserIds: MutableList<Long> = mutableListOf()
@@ -321,8 +334,9 @@ class FakeTelegramClient(
         var changed = false
         for (i in chats.indices) {
             val chat = chats[i]
-            if (chat.kind == TelegramChatKind.PRIVATE && chat.peerUserId == userId && chat.isOnline != online) {
-                chats[i] = chat.copy(isOnline = online)
+            val targetOnline = online && !chat.isBot
+            if (chat.kind == TelegramChatKind.PRIVATE && chat.peerUserId == userId && chat.isOnline != targetOnline) {
+                chats[i] = chat.copy(isOnline = targetOnline)
                 changed = true
             }
         }
@@ -772,6 +786,7 @@ class FakeTelegramClient(
             title = title,
             kind = TelegramChatKind.PRIVATE,
             peerUserId = userId,
+            isBot = user?.type == UserType.BOT,
         )
         chats.add(created)
         syncCachedChats()
@@ -873,6 +888,24 @@ class FakeTelegramClient(
         )
         chatUpdatesFlow.tryEmit(chatId)
         return true
+    }
+
+    override suspend fun answerCallbackQuery(
+        chatId: Long,
+        messageId: Long,
+        dataBase64: String,
+    ): Result<TelegramCallbackAnswer> {
+        callbackQueryGate?.await()
+        record("answerCallbackQuery", messageId)
+        callbackQueries.add(CallbackQueryRecord(chatId, messageId, dataBase64))
+        failNextCallbackQuery?.let { error ->
+            failNextCallbackQuery = null
+            return Result.failure(error)
+        }
+        callbackQueryHandler?.let { handler ->
+            return handler(chatId, messageId, dataBase64)
+        }
+        return Result.success(callbackQueryAnswer)
     }
 
     override suspend fun blockSender(userId: Long) {

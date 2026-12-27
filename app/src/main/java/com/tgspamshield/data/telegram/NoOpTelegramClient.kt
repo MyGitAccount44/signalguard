@@ -1,5 +1,6 @@
 package com.tgspamshield.data.telegram
 
+import com.tgspamshield.domain.messaging.TelegramCallbackAnswer
 import com.tgspamshield.domain.messaging.TelegramChatKind
 import com.tgspamshield.domain.messaging.TelegramChatMessage
 import com.tgspamshield.domain.messaging.TelegramChatSummary
@@ -183,6 +184,12 @@ class NoOpTelegramClient : TelegramClient {
         resultId: String,
         replyToMessageId: Long,
     ): Boolean = false
+
+    override suspend fun answerCallbackQuery(
+        chatId: Long,
+        messageId: Long,
+        dataBase64: String,
+    ): Result<TelegramCallbackAnswer> = Result.success(TelegramCallbackAnswer())
 
     override suspend fun blockSender(userId: Long) {}
     override suspend fun unblockSender(userId: Long) {}

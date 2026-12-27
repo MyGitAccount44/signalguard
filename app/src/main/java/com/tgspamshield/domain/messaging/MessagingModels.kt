@@ -63,6 +63,33 @@ data class TelegramChatSummary(
     val lastMessageThumbnailFileId: Int? = null,
     val lastMessageIsMedia: Boolean = false,
     val memberCount: Int? = null,
+    val isBot: Boolean = false,
+)
+
+sealed interface TelegramInlineButtonType {
+    data class Callback(val dataBase64: String) : TelegramInlineButtonType
+    data class Url(val url: String) : TelegramInlineButtonType
+    data class CopyText(val text: String) : TelegramInlineButtonType
+    data class WebApp(val url: String) : TelegramInlineButtonType
+    data class SwitchInline(val query: String, val inCurrentChat: Boolean = false) : TelegramInlineButtonType
+    data object Unsupported : TelegramInlineButtonType
+}
+
+data class TelegramInlineKeyboardButton(
+    val text: String,
+    val type: TelegramInlineButtonType,
+)
+
+data class TelegramReplyKeyboard(
+    val rows: List<List<String>>,
+    val isOneTime: Boolean = false,
+    val placeholder: String? = null,
+)
+
+data class TelegramCallbackAnswer(
+    val text: String = "",
+    val showAlert: Boolean = false,
+    val url: String = "",
 )
 
 data class TelegramChatMessage(
@@ -87,6 +114,9 @@ data class TelegramChatMessage(
     val isEdited: Boolean = false,
     val isAnimatedEmoji: Boolean = false,
     val isLargeEmoji: Boolean = false,
+    val inlineKeyboard: List<List<TelegramInlineKeyboardButton>> = emptyList(),
+    val replyKeyboard: TelegramReplyKeyboard? = null,
+    val removesReplyKeyboard: Boolean = false,
 )
 
 fun TelegramChatMessage.isEditableByUser(allowReply: Boolean): Boolean =
