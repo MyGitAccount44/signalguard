@@ -1,6 +1,9 @@
 package com.tgspamshield.ui.inbox
 
 import android.graphics.Bitmap
+import androidx.activity.OnBackPressedDispatcher
+import androidx.activity.compose.BackHandler
+import androidx.activity.compose.LocalOnBackPressedDispatcherOwner
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertHeightIsEqualTo
 import androidx.compose.ui.test.assertIsDisplayed
@@ -264,8 +267,12 @@ class UnifiedInboxScreenTest {
             smsStore = fakeSmsStore,
         )
 
+        var backDispatcher: OnBackPressedDispatcher? = null
+        var outerBackCalls = 0
         composeRule.setContent {
+            backDispatcher = LocalOnBackPressedDispatcherOwner.current?.onBackPressedDispatcher
             TgSpamShieldTheme {
+                BackHandler(enabled = true) { outerBackCalls += 1 }
                 UnifiedInboxRoute(
                     viewModel = viewModel,
                     onOpenTelegramChat = { _, _, _, _ -> },
@@ -273,6 +280,16 @@ class UnifiedInboxScreenTest {
                 )
             }
         }
+
+        // Search bar is hidden by default; Search FAB is visible
+        assertEquals(0, composeRule.onAllNodesWithTag("inbox_search_field").fetchSemanticsNodes().size)
+        composeRule.onNodeWithTag("fab_search_messages").assertIsDisplayed()
+
+        // Tap Search FAB -> search bar appears and Search FAB hides
+        composeRule.onNodeWithTag("fab_search_messages").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("inbox_search_field").assertIsDisplayed()
+        assertEquals(0, composeRule.onAllNodesWithTag("fab_search_messages").fetchSemanticsNodes().size)
 
         // Matches Telegram item by title
         composeRule.onNodeWithTag("inbox_search_field").performTextInput("alice")
@@ -292,8 +309,25 @@ class UnifiedInboxScreenTest {
         assertEquals(0, composeRule.onAllNodesWithTag("unified_row_sms:55").fetchSemanticsNodes().size)
         composeRule.onNodeWithText("No conversations match \"unmatched\"").assertIsDisplayed()
 
-        // Clearing search restores both Telegram and SMS rows
-        composeRule.onNodeWithTag("btn_clear_inbox_search").performClick()
+        // Tapping close collapses search bar, clears query, restores full list, and shows Search FAB
+        composeRule.onNodeWithTag("btn_close_inbox_search").performClick()
+        composeRule.waitForIdle()
+        assertEquals(0, composeRule.onAllNodesWithTag("inbox_search_field").fetchSemanticsNodes().size)
+        composeRule.onNodeWithTag("fab_search_messages").assertIsDisplayed()
+        composeRule.onNodeWithTag("unified_row_tg:701").assertIsDisplayed()
+        composeRule.onNodeWithTag("unified_row_sms:55").assertIsDisplayed()
+
+        // Re-open search, filter, then press Back -> collapses search without leaving screen
+        composeRule.onNodeWithTag("fab_search_messages").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("inbox_search_field").performTextInput("alice")
+        assertEquals(0, composeRule.onAllNodesWithTag("unified_row_sms:55").fetchSemanticsNodes().size)
+
+        composeRule.runOnIdle { backDispatcher!!.onBackPressed() }
+        composeRule.waitForIdle()
+        assertEquals(0, outerBackCalls)
+        assertEquals(0, composeRule.onAllNodesWithTag("inbox_search_field").fetchSemanticsNodes().size)
+        composeRule.onNodeWithTag("fab_search_messages").assertIsDisplayed()
         composeRule.onNodeWithTag("unified_row_tg:701").assertIsDisplayed()
         composeRule.onNodeWithTag("unified_row_sms:55").assertIsDisplayed()
     }
@@ -397,13 +431,15 @@ class UnifiedInboxScreenTest {
             }
         }
 
-        // Long-press SMS only -> Archive button hidden
+        // Long-press SMS only -> Archive button hidden, FABs hidden
         composeRule.onNodeWithTag("unified_row_sms:55").performTouchInput { longClick() }
         composeRule.onNodeWithTag("inbox_multiselect_bar").assertIsDisplayed()
         composeRule.onNodeWithText("1 Selected").assertIsDisplayed()
         composeRule.onNodeWithTag("btn_multiselect_mute").assertIsDisplayed()
         composeRule.onNodeWithTag("btn_multiselect_delete").assertIsDisplayed()
         assertEquals(0, composeRule.onAllNodesWithTag("btn_multiselect_archive").fetchSemanticsNodes().size)
+        assertEquals(0, composeRule.onAllNodesWithTag("fab_search_messages").fetchSemanticsNodes().size)
+        assertEquals(0, composeRule.onAllNodesWithTag("fab_new_unified_message").fetchSemanticsNodes().size)
 
         // Tap Telegram row while in selection mode -> "2 Selected" and Archive button appears
         composeRule.onNodeWithTag("unified_row_tg:701").performClick()

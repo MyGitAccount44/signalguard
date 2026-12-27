@@ -368,14 +368,28 @@ class SmsScreensTest {
         )
         val viewModel = SmsInboxViewModel(smsStore = fakeStore)
 
+        var backDispatcher: OnBackPressedDispatcher? = null
+        var outerBackCalls = 0
         composeRule.setContent {
+            backDispatcher = LocalOnBackPressedDispatcherOwner.current?.onBackPressedDispatcher
             TgSpamShieldTheme {
+                BackHandler(enabled = true) { outerBackCalls += 1 }
                 SmsInboxRoute(
                     viewModel = viewModel,
                     onOpenThread = { _, _ -> },
                 )
             }
         }
+
+        // Hidden by default; Search FAB visible
+        assertEquals(0, composeRule.onAllNodesWithTag("inbox_search_field").fetchSemanticsNodes().size)
+        composeRule.onNodeWithTag("fab_search_sms").assertIsDisplayed()
+
+        // Tap Search FAB -> expands search and hides Search FAB
+        composeRule.onNodeWithTag("fab_search_sms").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("inbox_search_field").assertIsDisplayed()
+        assertEquals(0, composeRule.onAllNodesWithTag("fab_search_sms").fetchSemanticsNodes().size)
 
         // Filter by displayName
         composeRule.onNodeWithTag("inbox_search_field").performTextInput("alex")
@@ -401,8 +415,25 @@ class SmsScreensTest {
         assertEquals(0, composeRule.onAllNodesWithTag("sms_thread_row_11").fetchSemanticsNodes().size)
         composeRule.onNodeWithText("No conversations match \"nomatch\"").assertIsDisplayed()
 
-        // Clear restores all rows
-        composeRule.onNodeWithTag("btn_clear_inbox_search").performClick()
+        // Close button collapses search and restores all rows + FAB
+        composeRule.onNodeWithTag("btn_close_inbox_search").performClick()
+        composeRule.waitForIdle()
+        assertEquals(0, composeRule.onAllNodesWithTag("inbox_search_field").fetchSemanticsNodes().size)
+        composeRule.onNodeWithTag("fab_search_sms").assertIsDisplayed()
+        composeRule.onNodeWithTag("sms_thread_row_10").assertIsDisplayed()
+        composeRule.onNodeWithTag("sms_thread_row_11").assertIsDisplayed()
+
+        // BackHandler collapses search and clears query without leaving screen
+        composeRule.onNodeWithTag("fab_search_sms").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("inbox_search_field").performTextInput("alex")
+        assertEquals(0, composeRule.onAllNodesWithTag("sms_thread_row_11").fetchSemanticsNodes().size)
+
+        composeRule.runOnIdle { backDispatcher!!.onBackPressed() }
+        composeRule.waitForIdle()
+        assertEquals(0, outerBackCalls)
+        assertEquals(0, composeRule.onAllNodesWithTag("inbox_search_field").fetchSemanticsNodes().size)
+        composeRule.onNodeWithTag("fab_search_sms").assertIsDisplayed()
         composeRule.onNodeWithTag("sms_thread_row_10").assertIsDisplayed()
         composeRule.onNodeWithTag("sms_thread_row_11").assertIsDisplayed()
     }
@@ -543,12 +574,14 @@ class SmsScreensTest {
             }
         }
 
-        // Long-press row -> multi-select bar appears with Mute & Delete
+        // Long-press row -> multi-select bar appears with Mute & Delete, FABs hidden
         composeRule.onNodeWithTag("sms_thread_row_10").performTouchInput { longClick() }
         composeRule.onNodeWithTag("inbox_multiselect_bar").assertIsDisplayed()
         composeRule.onNodeWithText("1 Selected").assertIsDisplayed()
         composeRule.onNodeWithTag("btn_multiselect_mute").assertIsDisplayed()
         composeRule.onNodeWithTag("btn_multiselect_delete").assertIsDisplayed()
+        assertEquals(0, composeRule.onAllNodesWithTag("fab_search_sms").fetchSemanticsNodes().size)
+        assertEquals(0, composeRule.onAllNodesWithTag("fab_new_sms").fetchSemanticsNodes().size)
 
         // Mute thread
         composeRule.onNodeWithTag("btn_multiselect_mute").performClick()
