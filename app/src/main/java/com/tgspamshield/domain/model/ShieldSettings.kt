@@ -27,5 +27,8 @@ data class ShieldSettings(
     val messageCornerRadiusDp: Int = DEFAULT_MESSAGE_CORNER_DP,
     val chatBackgroundPattern: ChatBackgroundPattern = ChatBackgroundPattern.NONE,
     val gradientBubblesEnabled: Boolean = false,
+    val autoCheckUpdatesEnabled: Boolean = true,
+    val lastUpdateCheckEpochMs: Long = 0L,
+    val skippedUpdateVersion: String = "",
 )
 

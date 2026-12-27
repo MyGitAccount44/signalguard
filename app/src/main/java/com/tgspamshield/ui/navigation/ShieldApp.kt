@@ -79,6 +79,8 @@ import com.tgspamshield.ui.telegram.TelegramChatRoute
 import com.tgspamshield.ui.telegram.TelegramChatViewModel
 import com.tgspamshield.ui.telegram.TelegramInboxRoute
 import com.tgspamshield.ui.telegram.TelegramInboxViewModel
+import com.tgspamshield.ui.update.AppUpdateViewModel
+import com.tgspamshield.ui.update.UpdateDialog
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
 
@@ -184,6 +186,33 @@ fun ShieldApp(
         container.telegramClient.initialize()
     }
 
+    val appUpdateViewModel: AppUpdateViewModel = viewModel(
+        key = "app_update_vm",
+        factory = AppUpdateViewModel.factory(
+            updateRepository = container.updateRepository,
+            apkInstaller = container.apkInstaller,
+            settingsRepository = container.settingsRepository,
+        ),
+    )
+    val updateUiState by appUpdateViewModel.uiState.collectAsStateWithLifecycle()
+
+    LaunchedEffect(appUpdateViewModel) {
+        appUpdateViewModel.checkForUpdates(manual = false)
+    }
+
+    val rootLifecycleOwner = LocalLifecycleOwner.current
+    DisposableEffect(rootLifecycleOwner, updateUiState.needsInstallPermission, appUpdateViewModel) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME && updateUiState.needsInstallPermission) {
+                appUpdateViewModel.retryInstallAfterPermission()
+            }
+        }
+        rootLifecycleOwner.lifecycle.addObserver(observer)
+        onDispose {
+            rootLifecycleOwner.lifecycle.removeObserver(observer)
+        }
+    }
+
     val authState by container.telegramClient.authState.collectAsStateWithLifecycle()
     val settings by container.settingsRepository.settings.collectAsStateWithLifecycle()
 
@@ -225,9 +254,26 @@ fun ShieldApp(
                 onConsumeTelegramDeepLink = onConsumeTelegramDeepLink,
                 pendingSharePayload = pendingSharePayload,
                 onConsumeSharePayload = onConsumeSharePayload,
+                updateCheckInProgress = updateUiState.isChecking,
+                updateCheckStatusMessage = updateUiState.checkStatusMessage,
+                onCheckForUpdates = { appUpdateViewModel.checkForUpdates(manual = true) },
                 modifier = modifier,
             )
         }
+    }
+
+    val availableRelease = updateUiState.availableRelease
+    if (updateUiState.showDialog && availableRelease != null) {
+        UpdateDialog(
+            release = availableRelease,
+            downloadState = updateUiState.downloadState,
+            needsInstallPermission = updateUiState.needsInstallPermission,
+            onUpdateNow = appUpdateViewModel::startDownloadAndInstall,
+            onLater = appUpdateViewModel::dismissUpdateDialog,
+            onSkip = appUpdateViewModel::skipVersion,
+            onOpenInstallPermissionSettings = appUpdateViewModel::openInstallPermissionSettings,
+            onRetryInstallAfterPermission = appUpdateViewModel::retryInstallAfterPermission,
+        )
     }
 }
 
@@ -242,6 +288,9 @@ private fun MainShell(
     onConsumeTelegramDeepLink: () -> Unit,
     pendingSharePayload: PendingSharePayload?,
     onConsumeSharePayload: () -> Unit,
+    updateCheckInProgress: Boolean,
+    updateCheckStatusMessage: String?,
+    onCheckForUpdates: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val initialStartTab = remember(shellGeneration) {
@@ -727,6 +776,9 @@ private fun MainShell(
                             launchSingleTop = true
                         }
                     },
+                    updateCheckInProgress = updateCheckInProgress,
+                    updateCheckStatusMessage = updateCheckStatusMessage,
+                    onCheckForUpdates = onCheckForUpdates,
                 )
             }
 

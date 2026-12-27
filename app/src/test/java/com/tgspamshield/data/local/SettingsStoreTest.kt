@@ -555,4 +555,40 @@ class SettingsStoreTest {
         assertFalse(reopened3.gradientBubblesEnabled)
         assertEquals(AppColorTheme.CYBER_PULSE, reopened3.colorTheme)
     }
+
+    @Test
+    fun updateSettingsPersistRoundTrip() = runTest {
+        val prefsFile = newTempPrefsFile()
+        val scope1 = CoroutineScope(
+            backgroundScope.coroutineContext + SupervisorJob(backgroundScope.coroutineContext.job),
+        )
+        val dataStore1 = PreferenceDataStoreFactory.create(scope = scope1) { prefsFile }
+        val store1 = SettingsStore(dataStore = dataStore1, scope = scope1)
+
+        val defaults = store1.getSettings()
+        assertTrue(defaults.autoCheckUpdatesEnabled)
+        assertEquals(0L, defaults.lastUpdateCheckEpochMs)
+        assertEquals("", defaults.skippedUpdateVersion)
+
+        store1.setAutoCheckUpdatesEnabled(false)
+        store1.setLastUpdateCheckEpochMs(1_750_000_000_000L)
+        store1.setSkippedUpdateVersion("1.8.0")
+
+        val updated1 = store1.getSettings()
+        assertFalse(updated1.autoCheckUpdatesEnabled)
+        assertEquals(1_750_000_000_000L, updated1.lastUpdateCheckEpochMs)
+        assertEquals("1.8.0", updated1.skippedUpdateVersion)
+
+        scope1.coroutineContext.job.cancelAndJoin()
+
+        val scope2 = CoroutineScope(
+            backgroundScope.coroutineContext + SupervisorJob(backgroundScope.coroutineContext.job),
+        )
+        val dataStore2 = PreferenceDataStoreFactory.create(scope = scope2) { prefsFile }
+        val store2 = SettingsStore(dataStore = dataStore2, scope = scope2)
+        val reopened = store2.getSettings()
+        assertFalse(reopened.autoCheckUpdatesEnabled)
+        assertEquals(1_750_000_000_000L, reopened.lastUpdateCheckEpochMs)
+        assertEquals("1.8.0", reopened.skippedUpdateVersion)
+    }
 }
