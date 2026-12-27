@@ -19,7 +19,8 @@ object UnifiedInboxMerger {
             if (includeTelegram) {
                 for (chat in telegramChats) {
                     if (chat.isArchived && !includeArchivedTelegram) continue
-                    val isOnline = chat.kind == TelegramChatKind.PRIVATE &&
+                    val isOnline = !chat.isBot &&
+                        chat.kind == TelegramChatKind.PRIVATE &&
                         (chat.isOnline || (chat.peerUserId != null && chat.peerUserId in onlineUserIds))
                     add(
                         UnifiedConversation(

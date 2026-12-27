@@ -8,10 +8,13 @@ import com.tgspamshield.data.telegram.normalizeTelegramReactionEmoji
 import com.tgspamshield.domain.messaging.TelegramChatKind
 import com.tgspamshield.domain.messaging.TelegramChatMessage
 import com.tgspamshield.domain.messaging.TelegramChatSummary
+import com.tgspamshield.domain.messaging.TelegramInlineButtonType
+import com.tgspamshield.domain.messaging.TelegramInlineKeyboardButton
 import com.tgspamshield.domain.messaging.TelegramMediaInfo
 import com.tgspamshield.domain.messaging.TelegramMediaKind
 import com.tgspamshield.domain.messaging.TelegramMessageReactor
 import com.tgspamshield.domain.messaging.TelegramReactionCount
+import com.tgspamshield.domain.messaging.TelegramReplyKeyboard
 import com.tgspamshield.domain.messaging.TelegramReplyPreview
 import com.tgspamshield.domain.messaging.extractReplyThumbnail
 import com.tgspamshield.domain.messaging.formatGroupMemberCount
@@ -19,6 +22,7 @@ import com.tgspamshield.domain.messaging.toReplyPreview
 import com.tgspamshield.domain.model.TelegramInlineResult
 import com.tgspamshield.domain.model.TelegramMentionQuery
 import com.tgspamshield.domain.model.TelegramMentionSuggestion
+import com.tgspamshield.domain.model.UserType
 import com.tgspamshield.domain.model.applyMentionSuggestion
 import com.tgspamshield.domain.model.parseTelegramAtQuery
 import com.tgspamshield.domain.notifier.AllowedMessageNotifier
@@ -30,13 +34,21 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.conflate
 import kotlinx.coroutines.flow.filter
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+
+sealed interface TelegramChatEffect {
+    data class OpenUrl(val url: String) : TelegramChatEffect
+    data class CopyToClipboard(val text: String) : TelegramChatEffect
+}
 
 data class TelegramChatUiState(
     val chatId: Long,
@@ -84,6 +96,11 @@ data class TelegramChatUiState(
     val reactors: List<TelegramMessageReactor> = emptyList(),
     val isLoadingReactors: Boolean = false,
     val scrollToBottomNonce: Int = 0,
+    val isBot: Boolean = false,
+    val loadingInlineButtonKey: String? = null,
+    val callbackAlertText: String? = null,
+    val activeReplyKeyboard: TelegramReplyKeyboard? = null,
+    val isReplyKeyboardVisible: Boolean = false,
 )
 
 class TelegramChatViewModel(
@@ -105,6 +122,7 @@ class TelegramChatViewModel(
     private val initialResolvedKind: TelegramChatKind = initialCachedSummary?.kind ?: kind
     private val initialResolvedPeerUserId: Long? = peerUserId ?: initialCachedSummary?.peerUserId
     private val initialResolvedMemberCount: Int? = initialCachedSummary?.memberCount
+    private val initialResolvedIsBot: Boolean = initialCachedSummary?.isBot == true
 
     private val _uiState = MutableStateFlow(
         TelegramChatUiState(
@@ -117,9 +135,15 @@ class TelegramChatViewModel(
             defaultReactionEmoji = settingsRepository?.settings?.value?.defaultReactionEmoji
                 ?.ifBlank { "❤️" } ?: "❤️",
             chatAvatarLocalPath = initialCachedSummary?.avatarLocalPath?.takeIf { it.isNotBlank() },
-            chatSubtitle = defaultSubtitleForKind(initialResolvedKind, initialResolvedMemberCount),
+            chatSubtitle = defaultSubtitleForKind(
+                kind = initialResolvedKind,
+                memberCount = initialResolvedMemberCount,
+                isBot = initialResolvedIsBot,
+            ),
             memberCount = initialResolvedMemberCount,
-            isPeerOnline = initialResolvedKind == TelegramChatKind.PRIVATE &&
+            isBot = initialResolvedIsBot,
+            isPeerOnline = !initialResolvedIsBot &&
+                initialResolvedKind == TelegramChatKind.PRIVATE &&
                 initialResolvedPeerUserId != null &&
                 (
                     initialResolvedPeerUserId in telegramClient.onlineUserIds.value ||
@@ -128,6 +152,9 @@ class TelegramChatViewModel(
         ),
     )
     val uiState: StateFlow<TelegramChatUiState> = _uiState.asStateFlow()
+
+    private val _effects = MutableSharedFlow<TelegramChatEffect>(extraBufferCapacity = 32)
+    val effects: SharedFlow<TelegramChatEffect> = _effects.asSharedFlow()
 
     private var refreshJob: Job? = null
     private var loadOlderJob: Job? = null
@@ -142,6 +169,7 @@ class TelegramChatViewModel(
     private val failedDownloadFileIds = mutableSetOf<Int>()
     private var reactionUpdateSeq: Long = 0L
     private val liveReactionsByMessageId = mutableMapOf<Long, Pair<Long, List<TelegramReactionCount>>>()
+    private var lastReplyKeyboardMessageId: Long? = null
 
     init {
         if (chatId != 0L) {
@@ -213,7 +241,8 @@ class TelegramChatViewModel(
         viewModelScope.launch {
             telegramClient.onlineUserIds.collect { onlineIds ->
                 _uiState.update { state ->
-                    val isOnline = state.kind == TelegramChatKind.PRIVATE &&
+                    val isOnline = !state.isBot &&
+                        state.kind == TelegramChatKind.PRIVATE &&
                         state.peerUserId != null &&
                         state.peerUserId in onlineIds
                     if (state.isPeerOnline != isOnline) {
@@ -264,6 +293,31 @@ class TelegramChatViewModel(
                 }
                 if (summary != null) {
                     applyChatSummary(summary)
+                } else {
+                    val currentState = _uiState.value
+                    val fallbackPeerId = currentState.peerUserId?.takeIf { it > 0L }
+                    if (currentState.kind == TelegramChatKind.PRIVATE && !currentState.isBot && fallbackPeerId != null) {
+                        val peerProfile = try {
+                            telegramClient.getUser(fallbackPeerId)
+                        } catch (e: CancellationException) {
+                            throw e
+                        } catch (_: Exception) {
+                            null
+                        }
+                        if (peerProfile?.type == UserType.BOT) {
+                            _uiState.update { state ->
+                                state.copy(
+                                    isBot = true,
+                                    isPeerOnline = false,
+                                    chatSubtitle = defaultSubtitleForKind(
+                                        kind = state.kind,
+                                        memberCount = state.memberCount,
+                                        isBot = true,
+                                    ),
+                                )
+                            }
+                        }
+                    }
                 }
                 val seqBeforeLoad = reactionUpdateSeq
                 val loaded = telegramClient.getChatMessages(chatId, 50)
@@ -310,10 +364,19 @@ class TelegramChatViewModel(
                     val updatedActionMenu = state.actionMenuMessage?.let { actionMsg ->
                         merged.firstOrNull { it.id == actionMsg.id } ?: actionMsg
                     }
+                    val (derivedReplyKeyboard, derivedReplyKeyboardMsgId) = deriveActiveReplyKeyboard(merged)
+                    val nextReplyKeyboardVisible = when {
+                        derivedReplyKeyboard == null -> false
+                        derivedReplyKeyboardMsgId != lastReplyKeyboardMessageId -> true
+                        else -> state.isReplyKeyboardVisible
+                    }
+                    lastReplyKeyboardMessageId = derivedReplyKeyboardMsgId
                     state.copy(
                         messages = merged,
                         actionMenuMessage = updatedActionMenu,
                         lastReadOutboxMessageId = readOutboxId,
+                        activeReplyKeyboard = derivedReplyKeyboard,
+                        isReplyKeyboardVisible = nextReplyKeyboardVisible,
                         isLoading = false,
                         errorMessage = null,
                     )
@@ -713,7 +776,9 @@ class TelegramChatViewModel(
                 ?: fileId?.let { state.downloadedPaths[it] }?.takeIf { it.isNotBlank() }
                 ?: state.chatAvatarLocalPath
             val resolvedPeerUserId = state.peerUserId ?: summary.peerUserId
-            val isPeerOnline = summary.kind == TelegramChatKind.PRIVATE &&
+            val isBot = summary.isBot || state.isBot
+            val isPeerOnline = !isBot &&
+                summary.kind == TelegramChatKind.PRIVATE &&
                 resolvedPeerUserId != null &&
                 (resolvedPeerUserId in telegramClient.onlineUserIds.value || summary.isOnline)
             val resolvedMemberCount = summary.memberCount ?: state.memberCount
@@ -722,8 +787,9 @@ class TelegramChatViewModel(
                 kind = summary.kind,
                 peerUserId = resolvedPeerUserId,
                 chatAvatarLocalPath = resolvedAvatar,
-                chatSubtitle = defaultSubtitleForKind(summary.kind, resolvedMemberCount),
+                chatSubtitle = defaultSubtitleForKind(summary.kind, resolvedMemberCount, isBot),
                 memberCount = resolvedMemberCount,
+                isBot = isBot,
                 isPeerOnline = isPeerOnline,
             )
         }
@@ -1522,6 +1588,168 @@ class TelegramChatViewModel(
         }
     }
 
+    fun onInlineButtonClick(
+        messageId: Long,
+        rowIndex: Int,
+        colIndex: Int,
+        button: TelegramInlineKeyboardButton,
+    ) {
+        when (val type = button.type) {
+            is TelegramInlineButtonType.Callback -> {
+                val key = "$messageId:$rowIndex:$colIndex"
+                if (_uiState.value.loadingInlineButtonKey == key) return
+                _uiState.update { it.copy(loadingInlineButtonKey = key) }
+                viewModelScope.launch {
+                    try {
+                        val result = telegramClient.answerCallbackQuery(
+                            chatId = chatId,
+                            messageId = messageId,
+                            dataBase64 = type.dataBase64,
+                        )
+                        result.onSuccess { answer ->
+                            _uiState.update { state ->
+                                val nextLoading = if (state.loadingInlineButtonKey == key) {
+                                    null
+                                } else {
+                                    state.loadingInlineButtonKey
+                                }
+                                when {
+                                    answer.showAlert && answer.text.isNotBlank() -> state.copy(
+                                        loadingInlineButtonKey = nextLoading,
+                                        callbackAlertText = answer.text,
+                                    )
+                                    answer.text.isNotBlank() -> state.copy(
+                                        loadingInlineButtonKey = nextLoading,
+                                        statusMessage = answer.text,
+                                    )
+                                    else -> state.copy(loadingInlineButtonKey = nextLoading)
+                                }
+                            }
+                            if (answer.url.isNotBlank()) {
+                                _effects.emit(TelegramChatEffect.OpenUrl(answer.url))
+                            }
+                        }.onFailure { error ->
+                            _uiState.update { state ->
+                                val nextLoading = if (state.loadingInlineButtonKey == key) {
+                                    null
+                                } else {
+                                    state.loadingInlineButtonKey
+                                }
+                                state.copy(
+                                    loadingInlineButtonKey = nextLoading,
+                                    statusMessage = error.message?.takeIf { it.isNotBlank() } ?: "Action failed.",
+                                )
+                            }
+                        }
+                    } catch (e: CancellationException) {
+                        _uiState.update { state ->
+                            if (state.loadingInlineButtonKey == key) {
+                                state.copy(loadingInlineButtonKey = null)
+                            } else {
+                                state
+                            }
+                        }
+                        throw e
+                    }
+                }
+            }
+            is TelegramInlineButtonType.Url -> {
+                if (type.url.isNotBlank()) {
+                    viewModelScope.launch {
+                        _effects.emit(TelegramChatEffect.OpenUrl(type.url))
+                    }
+                }
+            }
+            is TelegramInlineButtonType.WebApp -> {
+                if (type.url.isNotBlank()) {
+                    viewModelScope.launch {
+                        _effects.emit(TelegramChatEffect.OpenUrl(type.url))
+                    }
+                }
+            }
+            is TelegramInlineButtonType.CopyText -> {
+                viewModelScope.launch {
+                    _effects.emit(TelegramChatEffect.CopyToClipboard(type.text))
+                }
+                _uiState.update { it.copy(statusMessage = "Copied to clipboard") }
+            }
+            is TelegramInlineButtonType.SwitchInline -> {
+                if (_uiState.value.editingMessage != null) {
+                    _uiState.update { it.copy(editingMessage = null) }
+                }
+                onDraftChange(type.query)
+            }
+            TelegramInlineButtonType.Unsupported -> {
+                _uiState.update { it.copy(statusMessage = "This button is not supported yet.") }
+            }
+        }
+    }
+
+    fun dismissCallbackAlert() {
+        _uiState.update { it.copy(callbackAlertText = null) }
+    }
+
+    fun toggleReplyKeyboard() {
+        _uiState.update { state ->
+            if (state.activeReplyKeyboard == null) {
+                state.copy(isReplyKeyboardVisible = false)
+            } else {
+                state.copy(isReplyKeyboardVisible = !state.isReplyKeyboardVisible)
+            }
+        }
+    }
+
+    fun onReplyKeyboardButtonClick(text: String) {
+        val trimmed = text.trim()
+        if (trimmed.isEmpty()) return
+        val current = _uiState.value
+        if (current.kind == TelegramChatKind.CHANNEL || current.isSending) return
+        val hideAfterSend = current.activeReplyKeyboard?.isOneTime == true
+        val replyToId = current.replyingTo?.id
+        _uiState.update {
+            it.copy(
+                isSending = true,
+                errorMessage = null,
+                isReplyKeyboardVisible = if (hideAfterSend) false else it.isReplyKeyboardVisible,
+            )
+        }
+        viewModelScope.launch {
+            try {
+                val sentMessage = telegramClient.sendTextMessage(
+                    chatId = chatId,
+                    text = trimmed,
+                    replyToMessageId = replyToId,
+                )
+                val normalizedSent = sentMessage.copy(
+                    isOutgoing = true,
+                    canBeEdited = sentMessage.canBeEdited || !sentMessage.isPending,
+                )
+                _uiState.update { state ->
+                    val updatedMessages = (state.messages.filterNot { it.id == normalizedSent.id } + normalizedSent)
+                        .sortedWith(compareBy<TelegramChatMessage> { it.timestampEpochMs }.thenBy { it.id })
+                        .resolveMissingReplyPreviews(state.downloadedPaths)
+                    state.copy(
+                        messages = updatedMessages,
+                        replyingTo = null,
+                        isSending = false,
+                        errorMessage = null,
+                        scrollToBottomNonce = state.scrollToBottomNonce + 1,
+                    )
+                }
+                refresh()
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                _uiState.update {
+                    it.copy(
+                        isSending = false,
+                        errorMessage = e.message ?: "Failed to send message.",
+                    )
+                }
+            }
+        }
+    }
+
     fun dismissError() {
         _uiState.update { it.copy(errorMessage = null) }
     }
@@ -1585,10 +1813,23 @@ class TelegramChatViewModel(
 private fun defaultSubtitleForKind(
     kind: TelegramChatKind,
     memberCount: Int? = null,
+    isBot: Boolean = false,
 ): String = when (kind) {
-    TelegramChatKind.PRIVATE -> "Direct Message"
+    TelegramChatKind.PRIVATE -> if (isBot) "bot" else "Direct Message"
     TelegramChatKind.BASIC_GROUP, TelegramChatKind.SUPERGROUP -> formatGroupMemberCount(memberCount)
     TelegramChatKind.CHANNEL -> "Channel"
+}
+
+private fun deriveActiveReplyKeyboard(
+    messages: List<TelegramChatMessage>,
+): Pair<TelegramReplyKeyboard?, Long?> {
+    for (i in messages.indices.reversed()) {
+        val msg = messages[i]
+        if (msg.isOutgoing) continue
+        if (msg.removesReplyKeyboard) return null to null
+        if (msg.replyKeyboard != null) return msg.replyKeyboard to msg.id
+    }
+    return null to null
 }
 
 private fun List<TelegramChatMessage>.resolveMissingReplyPreviews(
