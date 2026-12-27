@@ -72,6 +72,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.draw.rotate
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
@@ -424,18 +426,44 @@ fun InboxSearchBar(
     onQueryChange: (String) -> Unit,
     placeholder: String,
     modifier: Modifier = Modifier,
+    onClose: (() -> Unit)? = null,
+    focusRequester: FocusRequester? = null,
 ) {
+    val fieldModifier = if (focusRequester != null) {
+        modifier
+            .fillMaxWidth()
+            .focusRequester(focusRequester)
+            .testTag("inbox_search_field")
+    } else {
+        modifier
+            .fillMaxWidth()
+            .testTag("inbox_search_field")
+    }
     OutlinedTextField(
         value = query,
         onValueChange = onQueryChange,
         placeholder = { Text(placeholder) },
         singleLine = true,
         shape = RoundedCornerShape(24.dp),
-        leadingIcon = {
-            Icon(
-                imageVector = Icons.Default.Search,
-                contentDescription = null,
-            )
+        leadingIcon = if (onClose != null) {
+            {
+                IconButton(
+                    onClick = onClose,
+                    modifier = Modifier.testTag("btn_close_inbox_search"),
+                ) {
+                    Icon(
+                        imageVector = Icons.AutoMirrored.Filled.ArrowBack,
+                        contentDescription = "Close search",
+                    )
+                }
+            }
+        } else {
+            {
+                Icon(
+                    imageVector = Icons.Default.Search,
+                    contentDescription = null,
+                )
+            }
         },
         trailingIcon = if (query.isNotEmpty()) {
             {
@@ -457,9 +485,7 @@ fun InboxSearchBar(
             unfocusedContainerColor = MaterialTheme.colorScheme.surfaceContainerLow,
             unfocusedBorderColor = MaterialTheme.colorScheme.outlineVariant,
         ),
-        modifier = modifier
-            .fillMaxWidth()
-            .testTag("inbox_search_field"),
+        modifier = fieldModifier,
     )
 }
 

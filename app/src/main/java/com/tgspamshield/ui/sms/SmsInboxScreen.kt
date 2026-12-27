@@ -3,6 +3,7 @@ package com.tgspamshield.ui.sms
 import android.Manifest
 import android.content.Context
 import android.content.pm.PackageManager
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.ExperimentalFoundationApi
@@ -31,6 +32,7 @@ import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Notifications
 import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material.icons.filled.Search
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
@@ -45,6 +47,7 @@ import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SmallFloatingActionButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -52,12 +55,14 @@ import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -81,6 +86,7 @@ import com.tgspamshield.sms.DefaultSmsRoleHelper
 import com.tgspamshield.ui.common.ConversationAvatar
 import com.tgspamshield.ui.common.InboxSearchBar
 import com.tgspamshield.ui.common.formatRelativeTimestamp
+import kotlinx.coroutines.yield
 
 private val SMS_PERMISSIONS = arrayOf(
     Manifest.permission.READ_SMS,
@@ -177,7 +183,9 @@ fun SmsInboxContent(
     onToggleMuteSelected: () -> Unit = {},
     onDeleteSelected: () -> Unit = {},
 ) {
+    var isSearchExpanded by remember { mutableStateOf(false) }
     var searchQuery by remember { mutableStateOf("") }
+    val searchFocusRequester = remember { FocusRequester() }
     val trimmedQuery = searchQuery.trim()
     val displayedThreads = remember(uiState.threads, trimmedQuery) {
         if (trimmedQuery.isEmpty()) {
@@ -189,6 +197,18 @@ fun SmsInboxContent(
                     thread.snippet.contains(trimmedQuery, ignoreCase = true)
             }
         }
+    }
+
+    LaunchedEffect(isSearchExpanded) {
+        if (isSearchExpanded) {
+            yield()
+            runCatching { searchFocusRequester.requestFocus() }
+        }
+    }
+
+    BackHandler(enabled = isSearchExpanded) {
+        isSearchExpanded = false
+        searchQuery = ""
     }
 
     var showNewMessageDialog by remember { mutableStateOf(false) }
@@ -258,17 +278,33 @@ fun SmsInboxContent(
         },
         floatingActionButton = {
             if (!isSelectionMode) {
-                FloatingActionButton(
-                    onClick = {
-                        newMessageAddress = ""
-                        showNewMessageDialog = true
-                    },
-                    modifier = Modifier.testTag("fab_new_sms"),
+                Column(
+                    horizontalAlignment = Alignment.End,
+                    verticalArrangement = Arrangement.spacedBy(12.dp),
                 ) {
-                    Icon(
-                        imageVector = Icons.Default.Add,
-                        contentDescription = "New message",
-                    )
+                    if (!isSearchExpanded) {
+                        SmallFloatingActionButton(
+                            onClick = { isSearchExpanded = true },
+                            modifier = Modifier.testTag("fab_search_sms"),
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.Search,
+                                contentDescription = "Search SMS conversations",
+                            )
+                        }
+                    }
+                    FloatingActionButton(
+                        onClick = {
+                            newMessageAddress = ""
+                            showNewMessageDialog = true
+                        },
+                        modifier = Modifier.testTag("fab_new_sms"),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.Add,
+                            contentDescription = "New message",
+                        )
+                    }
                 }
             }
         },
@@ -278,12 +314,19 @@ fun SmsInboxContent(
                 .fillMaxSize()
                 .padding(innerPadding),
         ) {
-            InboxSearchBar(
-                query = searchQuery,
-                onQueryChange = { searchQuery = it },
-                placeholder = "Search SMS conversations",
-                modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp),
-            )
+            androidx.compose.animation.AnimatedVisibility(visible = isSearchExpanded) {
+                InboxSearchBar(
+                    query = searchQuery,
+                    onQueryChange = { searchQuery = it },
+                    placeholder = "Search SMS conversations",
+                    onClose = {
+                        isSearchExpanded = false
+                        searchQuery = ""
+                    },
+                    focusRequester = searchFocusRequester,
+                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp),
+                )
+            }
 
             if (!isDefaultSmsApp) {
                 SmsPromptBanner(

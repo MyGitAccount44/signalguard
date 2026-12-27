@@ -1,6 +1,9 @@
 package com.tgspamshield.ui.telegram
 
 import android.graphics.Bitmap
+import androidx.activity.OnBackPressedDispatcher
+import androidx.activity.compose.BackHandler
+import androidx.activity.compose.LocalOnBackPressedDispatcherOwner
 import androidx.compose.ui.test.assertHeightIsEqualTo
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsEnabled
@@ -251,14 +254,28 @@ class TelegramInboxScreenTest {
         }
         val viewModel = TelegramInboxViewModel(telegramClient = fakeClient)
 
+        var backDispatcher: OnBackPressedDispatcher? = null
+        var outerBackCalls = 0
         composeRule.setContent {
+            backDispatcher = LocalOnBackPressedDispatcherOwner.current?.onBackPressedDispatcher
             TgSpamShieldTheme {
+                BackHandler(enabled = true) { outerBackCalls += 1 }
                 TelegramInboxRoute(
                     viewModel = viewModel,
                     onOpenChat = {},
                 )
             }
         }
+
+        // Hidden by default; search FAB visible
+        assertEquals(0, composeRule.onAllNodesWithTag("inbox_search_field").fetchSemanticsNodes().size)
+        composeRule.onNodeWithTag("fab_search_telegram").assertIsDisplayed()
+
+        // Expand search
+        composeRule.onNodeWithTag("fab_search_telegram").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("inbox_search_field").assertIsDisplayed()
+        assertEquals(0, composeRule.onAllNodesWithTag("fab_search_telegram").fetchSemanticsNodes().size)
 
         // Case-insensitive match on title
         composeRule.onNodeWithTag("inbox_search_field").performTextInput("ALICE")
@@ -282,8 +299,25 @@ class TelegramInboxScreenTest {
         assertEquals(0, composeRule.onAllNodesWithTag("tg_chat_row_-201").fetchSemanticsNodes().size)
         composeRule.onNodeWithText("No conversations match \"zzz\"").assertIsDisplayed()
 
-        // Clear button restores all rows from empty search state
-        composeRule.onNodeWithTag("btn_clear_inbox_search").performClick()
+        // Close button collapses search and restores full list + FAB
+        composeRule.onNodeWithTag("btn_close_inbox_search").performClick()
+        composeRule.waitForIdle()
+        assertEquals(0, composeRule.onAllNodesWithTag("inbox_search_field").fetchSemanticsNodes().size)
+        composeRule.onNodeWithTag("fab_search_telegram").assertIsDisplayed()
+        composeRule.onNodeWithTag("tg_chat_row_101").assertIsDisplayed()
+        composeRule.onNodeWithTag("tg_chat_row_-201").assertIsDisplayed()
+
+        // BackHandler collapses search and clears query without leaving screen
+        composeRule.onNodeWithTag("fab_search_telegram").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("inbox_search_field").performTextInput("ALICE")
+        assertEquals(0, composeRule.onAllNodesWithTag("tg_chat_row_-201").fetchSemanticsNodes().size)
+
+        composeRule.runOnIdle { backDispatcher!!.onBackPressed() }
+        composeRule.waitForIdle()
+        assertEquals(0, outerBackCalls)
+        assertEquals(0, composeRule.onAllNodesWithTag("inbox_search_field").fetchSemanticsNodes().size)
+        composeRule.onNodeWithTag("fab_search_telegram").assertIsDisplayed()
         composeRule.onNodeWithTag("tg_chat_row_101").assertIsDisplayed()
         composeRule.onNodeWithTag("tg_chat_row_-201").assertIsDisplayed()
     }
@@ -372,13 +406,15 @@ class TelegramInboxScreenTest {
             }
         }
 
-        // Long press 101 -> enters multi-select mode
+        // Long press 101 -> enters multi-select mode and hides FABs
         composeRule.onNodeWithTag("tg_chat_row_101").performTouchInput { longClick() }
         composeRule.onNodeWithTag("inbox_multiselect_bar").assertIsDisplayed()
         composeRule.onNodeWithText("1 Selected").assertIsDisplayed()
         composeRule.onNodeWithTag("btn_multiselect_mute").assertIsDisplayed()
         composeRule.onNodeWithTag("btn_multiselect_archive").assertIsDisplayed()
         composeRule.onNodeWithTag("btn_multiselect_delete").assertIsDisplayed()
+        assertEquals(0, composeRule.onAllNodesWithTag("fab_search_telegram").fetchSemanticsNodes().size)
+        assertEquals(0, composeRule.onAllNodesWithTag("fab_new_telegram_chat").fetchSemanticsNodes().size)
 
         // Mute 101
         composeRule.onNodeWithTag("btn_multiselect_mute").performClick()

@@ -48,6 +48,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withTimeoutOrNull
 import org.drinkless.tdlib.TdApi
 
 class TdLibClientImpl(
@@ -334,18 +335,47 @@ class TdLibClientImpl(
             .distinct()
             .toList()
         if (missingUserIds.isNotEmpty()) {
-            coroutineScope {
-                missingUserIds.map { uid ->
-                    async {
-                        try {
-                            getUser(uid)
-                        } catch (e: CancellationException) {
-                            throw e
-                        } catch (_: Throwable) {
-                            null
+            val completedInTime = withTimeoutOrNull(1200L) {
+                coroutineScope {
+                    missingUserIds.map { uid ->
+                        async {
+                            try {
+                                getUser(uid)
+                            } catch (e: CancellationException) {
+                                throw e
+                            } catch (_: Throwable) {
+                                null
+                            }
+                        }
+                    }.awaitAll()
+                }
+                true
+            } ?: false
+            if (!completedInTime) {
+                val stillMissing = missingUserIds.filter { !userCache.containsKey(it) }
+                if (stillMissing.isNotEmpty()) {
+                    externalScope.launch {
+                        val hydratedAny = AtomicBoolean(false)
+                        coroutineScope {
+                            stillMissing.map { uid ->
+                                async {
+                                    try {
+                                        if (getUser(uid) != null) {
+                                            hydratedAny.set(true)
+                                        }
+                                    } catch (e: CancellationException) {
+                                        throw e
+                                    } catch (_: Throwable) {
+                                        // Best-effort background user hydration
+                                    }
+                                }
+                            }.awaitAll()
+                        }
+                        if (hydratedAny.get()) {
+                            validChats.firstOrNull()?.id?.let { _chatUpdates.tryEmit(it) }
                         }
                     }
-                }.awaitAll()
+                }
             }
         }
         val onlineIds = _onlineUserIds.value
