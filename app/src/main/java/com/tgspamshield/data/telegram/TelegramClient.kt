@@ -52,6 +52,12 @@ interface TelegramClient {
         caption: String = "",
         replyToMessageId: Long? = null,
     ): TelegramChatMessage
+    suspend fun sendPhotoAlbum(
+        chatId: Long,
+        filePaths: List<String>,
+        caption: String = "",
+        replyToMessageId: Long? = null,
+    ): Result<Unit>
     suspend fun sendDocument(
         chatId: Long,
         filePath: String,

@@ -93,6 +93,17 @@ class NoOpTelegramClient : TelegramClient {
             replyToMessageId = replyToMessageId,
         )
 
+    override suspend fun sendPhotoAlbum(
+        chatId: Long,
+        filePaths: List<String>,
+        caption: String,
+        replyToMessageId: Long?,
+    ): Result<Unit> = if (filePaths.isEmpty()) {
+        Result.failure(IllegalArgumentException("No photos provided"))
+    } else {
+        Result.success(Unit)
+    }
+
     override suspend fun sendDocument(
         chatId: Long,
         filePath: String,

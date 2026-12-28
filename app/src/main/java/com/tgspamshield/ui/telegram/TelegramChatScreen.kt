@@ -164,8 +164,10 @@ import com.tgspamshield.ui.common.senderAccentColor
 import com.tgspamshield.ui.theme.LocalChatAppearance
 import com.tgspamshield.ui.theme.effectiveIncomingGradient
 import com.tgspamshield.ui.theme.effectiveOutgoingGradient
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import java.io.File
 import java.time.Instant
 import java.time.ZoneId
@@ -189,11 +191,16 @@ fun TelegramChatRoute(
     val uriHandler = LocalUriHandler.current
     val scope = rememberCoroutineScope()
     val photoPickerLauncher = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.PickVisualMedia(),
-    ) { uri ->
-        if (uri != null) {
+        contract = ActivityResultContracts.PickMultipleVisualMedia(maxItems = 10),
+    ) { uris ->
+        if (uris.isNotEmpty()) {
             scope.launch {
-                stageUriToCacheFile(context, uri)?.let(viewModel::attachPhoto)
+                val paths = withContext(Dispatchers.IO) {
+                    uris.mapNotNull { uri -> stageUriToCacheFile(context, uri) }
+                }
+                if (paths.isNotEmpty()) {
+                    viewModel.sendPhotoMessages(paths)
+                }
             }
         }
     }

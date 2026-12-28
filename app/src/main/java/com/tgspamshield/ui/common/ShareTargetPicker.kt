@@ -95,7 +95,8 @@ fun ShareTargetPickerDialog(
 ) {
     var searchQuery by remember(payload) { mutableStateOf("") }
     val trimmedQuery = searchQuery.trim()
-    val isDocumentShare = !payload.mediaFilePath.isNullOrBlank() && !isImageMimeType(payload.mimeType)
+    val allMediaItems = payload.allMediaItems
+    val isDocumentShare = allMediaItems.any { !isImageMimeType(it.mimeType) }
 
     val filteredTargets = remember(telegramTargets, smsTargets, trimmedQuery, isDocumentShare) {
         val matchingTelegram = if (trimmedQuery.isEmpty()) {
@@ -269,12 +270,17 @@ private fun SharePayloadPreviewCard(
     payload: PendingSharePayload,
     modifier: Modifier = Modifier,
 ) {
+    val allMediaItems = payload.allMediaItems
     val mediaPath = payload.mediaFilePath?.takeIf { it.isNotBlank() }
     val shareText = payload.text?.takeIf { it.isNotBlank() }
-    val isDocument = mediaPath != null && !isImageMimeType(payload.mimeType)
-    val isGif = mediaPath != null && !isDocument && (
-        payload.mimeType?.contains("gif", ignoreCase = true) == true ||
-            mediaPath.endsWith(".gif", ignoreCase = true)
+    val isMultiItem = allMediaItems.size > 1
+    val previewPath = if (isMultiItem) allMediaItems.first().filePath else mediaPath
+    val previewMime = if (isMultiItem) allMediaItems.first().mimeType else payload.mimeType
+    val allImages = allMediaItems.all { isImageMimeType(it.mimeType) }
+    val isDocument = previewPath != null && !isImageMimeType(previewMime)
+    val isGif = previewPath != null && !isDocument && (
+        previewMime?.contains("gif", ignoreCase = true) == true ||
+            previewPath.endsWith(".gif", ignoreCase = true)
         )
 
     Surface(
@@ -289,7 +295,7 @@ private fun SharePayloadPreviewCard(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(12.dp),
         ) {
-            if (mediaPath != null) {
+            if (previewPath != null) {
                 if (isDocument) {
                     Box(
                         modifier = Modifier
@@ -308,7 +314,7 @@ private fun SharePayloadPreviewCard(
                     }
                 } else if (isGif) {
                     AnimatedGifImage(
-                        source = mediaPath,
+                        source = previewPath,
                         contentDescription = "Shared GIF",
                         contentScale = ContentScale.Crop,
                         modifier = Modifier
@@ -317,15 +323,15 @@ private fun SharePayloadPreviewCard(
                             .testTag("share_preview_thumbnail"),
                     )
                 } else {
-                    var previewBitmap by remember(mediaPath) {
+                    var previewBitmap by remember(previewPath) {
                         mutableStateOf<ImageBitmap?>(
-                            LocalBitmapCache.getCached(mediaPath, 256),
+                            LocalBitmapCache.getCached(previewPath, 256),
                         )
                     }
-                    LaunchedEffect(mediaPath) {
+                    LaunchedEffect(previewPath) {
                         if (previewBitmap == null) {
                             previewBitmap = LocalBitmapCache.loadDownsampledBitmap(
-                                path = mediaPath,
+                                path = previewPath,
                                 maxDimensionPx = 256,
                             )
                         }
@@ -363,7 +369,36 @@ private fun SharePayloadPreviewCard(
                 modifier = Modifier.weight(1f),
                 verticalArrangement = Arrangement.spacedBy(2.dp),
             ) {
-                if (mediaPath != null) {
+                if (isMultiItem) {
+                    val countLabel = if (allImages) {
+                        "${allMediaItems.size} photos"
+                    } else {
+                        "${allMediaItems.size} files"
+                    }
+                    Text(
+                        text = countLabel,
+                        style = MaterialTheme.typography.labelLarge,
+                        fontWeight = FontWeight.SemiBold,
+                        color = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.testTag("share_preview_multi_count"),
+                    )
+                    if (shareText != null) {
+                        Text(
+                            text = shareText,
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurface,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                    if (!allImages) {
+                        Text(
+                            text = "Files & APKs can be shared to Telegram chats",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                } else if (mediaPath != null) {
                     if (isDocument) {
                         val displayFileName = payload.fileName?.takeIf { it.isNotBlank() }
                             ?: File(mediaPath).name.ifBlank { "Document" }

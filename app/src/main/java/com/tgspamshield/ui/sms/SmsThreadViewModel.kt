@@ -5,6 +5,7 @@ import android.net.Uri
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
+import com.tgspamshield.SharedMediaItem
 import com.tgspamshield.domain.repository.SettingsRepository
 import com.tgspamshield.domain.sms.IncomingSmsNotifier
 import com.tgspamshield.domain.sms.SmsMessageRecord
@@ -18,6 +19,7 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
+import java.util.concurrent.atomic.AtomicInteger
 
 data class SmsThreadUiState(
     val threadId: Long = 0L,
@@ -112,37 +114,11 @@ class SmsThreadViewModel(
     ) {
         val appContext = context.applicationContext
         viewModelScope.launch {
-            val staged = withContext(Dispatchers.IO) {
-                runCatching {
-                    val resolvedMime = appContext.contentResolver.getType(uri)
-                        ?.takeIf { it.isNotBlank() && it != "image/*" }
-                        ?: fallbackMimeType?.takeIf { it.isNotBlank() && it != "image/*" }
-                        ?: "image/jpeg"
-                    val ext = when {
-                        resolvedMime.contains("gif", ignoreCase = true) -> "gif"
-                        resolvedMime.contains("png", ignoreCase = true) -> "png"
-                        resolvedMime.contains("webp", ignoreCase = true) -> "webp"
-                        else -> "jpg"
-                    }
-                    val targetFile = File(
-                        appContext.cacheDir,
-                        "mms_staged_${System.currentTimeMillis()}.$ext",
-                    )
-                    val inputStream = appContext.contentResolver.openInputStream(uri)
-                        ?: return@runCatching null
-                    inputStream.use { input ->
-                        targetFile.outputStream().use { output ->
-                            input.copyTo(output)
-                        }
-                    }
-                    if (targetFile.exists() && targetFile.length() > 0L) {
-                        targetFile.absolutePath to resolvedMime
-                    } else {
-                        targetFile.delete()
-                        null
-                    }
-                }.getOrNull()
-            }
+            val staged = stageUriToMmsCacheFile(
+                context = appContext,
+                uri = uri,
+                fallbackMimeType = fallbackMimeType,
+            )
             if (staged != null) {
                 stageMedia(path = staged.first, mimeType = staged.second)
             } else {
@@ -192,6 +168,27 @@ class SmsThreadViewModel(
                 errorMessage = null,
             )
         }
+    }
+
+    fun applySharedMultipleMedia(
+        items: List<SharedMediaItem>,
+        caption: String? = null,
+        shareNonce: Long = 0L,
+    ) {
+        if (shareNonce > 0L && shareNonce == appliedShareNonce) return
+        val mediaPairs = items
+            .filter { it.filePath.isNotBlank() }
+            .map { item ->
+                item.filePath to (item.mimeType?.trim()?.takeIf { it.isNotEmpty() } ?: "image/jpeg")
+            }
+        if (mediaPairs.isEmpty()) return
+        if (shareNonce > 0L) {
+            appliedShareNonce = shareNonce
+        }
+        sendMultipleMediaMessages(
+            mediaItems = mediaPairs,
+            caption = caption?.trim().orEmpty(),
+        )
     }
 
     fun clearStagedMedia() {
@@ -383,6 +380,122 @@ class SmsThreadViewModel(
                     it.copy(
                         isSending = false,
                         errorMessage = t.message ?: "Failed to send SMS.",
+                    )
+                }
+            }
+        }
+    }
+
+    fun sendMultipleMediaMessages(
+        mediaItems: List<Pair<String, String>>,
+        caption: String = "",
+        hasSendPermission: Boolean = true,
+    ) {
+        val cleanItems = mediaItems.mapNotNull { (path, mime) ->
+            val cleanPath = path.trim()
+            if (cleanPath.isEmpty()) {
+                null
+            } else {
+                cleanPath to mime.trim().ifEmpty { "image/jpeg" }
+            }
+        }
+        if (cleanItems.isEmpty()) return
+
+        val current = _uiState.value
+        if (current.isSending) return
+        val address = current.address.trim()
+        if (address.isBlank()) return
+
+        if (!hasSendPermission) {
+            _uiState.update {
+                it.copy(errorMessage = "Grant SEND_SMS permission to send messages.")
+            }
+            return
+        }
+
+        val effectiveCaption = caption.ifBlank { current.draft }.trim()
+        _uiState.update { it.copy(isSending = true, errorMessage = null) }
+        viewModelScope.launch {
+            try {
+                var successCount = 0
+                var failureCount = 0
+                var lastError: String? = null
+                cleanItems.forEachIndexed { index, (path, mime) ->
+                    val itemCaption = if (index == 0) effectiveCaption else ""
+                    val result = smsStore.sendMmsWithResult(
+                        address = address,
+                        mediaPath = path,
+                        mimeType = mime,
+                        caption = itemCaption,
+                    )
+                    if (result.success) {
+                        successCount++
+                    } else {
+                        failureCount++
+                        if (!result.errorMessage.isNullOrBlank()) {
+                            lastError = result.errorMessage
+                        }
+                    }
+                }
+
+                val currentThreadId = _uiState.value.threadId
+                val resolvedThreadId = if (currentThreadId > 0L) {
+                    currentThreadId
+                } else if (successCount > 0) {
+                    smsStore.getThreads()
+                        .firstOrNull { it.address == address }
+                        ?.threadId
+                        ?: currentThreadId
+                } else {
+                    currentThreadId
+                }
+
+                val errorText = when {
+                    failureCount == 0 -> null
+                    successCount == 0 -> lastError ?: "Failed to send MMS."
+                    else -> "$failureCount of ${cleanItems.size} photos failed to send." +
+                        (lastError?.let { " ($it)" } ?: "")
+                }
+
+                _uiState.update {
+                    it.copy(
+                        threadId = resolvedThreadId,
+                        draft = if (successCount > 0) "" else it.draft,
+                        stagedMediaPath = if (successCount > 0) null else it.stagedMediaPath,
+                        stagedMediaMimeType = if (successCount > 0) null else it.stagedMediaMimeType,
+                        isSending = false,
+                        errorMessage = errorText,
+                        scrollToBottomNonce = if (successCount > 0 && resolvedThreadId <= 0L) {
+                            it.scrollToBottomNonce + 1
+                        } else {
+                            it.scrollToBottomNonce
+                        },
+                    )
+                }
+
+                if (resolvedThreadId > 0L) {
+                    incomingSmsNotifier?.activeThreadId = resolvedThreadId
+                    incomingSmsNotifier?.cancelThreadNotification(resolvedThreadId)
+                    val refreshed = smsStore.getMessagesForThread(resolvedThreadId)
+                        .sortedWith(compareBy<SmsMessageRecord> { it.dateEpochMs }.thenBy { it.id })
+                    _uiState.update {
+                        it.copy(
+                            messages = refreshed,
+                            scrollToBottomNonce = if (successCount > 0) {
+                                it.scrollToBottomNonce + 1
+                            } else {
+                                it.scrollToBottomNonce
+                            },
+                        )
+                    }
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (t: Throwable) {
+                _uiState.update {
+                    it.copy(
+                        isSending = false,
+                        errorMessage = t.message ?: "Failed to send MMS.",
                     )
                 }
             }
@@ -643,5 +756,51 @@ class SmsThreadViewModel(
                 ) as T
             }
         }
+    }
+}
+
+private val mmsStagedSeq = AtomicInteger(0)
+
+internal suspend fun stageUriToMmsCacheFile(
+    context: Context,
+    uri: Uri,
+    fallbackMimeType: String? = null,
+): Pair<String, String>? = withContext(Dispatchers.IO) {
+    val appContext = context.applicationContext
+    var targetFile: File? = null
+    try {
+        val resolvedMime = appContext.contentResolver.getType(uri)
+            ?.takeIf { it.isNotBlank() && it != "image/*" }
+            ?: fallbackMimeType?.takeIf { it.isNotBlank() && it != "image/*" }
+            ?: "image/jpeg"
+        val ext = when {
+            resolvedMime.contains("gif", ignoreCase = true) -> "gif"
+            resolvedMime.contains("png", ignoreCase = true) -> "png"
+            resolvedMime.contains("webp", ignoreCase = true) -> "webp"
+            else -> "jpg"
+        }
+        val target = File(
+            appContext.cacheDir,
+            "mms_staged_${System.currentTimeMillis()}_${mmsStagedSeq.incrementAndGet()}.$ext",
+        )
+        targetFile = target
+        val inputStream = appContext.contentResolver.openInputStream(uri) ?: return@withContext null
+        inputStream.use { input ->
+            target.outputStream().use { output ->
+                input.copyTo(output)
+            }
+        }
+        if (target.exists() && target.length() > 0L) {
+            target.absolutePath to resolvedMime
+        } else {
+            target.delete()
+            null
+        }
+    } catch (ce: CancellationException) {
+        targetFile?.delete()
+        throw ce
+    } catch (_: Throwable) {
+        targetFile?.delete()
+        null
     }
 }

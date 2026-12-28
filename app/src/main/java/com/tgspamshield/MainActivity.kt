@@ -22,13 +22,37 @@ import com.tgspamshield.ui.navigation.TelegramDeepLink
 import com.tgspamshield.ui.theme.TgSpamShieldTheme
 import java.io.File
 
+data class SharedMediaItem(
+    val filePath: String,
+    val mimeType: String? = null,
+    val fileName: String? = null,
+    val fileSizeBytes: Long? = null,
+)
+
 data class PendingSharePayload(
     val text: String? = null,
     val mediaFilePath: String? = null,
     val mimeType: String? = null,
     val fileName: String? = null,
     val fileSizeBytes: Long? = null,
-)
+    val mediaItems: List<SharedMediaItem> = emptyList(),
+) {
+    val allMediaItems: List<SharedMediaItem>
+        get() = if (mediaItems.isNotEmpty()) {
+            mediaItems
+        } else if (!mediaFilePath.isNullOrBlank()) {
+            listOf(
+                SharedMediaItem(
+                    filePath = mediaFilePath,
+                    mimeType = mimeType,
+                    fileName = fileName,
+                    fileSizeBytes = fileSizeBytes,
+                ),
+            )
+        } else {
+            emptyList()
+        }
+}
 
 class MainActivity : ComponentActivity() {
 
@@ -186,17 +210,66 @@ internal fun parseShareIntent(
     contentResolver: ContentResolver,
     cacheDir: File,
 ): PendingSharePayload? {
-    if (intent == null || intent.action != Intent.ACTION_SEND) return null
+    if (intent == null) return null
+    val action = intent.action
+    if (action != Intent.ACTION_SEND && action != Intent.ACTION_SEND_MULTIPLE) return null
     if (intent.data?.scheme?.lowercase() in SMS_URI_SCHEMES) return null
 
-    val streamUri = extractStreamUri(intent)
     val rawText = intent.getStringExtra(Intent.EXTRA_TEXT)
         ?: intent.getCharSequenceExtra(Intent.EXTRA_TEXT)?.toString()
+        ?: intent.getStringArrayListExtra(Intent.EXTRA_TEXT)?.firstOrNull()
     val trimmedText = rawText?.trim()?.takeIf { it.isNotEmpty() }
     val rawSubject = intent.getStringExtra(Intent.EXTRA_SUBJECT)
         ?: intent.getCharSequenceExtra(Intent.EXTRA_SUBJECT)?.toString()
     val trimmedSubject = rawSubject?.trim()?.takeIf { it.isNotEmpty() }
 
+    if (action == Intent.ACTION_SEND_MULTIPLE) {
+        val streamUris = extractStreamUris(intent)
+        val combinedText = when {
+            trimmedText != null && trimmedSubject != null &&
+                !trimmedText.contains(trimmedSubject, ignoreCase = true) ->
+                "$trimmedSubject\n$trimmedText"
+            trimmedText != null -> trimmedText
+            trimmedSubject != null && streamUris.isEmpty() -> trimmedSubject
+            else -> null
+        }
+        val copiedItems = streamUris.mapNotNull { uri ->
+            copyUriToShareCache(
+                contentResolver = contentResolver,
+                uri = uri,
+                cacheDir = cacheDir,
+                fallbackMimeType = intent.type,
+            )?.let { copied ->
+                SharedMediaItem(
+                    filePath = copied.file.absolutePath,
+                    mimeType = copied.mimeType,
+                    fileName = copied.file.name,
+                    fileSizeBytes = copied.sizeBytes,
+                )
+            }
+        }
+        if (copiedItems.isNotEmpty()) {
+            val first = copiedItems.first()
+            return PendingSharePayload(
+                text = combinedText,
+                mediaFilePath = first.filePath,
+                mimeType = first.mimeType,
+                fileName = first.fileName,
+                fileSizeBytes = first.fileSizeBytes,
+                mediaItems = copiedItems,
+            )
+        }
+        if (combinedText != null) {
+            return PendingSharePayload(
+                text = combinedText,
+                mediaFilePath = null,
+                mimeType = intent.type?.takeIf { it.isNotBlank() } ?: "text/plain",
+            )
+        }
+        return null
+    }
+
+    val streamUri = extractStreamUri(intent)
     val combinedText = when {
         trimmedText != null && trimmedSubject != null &&
             !trimmedText.contains(trimmedSubject, ignoreCase = true) ->
@@ -241,5 +314,23 @@ private fun extractStreamUri(intent: Intent): Uri? {
     } else {
         @Suppress("DEPRECATION")
         intent.getParcelableExtra(Intent.EXTRA_STREAM)
+    }
+}
+
+private fun extractStreamUris(intent: Intent): List<Uri> {
+    val list = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+        intent.getParcelableArrayListExtra(Intent.EXTRA_STREAM, Uri::class.java)
+    } else {
+        @Suppress("DEPRECATION")
+        intent.getParcelableArrayListExtra<Uri>(Intent.EXTRA_STREAM)
+    }
+    if (!list.isNullOrEmpty()) return list
+    val single = extractStreamUri(intent)
+    if (single != null) return listOf(single)
+    val clipData = intent.clipData ?: return emptyList()
+    return buildList {
+        for (i in 0 until clipData.itemCount) {
+            clipData.getItemAt(i)?.uri?.let(::add)
+        }
     }
 }
