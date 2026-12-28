@@ -1,5 +1,6 @@
 package com.tgspamshield.ui.telegram
 
+import com.tgspamshield.SharedMediaItem
 import com.tgspamshield.domain.messaging.TelegramCallbackAnswer
 import com.tgspamshield.domain.messaging.TelegramChatKind
 import com.tgspamshield.domain.messaging.TelegramChatMessage
@@ -264,5 +265,178 @@ class TelegramChatViewModelTest {
         assertTrue(viewModel.uiState.value.isBot)
         assertEquals("bot", viewModel.uiState.value.chatSubtitle)
         assertFalse(viewModel.uiState.value.isPeerOnline)
+    }
+
+    @Test
+    fun sendPhotoMessagesSendsAlbumClearsComposerAndReplyAndRefreshesChat() = runTest {
+        val fakeClient = FakeTelegramClient().apply {
+            messagesByChat[905L] = mutableListOf(
+                TelegramChatMessage(
+                    id = 10L,
+                    chatId = 905L,
+                    senderName = "Alice",
+                    senderUserId = 905L,
+                    text = "Send pics",
+                    timestampEpochMs = 1_700_000_000_000L,
+                    isOutgoing = false,
+                ),
+            )
+        }
+        val viewModel = TelegramChatViewModel(
+            telegramClient = fakeClient,
+            chatId = 905L,
+            title = "Alice",
+            kind = TelegramChatKind.PRIVATE,
+            peerUserId = 905L,
+        )
+        advanceUntilIdle()
+
+        val replyTarget = viewModel.uiState.value.messages.single()
+        viewModel.startReply(replyTarget)
+        viewModel.onDraftChange("  Weekend photos  ")
+
+        viewModel.sendPhotoMessages(listOf("/tmp/p1.jpg", "/tmp/p2.jpg", "/tmp/p3.jpg"))
+        advanceUntilIdle()
+
+        assertEquals(
+            listOf(
+                FakeTelegramClient.SentPhotoAlbumRecord(
+                    chatId = 905L,
+                    filePaths = listOf("/tmp/p1.jpg", "/tmp/p2.jpg", "/tmp/p3.jpg"),
+                    caption = "Weekend photos",
+                    replyToMessageId = 10L,
+                ),
+            ),
+            fakeClient.sentPhotoAlbums,
+        )
+        assertTrue(fakeClient.sentPhotos.isEmpty())
+        assertEquals("", viewModel.uiState.value.draft)
+        assertNull(viewModel.uiState.value.replyingTo)
+        assertNull(viewModel.uiState.value.pendingPhotoPath)
+        assertFalse(viewModel.uiState.value.isSending)
+        assertNull(viewModel.uiState.value.errorMessage)
+        assertEquals(1, viewModel.uiState.value.scrollToBottomNonce)
+        assertEquals(4, viewModel.uiState.value.messages.size)
+    }
+
+    @Test
+    fun sendPhotoMessagesSingleDelegatesToSendPhotoMessageAndEmptyIsNoOp() = runTest {
+        val fakeClient = FakeTelegramClient()
+        val viewModel = TelegramChatViewModel(
+            telegramClient = fakeClient,
+            chatId = 906L,
+            title = "Bob",
+            kind = TelegramChatKind.PRIVATE,
+            peerUserId = 906L,
+        )
+        advanceUntilIdle()
+
+        viewModel.sendPhotoMessages(emptyList())
+        advanceUntilIdle()
+        assertTrue(fakeClient.sentPhotos.isEmpty())
+        assertTrue(fakeClient.sentPhotoAlbums.isEmpty())
+        assertEquals(0, viewModel.uiState.value.scrollToBottomNonce)
+
+        viewModel.onDraftChange("Single shot")
+        viewModel.sendPhotoMessages(listOf("/tmp/solo.jpg"))
+        advanceUntilIdle()
+
+        assertEquals(
+            listOf(
+                FakeTelegramClient.SentPhotoRecord(
+                    chatId = 906L,
+                    localFilePath = "/tmp/solo.jpg",
+                    caption = "Single shot",
+                    replyToMessageId = null,
+                ),
+            ),
+            fakeClient.sentPhotos,
+        )
+        assertTrue(fakeClient.sentPhotoAlbums.isEmpty())
+        assertEquals("", viewModel.uiState.value.draft)
+        assertEquals(1, viewModel.uiState.value.scrollToBottomNonce)
+    }
+
+    @Test
+    fun sendPhotoMessagesPreservesDraftAndReportsErrorOnAlbumFailure() = runTest {
+        val fakeClient = FakeTelegramClient().apply {
+            failNextSendPhotoAlbum = IllegalStateException("Upload failed")
+        }
+        val viewModel = TelegramChatViewModel(
+            telegramClient = fakeClient,
+            chatId = 907L,
+            title = "Carol",
+            kind = TelegramChatKind.PRIVATE,
+            peerUserId = 907L,
+        )
+        advanceUntilIdle()
+
+        viewModel.onDraftChange("Keep this caption")
+        viewModel.sendPhotoMessages(listOf("/tmp/1.jpg", "/tmp/2.jpg"))
+        advanceUntilIdle()
+
+        assertFalse(viewModel.uiState.value.isSending)
+        assertEquals("Keep this caption", viewModel.uiState.value.draft)
+        assertEquals("Upload failed", viewModel.uiState.value.errorMessage)
+        assertEquals(0, viewModel.uiState.value.scrollToBottomNonce)
+    }
+
+    @Test
+    fun applySharedMultipleMediaDispatchesImagesAsAlbumAndNonImagesAsDocuments() = runTest {
+        val fakeClient = FakeTelegramClient()
+        val viewModel = TelegramChatViewModel(
+            telegramClient = fakeClient,
+            chatId = 908L,
+            title = "Dave",
+            kind = TelegramChatKind.PRIVATE,
+            peerUserId = 908L,
+        )
+        advanceUntilIdle()
+
+        viewModel.applySharedMultipleMedia(
+            items = listOf(
+                SharedMediaItem(filePath = "/tmp/img1.jpg", mimeType = "image/jpeg"),
+                SharedMediaItem(filePath = "/tmp/img2.png", mimeType = "image/png"),
+                SharedMediaItem(filePath = "/tmp/notes.pdf", mimeType = "application/pdf"),
+            ),
+            caption = "Mixed batch",
+            shareNonce = 5L,
+        )
+        advanceUntilIdle()
+
+        assertEquals(
+            listOf(
+                FakeTelegramClient.SentPhotoAlbumRecord(
+                    chatId = 908L,
+                    filePaths = listOf("/tmp/img1.jpg", "/tmp/img2.png"),
+                    caption = "Mixed batch",
+                    replyToMessageId = null,
+                ),
+            ),
+            fakeClient.sentPhotoAlbums,
+        )
+        assertEquals(
+            listOf(
+                FakeTelegramClient.SentDocumentRecord(
+                    chatId = 908L,
+                    filePath = "/tmp/notes.pdf",
+                    caption = "",
+                    replyToMessageId = 0L,
+                ),
+            ),
+            fakeClient.sentDocuments,
+        )
+
+        // Idempotent on same shareNonce
+        viewModel.applySharedMultipleMedia(
+            items = listOf(
+                SharedMediaItem(filePath = "/tmp/img3.jpg", mimeType = "image/jpeg"),
+                SharedMediaItem(filePath = "/tmp/img4.jpg", mimeType = "image/jpeg"),
+            ),
+            caption = "Duplicate",
+            shareNonce = 5L,
+        )
+        advanceUntilIdle()
+        assertEquals(1, fakeClient.sentPhotoAlbums.size)
     }
 }

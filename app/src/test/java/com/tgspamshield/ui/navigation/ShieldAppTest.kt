@@ -55,6 +55,7 @@ import com.tgspamshield.fakes.FakeIncomingSmsNotifier
 import com.tgspamshield.fakes.FakeSmsStore
 import com.tgspamshield.fakes.FakeTelegramClient
 import com.tgspamshield.PendingSharePayload
+import com.tgspamshield.SharedMediaItem
 import com.tgspamshield.parseSmsDeepLink
 import com.tgspamshield.parseTelegramDeepLink
 import com.tgspamshield.service.AndroidAllowedMessageNotifier
@@ -1209,6 +1210,136 @@ class ShieldAppTest {
             assertEquals(701L, sentDoc.chatId)
             assertEquals(tempApk.absolutePath, sentDoc.filePath)
             composeRule.onNodeWithText("signalguard-v1.5.0.apk").assertIsDisplayed()
+        } finally {
+            onboardedContainer.close()
+            tempDir.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun shieldAppDispatchesMultiPhotoShareToTelegramAsAlbum() {
+        val tempDir = kotlin.io.path.createTempDirectory("shield_app_multi_tg_").toFile()
+        val img1 = File(tempDir, "p1.png").apply { writeBytes(byteArrayOf(1, 2, 3)) }
+        val img2 = File(tempDir, "p2.png").apply { writeBytes(byteArrayOf(4, 5, 6)) }
+
+        fakeTelegramClient.chats.add(
+            TelegramChatSummary(
+                chatId = 701L,
+                title = "Alice TG",
+                kind = TelegramChatKind.PRIVATE,
+                peerUserId = 9001L,
+                lastMessageText = "Hey",
+                lastMessageEpochMs = 1_735_000_005_000L,
+            ),
+        )
+        val onboardedSettings = InMemorySettingsRepository(
+            ShieldSettings(onboardingCompleted = true),
+        )
+        val onboardedContainer = createContainerWith(onboardedSettings)
+        var sharePayload by mutableStateOf<PendingSharePayload?>(
+            PendingSharePayload(
+                text = "Two photos",
+                mediaFilePath = img1.absolutePath,
+                mimeType = "image/png",
+                mediaItems = listOf(
+                    SharedMediaItem(img1.absolutePath, "image/png"),
+                    SharedMediaItem(img2.absolutePath, "image/png"),
+                ),
+            ),
+        )
+        var consumed = 0
+        try {
+            fakeTelegramClient.authStateFlow.value = AuthState.Ready(fakeTelegramClient.currentUser)
+
+            composeRule.setContent {
+                TgSpamShieldTheme {
+                    ShieldApp(
+                        container = onboardedContainer,
+                        pendingSharePayload = sharePayload,
+                        onConsumeSharePayload = {
+                            consumed += 1
+                            sharePayload = null
+                        },
+                    )
+                }
+            }
+
+            composeRule.onNodeWithText("2 photos").assertIsDisplayed()
+            composeRule.onNodeWithTag("share_target_tg_701").performClick()
+            composeRule.waitForIdle()
+
+            assertEquals(1, consumed)
+            assertEquals(1, fakeTelegramClient.sentPhotoAlbums.size)
+            val album = fakeTelegramClient.sentPhotoAlbums.single()
+            assertEquals(701L, album.chatId)
+            assertEquals(listOf(img1.absolutePath, img2.absolutePath), album.filePaths)
+            assertEquals("Two photos", album.caption)
+        } finally {
+            onboardedContainer.close()
+            tempDir.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun shieldAppDispatchesMultiPhotoShareToSmsSequentially() {
+        val tempDir = kotlin.io.path.createTempDirectory("shield_app_multi_sms_").toFile()
+        val img1 = File(tempDir, "s1.jpg").apply { writeBytes(byteArrayOf(1, 2, 3)) }
+        val img2 = File(tempDir, "s2.jpg").apply { writeBytes(byteArrayOf(4, 5, 6)) }
+
+        fakeSmsStore.threads.add(
+            SmsThreadSummary(
+                threadId = 55L,
+                address = "+15550100",
+                displayName = "Alex Neighbor",
+                snippet = "Ping",
+                dateEpochMs = 1_735_000_000_000L,
+                unreadCount = 0,
+            ),
+        )
+        val onboardedSettings = InMemorySettingsRepository(
+            ShieldSettings(onboardingCompleted = true),
+        )
+        val onboardedContainer = createContainerWith(onboardedSettings)
+        var sharePayload by mutableStateOf<PendingSharePayload?>(
+            PendingSharePayload(
+                text = "MMS batch",
+                mediaFilePath = img1.absolutePath,
+                mimeType = "image/jpeg",
+                mediaItems = listOf(
+                    SharedMediaItem(img1.absolutePath, "image/jpeg"),
+                    SharedMediaItem(img2.absolutePath, "image/jpeg"),
+                ),
+            ),
+        )
+        var consumed = 0
+        try {
+            fakeTelegramClient.authStateFlow.value = AuthState.Ready(fakeTelegramClient.currentUser)
+
+            composeRule.setContent {
+                TgSpamShieldTheme {
+                    ShieldApp(
+                        container = onboardedContainer,
+                        pendingSharePayload = sharePayload,
+                        onConsumeSharePayload = {
+                            consumed += 1
+                            sharePayload = null
+                        },
+                    )
+                }
+            }
+
+            composeRule.onNodeWithText("2 photos").assertIsDisplayed()
+            composeRule.onNodeWithTag("share_target_sms_55").performClick()
+            composeRule.waitForIdle()
+
+            assertEquals(1, consumed)
+            assertEquals(
+                listOf(
+                    FakeSmsStore.SentMmsRecord("+15550100", img1.absolutePath, "image/jpeg", "MMS batch"),
+                    FakeSmsStore.SentMmsRecord("+15550100", img2.absolutePath, "image/jpeg", ""),
+                ),
+                fakeSmsStore.sentMms,
+            )
         } finally {
             onboardedContainer.close()
             tempDir.deleteRecursively()

@@ -323,4 +323,55 @@ class ShareIntentParserTest {
         assertEquals("shared", copiedFile.parentFile?.parentFile?.name)
         assertArrayEquals(pdfBytes, copiedFile.readBytes())
     }
+
+    @Test
+    fun parseShareIntentExtractsAllStreamUrisForActionSendMultipleAndPreservesCaption() {
+        val bytes1 = byteArrayOf(1, 2, 3, 4)
+        val bytes2 = byteArrayOf(5, 6, 7, 8, 9)
+        val bytes3 = byteArrayOf(10, 11, 12)
+        val uri1 = Uri.parse("content://com.tgspamshield.test.share.multi/img/1")
+        val uri2 = Uri.parse("content://com.tgspamshield.test.share.multi/img/2")
+        val uri3 = Uri.parse("content://com.tgspamshield.test.share.multi/img/3")
+        val shadowResolver = Shadows.shadowOf(context.contentResolver)
+        shadowResolver.registerInputStream(uri1, ByteArrayInputStream(bytes1))
+        shadowResolver.registerInputStream(uri2, ByteArrayInputStream(bytes2))
+        shadowResolver.registerInputStream(uri3, ByteArrayInputStream(bytes3))
+
+        val intent = Intent(Intent.ACTION_SEND_MULTIPLE).apply {
+            type = "image/jpeg"
+            putParcelableArrayListExtra(Intent.EXTRA_STREAM, arrayListOf(uri1, uri2, uri3))
+            putExtra(Intent.EXTRA_TEXT, "Vacation pics")
+        }
+
+        val payload = parseShareIntent(intent, context.contentResolver, cacheDir)
+
+        assertNotNull(payload)
+        assertEquals("Vacation pics", payload!!.text)
+        assertEquals(3, payload.mediaItems.size)
+        assertEquals(3, payload.allMediaItems.size)
+        assertEquals(payload.mediaItems[0].filePath, payload.mediaFilePath)
+        assertEquals("image/jpeg", payload.mediaItems[0].mimeType)
+        assertArrayEquals(bytes1, File(payload.mediaItems[0].filePath).readBytes())
+        assertArrayEquals(bytes2, File(payload.mediaItems[1].filePath).readBytes())
+        assertArrayEquals(bytes3, File(payload.mediaItems[2].filePath).readBytes())
+    }
+
+    @Test
+    fun parseShareIntentMultipleFallsBackToTextWhenNoStreamsReadable() {
+        val intent = Intent(Intent.ACTION_SEND_MULTIPLE).apply {
+            type = "image/*"
+            putParcelableArrayListExtra(
+                Intent.EXTRA_STREAM,
+                arrayListOf(Uri.parse("content://com.tgspamshield.test.missing/1")),
+            )
+            putExtra(Intent.EXTRA_TEXT, "Fallback caption")
+        }
+
+        val payload = parseShareIntent(intent, context.contentResolver, cacheDir)
+
+        assertNotNull(payload)
+        assertEquals("Fallback caption", payload!!.text)
+        assertNull(payload.mediaFilePath)
+        assertTrue(payload.mediaItems.isEmpty())
+    }
 }

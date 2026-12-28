@@ -164,11 +164,27 @@ fun SmsThreadRoute(
         }
     }
 
+    val scope = rememberCoroutineScope()
+    val currentHasSendPermission by rememberUpdatedState(hasSendPermission)
+
     val pickMediaLauncher = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.PickVisualMedia(),
-    ) { uri ->
-        if (uri != null) {
-            viewModel.stageMediaFromUri(context, uri)
+        contract = ActivityResultContracts.PickMultipleVisualMedia(maxItems = 10),
+    ) { uris ->
+        if (uris.isNotEmpty()) {
+            scope.launch {
+                val mediaItems = withContext(Dispatchers.IO) {
+                    uris.mapNotNull { uri ->
+                        stageUriToMmsCacheFile(context, uri)
+                    }
+                }
+                if (mediaItems.isNotEmpty()) {
+                    viewModel.sendMultipleMediaMessages(
+                        mediaItems = mediaItems,
+                        caption = viewModel.uiState.value.draft,
+                        hasSendPermission = currentHasSendPermission,
+                    )
+                }
+            }
         }
     }
 

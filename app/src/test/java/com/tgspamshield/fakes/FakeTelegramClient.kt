@@ -72,6 +72,13 @@ class FakeTelegramClient(
         val replyToMessageId: Long?,
     )
 
+    data class SentPhotoAlbumRecord(
+        val chatId: Long,
+        val filePaths: List<String>,
+        val caption: String,
+        val replyToMessageId: Long?,
+    )
+
     data class SentDocumentRecord(
         val chatId: Long,
         val filePath: String,
@@ -110,6 +117,8 @@ class FakeTelegramClient(
     val sentMessages: MutableList<Pair<Long, String>> = mutableListOf()
     val sentReplies: MutableList<Triple<Long, String, Long?>> = mutableListOf()
     val sentPhotos: MutableList<SentPhotoRecord> = mutableListOf()
+    val sentPhotoAlbums: MutableList<SentPhotoAlbumRecord> = mutableListOf()
+    var failNextSendPhotoAlbum: Throwable? = null
     val sentDocuments: MutableList<SentDocumentRecord> = mutableListOf()
     var sendDocumentSuccess: Boolean = true
     val downloadedFileIds: MutableList<Int> = mutableListOf()
@@ -475,6 +484,68 @@ class FakeTelegramClient(
         chatMessages.add(message)
         chatUpdatesFlow.tryEmit(chatId)
         return message
+    }
+
+    override suspend fun sendPhotoAlbum(
+        chatId: Long,
+        filePaths: List<String>,
+        caption: String,
+        replyToMessageId: Long?,
+    ): Result<Unit> {
+        record("sendPhotoAlbum", chatId)
+        failNextSendPhotoAlbum?.let { error ->
+            failNextSendPhotoAlbum = null
+            return Result.failure(error)
+        }
+        val cleanPaths = filePaths.map { it.trim() }.filter { it.isNotEmpty() }
+        if (cleanPaths.isEmpty()) {
+            return Result.failure(IllegalArgumentException("No photos provided"))
+        }
+        sentPhotoAlbums.add(
+            SentPhotoAlbumRecord(
+                chatId = chatId,
+                filePaths = cleanPaths,
+                caption = caption,
+                replyToMessageId = replyToMessageId,
+            ),
+        )
+        val chatMessages = messagesByChat.getOrPut(chatId) { mutableListOf() }
+        val senderName = formatCurrentUserName()
+        val replyPreview = replyToMessageId?.let { targetId ->
+            chatMessages.find { it.id == targetId }?.toReplyPreview()
+        }
+        var nextId = (chatMessages.maxOfOrNull { it.id } ?: 0L) + 1L
+        var nextTimestamp = maxOf(
+            System.currentTimeMillis(),
+            (chatMessages.maxOfOrNull { it.timestampEpochMs } ?: 0L) + 1L,
+        )
+        cleanPaths.forEachIndexed { index, path ->
+            val itemCaption = if (index == 0) caption else ""
+            val msgId = nextId++
+            chatMessages.add(
+                TelegramChatMessage(
+                    id = msgId,
+                    chatId = chatId,
+                    senderName = senderName,
+                    senderUserId = currentUser.id,
+                    text = itemCaption.ifBlank { "[Media]" },
+                    timestampEpochMs = nextTimestamp++,
+                    isOutgoing = true,
+                    isMediaPlaceholder = true,
+                    canBeEdited = true,
+                    canBeDeletedForAll = true,
+                    media = TelegramMediaInfo(
+                        kind = TelegramMediaKind.PHOTO,
+                        fileId = msgId.toInt(),
+                        localPath = path,
+                    ),
+                    replyToMessageId = replyToMessageId,
+                    replyPreview = replyPreview,
+                ),
+            )
+        }
+        chatUpdatesFlow.tryEmit(chatId)
+        return Result.success(Unit)
     }
 
     override suspend fun sendDocument(

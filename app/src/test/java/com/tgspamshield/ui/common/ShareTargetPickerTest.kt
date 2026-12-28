@@ -12,6 +12,7 @@ import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.performTextReplacement
 import com.tgspamshield.PendingSharePayload
+import com.tgspamshield.SharedMediaItem
 import com.tgspamshield.domain.messaging.TelegramChatKind
 import com.tgspamshield.domain.sms.SmsThreadSummary
 import com.tgspamshield.fakes.FakeSmsStore
@@ -368,5 +369,84 @@ class ShareTargetPickerTest {
 
         composeRule.onNodeWithTag("share_target_tg_701").assertIsDisplayed()
         composeRule.onNodeWithTag("share_target_sms_55").assertIsDisplayed()
+    }
+
+    @Test
+    fun shareTargetPickerDisplaysMultiPhotoCountAndKeepsBothTargets() {
+        val tempPng = File.createTempFile("share_picker_multi_", ".png")
+        tempPng.deleteOnExit()
+        val bitmap = Bitmap.createBitmap(16, 16, Bitmap.Config.ARGB_8888)
+        try {
+            tempPng.outputStream().use { out ->
+                assertTrue(bitmap.compress(Bitmap.CompressFormat.PNG, 100, out))
+            }
+        } finally {
+            bitmap.recycle()
+        }
+
+        composeRule.setContent {
+            TgSpamShieldTheme {
+                ShareTargetPickerDialog(
+                    payload = PendingSharePayload(
+                        text = "Holiday snaps",
+                        mediaFilePath = tempPng.absolutePath,
+                        mimeType = "image/png",
+                        mediaItems = listOf(
+                            SharedMediaItem(tempPng.absolutePath, "image/png"),
+                            SharedMediaItem(tempPng.absolutePath, "image/png"),
+                            SharedMediaItem(tempPng.absolutePath, "image/png"),
+                        ),
+                    ),
+                    telegramTargets = listOf(
+                        ShareTarget.Telegram(chatId = 701L, title = "Alice TG"),
+                    ),
+                    smsTargets = listOf(
+                        ShareTarget.Sms(threadId = 55L, address = "+15550100", title = "Alex Neighbor"),
+                    ),
+                    onSelectTelegram = {},
+                    onSelectSms = { _, _ -> },
+                    onDismiss = {},
+                )
+            }
+        }
+
+        composeRule.onNodeWithTag("share_preview_multi_count").assertIsDisplayed()
+        composeRule.onNodeWithText("3 photos").assertIsDisplayed()
+        composeRule.onNodeWithText("Holiday snaps").assertIsDisplayed()
+        composeRule.onNodeWithTag("share_target_tg_701").assertIsDisplayed()
+        composeRule.onNodeWithTag("share_target_sms_55").assertIsDisplayed()
+    }
+
+    @Test
+    fun shareTargetPickerDisplaysMultiFileCountAndFiltersSmsWhenNonImagesPresent() {
+        composeRule.setContent {
+            TgSpamShieldTheme {
+                ShareTargetPickerDialog(
+                    payload = PendingSharePayload(
+                        mediaFilePath = "/tmp/doc1.pdf",
+                        mimeType = "application/pdf",
+                        mediaItems = listOf(
+                            SharedMediaItem("/tmp/img1.jpg", "image/jpeg"),
+                            SharedMediaItem("/tmp/doc1.pdf", "application/pdf"),
+                        ),
+                    ),
+                    telegramTargets = listOf(
+                        ShareTarget.Telegram(chatId = 701L, title = "Alice TG"),
+                    ),
+                    smsTargets = listOf(
+                        ShareTarget.Sms(threadId = 55L, address = "+15550100", title = "Alex Neighbor"),
+                    ),
+                    onSelectTelegram = {},
+                    onSelectSms = { _, _ -> },
+                    onDismiss = {},
+                )
+            }
+        }
+
+        composeRule.onNodeWithTag("share_preview_multi_count").assertIsDisplayed()
+        composeRule.onNodeWithText("2 files").assertIsDisplayed()
+        composeRule.onNodeWithText("Files & APKs can be shared to Telegram chats").assertIsDisplayed()
+        composeRule.onNodeWithTag("share_target_tg_701").assertIsDisplayed()
+        assertEquals(0, composeRule.onAllNodesWithTag("share_target_sms_55").fetchSemanticsNodes().size)
     }
 }
