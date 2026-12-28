@@ -47,6 +47,7 @@ class FakeSmsStore(
     var sendSmsResult: Boolean = true
     var sendMmsResult: Boolean = true
     var nextMmsSendResult: MmsSendResult? = null
+    val mmsSendResultsQueue: ArrayDeque<MmsSendResult> = ArrayDeque()
     var insertOutgoingReturnsNull: Boolean = false
     var nextThreadId: Long = 100L
     var getThreadsGate: CompletableDeferred<Unit>? = null
@@ -180,7 +181,8 @@ class FakeSmsStore(
         mimeType: String,
         caption: String,
     ): MmsSendResult {
-        val overrideResult = nextMmsSendResult
+        val queuedResult = if (mmsSendResultsQueue.isNotEmpty()) mmsSendResultsQueue.removeFirst() else null
+        val overrideResult = queuedResult ?: nextMmsSendResult
         if (overrideResult != null) {
             sentMms += SentMmsRecord(address, mediaPath, mimeType, caption)
             if (overrideResult.success) {

@@ -13,6 +13,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.io.ByteArrayInputStream
 import java.io.File
+import java.util.concurrent.atomic.AtomicInteger
 
 object LocalBitmapCache {
     private const val MAX_CACHE_ENTRIES = 32
@@ -189,6 +190,8 @@ object LocalBitmapCache {
     }
 }
 
+private val stagedPhotoSeq = AtomicInteger(0)
+
 suspend fun stageUriToCacheFile(context: Context, uri: Uri): String? = withContext(Dispatchers.IO) {
     var outFile: File? = null
     try {
@@ -198,7 +201,7 @@ suspend fun stageUriToCacheFile(context: Context, uri: Uri): String? = withConte
             return@withContext null
         }
 
-        val target = File(dir, "photo_${System.currentTimeMillis()}.jpg")
+        val target = File(dir, "photo_${System.currentTimeMillis()}_${stagedPhotoSeq.incrementAndGet()}.jpg")
         outFile = target
 
         val inputStream = context.contentResolver.openInputStream(uri) ?: return@withContext null

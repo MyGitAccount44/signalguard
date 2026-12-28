@@ -3,6 +3,7 @@ package com.tgspamshield.ui.telegram
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
+import com.tgspamshield.SharedMediaItem
 import com.tgspamshield.data.telegram.TelegramClient
 import com.tgspamshield.data.telegram.normalizeTelegramReactionEmoji
 import com.tgspamshield.domain.messaging.TelegramChatKind
@@ -1120,6 +1121,107 @@ class TelegramChatViewModel(
         }
     }
 
+    fun applySharedMultipleMedia(
+        items: List<SharedMediaItem>,
+        caption: String? = null,
+        shareNonce: Long = 0L,
+    ) {
+        if (shareNonce > 0L && shareNonce == appliedShareNonce) return
+        val validItems = items.filter { it.filePath.isNotBlank() }
+        if (validItems.isEmpty()) return
+        val current = _uiState.value
+        if (current.kind == TelegramChatKind.CHANNEL) return
+        if (shareNonce > 0L) {
+            appliedShareNonce = shareNonce
+        }
+
+        val cleanCaption = caption?.trim().orEmpty()
+        val imagePaths = validItems.filter { isImageMimeType(it.mimeType) }.map { it.filePath }
+        val docItems = validItems.filterNot { isImageMimeType(it.mimeType) }
+
+        _uiState.update { it.copy(isSending = true, errorMessage = null) }
+        viewModelScope.launch {
+            var lastError: String? = null
+            var anySucceeded = false
+            try {
+                if (imagePaths.size >= 2) {
+                    val albumResult = telegramClient.sendPhotoAlbum(
+                        chatId = chatId,
+                        filePaths = imagePaths,
+                        caption = cleanCaption,
+                        replyToMessageId = null,
+                    )
+                    if (albumResult.isSuccess) {
+                        anySucceeded = true
+                    } else {
+                        lastError = albumResult.exceptionOrNull()?.message ?: "Failed to send photos."
+                    }
+                } else if (imagePaths.size == 1) {
+                    try {
+                        telegramClient.sendPhotoMessage(
+                            chatId = chatId,
+                            localFilePath = imagePaths[0],
+                            caption = cleanCaption,
+                            replyToMessageId = null,
+                        )
+                        anySucceeded = true
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (e: Exception) {
+                        lastError = e.message ?: "Failed to send photo."
+                    }
+                }
+
+                docItems.forEachIndexed { idx, doc ->
+                    val docCaption = if (imagePaths.isEmpty() && idx == 0) cleanCaption else ""
+                    try {
+                        val sent = telegramClient.sendDocument(
+                            chatId = chatId,
+                            filePath = doc.filePath,
+                            caption = docCaption,
+                            replyToMessageId = 0L,
+                        )
+                        if (sent) {
+                            anySucceeded = true
+                        } else if (lastError == null) {
+                            lastError = "Failed to send document."
+                        }
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (e: Exception) {
+                        if (lastError == null) {
+                            lastError = e.message ?: "Failed to send document."
+                        }
+                    }
+                }
+
+                _uiState.update { state ->
+                    state.copy(
+                        isSending = false,
+                        errorMessage = lastError,
+                        scrollToBottomNonce = if (anySucceeded) {
+                            state.scrollToBottomNonce + 1
+                        } else {
+                            state.scrollToBottomNonce
+                        },
+                    )
+                }
+                if (anySucceeded) {
+                    refresh()
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                _uiState.update {
+                    it.copy(
+                        isSending = false,
+                        errorMessage = e.message ?: "Failed to send shared files.",
+                    )
+                }
+            }
+        }
+    }
+
     fun clearPendingPhoto() {
         _uiState.update { it.copy(pendingPhotoPath = null) }
     }
@@ -1533,6 +1635,101 @@ class TelegramChatViewModel(
                     it.copy(
                         isSending = false,
                         errorMessage = e.message ?: "Failed to send message.",
+                    )
+                }
+            }
+        }
+    }
+
+    fun sendPhotoMessages(filePaths: List<String>) {
+        val cleanPaths = filePaths.map { it.trim() }.filter { it.isNotEmpty() }
+        if (cleanPaths.isEmpty()) return
+        val current = _uiState.value
+        if (current.kind == TelegramChatKind.CHANNEL || current.isSending) {
+            return
+        }
+        val caption = current.draft.trim()
+        val replyToId = current.replyingTo?.id
+        _uiState.update { it.copy(isSending = true, errorMessage = null) }
+        viewModelScope.launch {
+            try {
+                if (cleanPaths.size == 1) {
+                    val sentMessage = telegramClient.sendPhotoMessage(
+                        chatId = chatId,
+                        localFilePath = cleanPaths[0],
+                        caption = caption,
+                        replyToMessageId = replyToId,
+                    )
+                    val normalizedSent = sentMessage.copy(
+                        isOutgoing = true,
+                        canBeEdited = sentMessage.canBeEdited || !sentMessage.isPending,
+                    )
+                    mentionSearchJob?.cancel()
+                    inlineQueryJob?.cancel()
+                    _uiState.update { state ->
+                        val updatedMessages = (state.messages.filterNot { it.id == normalizedSent.id } + normalizedSent)
+                            .sortedWith(compareBy<TelegramChatMessage> { it.timestampEpochMs }.thenBy { it.id })
+                            .resolveMissingReplyPreviews(state.downloadedPaths)
+                        state.copy(
+                            messages = updatedMessages,
+                            draft = "",
+                            pendingPhotoPath = null,
+                            replyingTo = null,
+                            mentionSuggestions = emptyList(),
+                            showQuickBotChips = false,
+                            quickBotSuggestions = emptyList(),
+                            activeInlineBotUsername = null,
+                            inlineResults = emptyList(),
+                            isLoadingInlineResults = false,
+                            isSending = false,
+                            errorMessage = null,
+                            scrollToBottomNonce = state.scrollToBottomNonce + 1,
+                        )
+                    }
+                    refresh()
+                } else {
+                    val result = telegramClient.sendPhotoAlbum(
+                        chatId = chatId,
+                        filePaths = cleanPaths,
+                        caption = caption,
+                        replyToMessageId = replyToId,
+                    )
+                    if (result.isSuccess) {
+                        mentionSearchJob?.cancel()
+                        inlineQueryJob?.cancel()
+                        _uiState.update { state ->
+                            state.copy(
+                                draft = "",
+                                pendingPhotoPath = null,
+                                replyingTo = null,
+                                mentionSuggestions = emptyList(),
+                                showQuickBotChips = false,
+                                quickBotSuggestions = emptyList(),
+                                activeInlineBotUsername = null,
+                                inlineResults = emptyList(),
+                                isLoadingInlineResults = false,
+                                isSending = false,
+                                errorMessage = null,
+                                scrollToBottomNonce = state.scrollToBottomNonce + 1,
+                            )
+                        }
+                        refresh()
+                    } else {
+                        _uiState.update {
+                            it.copy(
+                                isSending = false,
+                                errorMessage = result.exceptionOrNull()?.message ?: "Failed to send photos.",
+                            )
+                        }
+                    }
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                _uiState.update {
+                    it.copy(
+                        isSending = false,
+                        errorMessage = e.message ?: "Failed to send photos.",
                     )
                 }
             }

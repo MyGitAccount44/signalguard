@@ -2560,6 +2560,125 @@ class TdLibClientImplTest {
     }
 
     @Test
+    fun sendPhotoAlbumSendsAlbumForMultiplePhotosDelegatesForSingleHandlesEmptyAndChunksOverTen() = runTest {
+        val fakeRaw = FakeTdRawClient()
+        val client = createClient(fakeRaw = fakeRaw)
+        bringClientToReady(client = client, fakeRaw = fakeRaw)
+
+        fakeRaw.registerHandler<TdApi.SendMessageAlbum> { query ->
+            val msgs = Array(query.inputMessageContents.size) { idx ->
+                val inputPhoto = query.inputMessageContents[idx] as TdApi.InputMessagePhoto
+                tdMessage(
+                    id = 920L + idx,
+                    chatId = query.chatId,
+                    senderUserId = 1001L,
+                    date = 1_700_000_860 + idx,
+                    isOutgoing = true,
+                    content = TdApi.MessagePhoto().apply {
+                        caption = inputPhoto.caption
+                    },
+                )
+            }
+            TdApi.Messages(msgs.size, msgs)
+        }
+        fakeRaw.registerHandler<TdApi.SendMessage> { query ->
+            val inputPhoto = query.inputMessageContent as TdApi.InputMessagePhoto
+            tdMessage(
+                id = 915L,
+                chatId = query.chatId,
+                senderUserId = 1001L,
+                date = 1_700_000_855,
+                isOutgoing = true,
+                content = TdApi.MessagePhoto().apply {
+                    caption = inputPhoto.caption
+                },
+            )
+        }
+
+        // 1. Empty list returns failure without sending anything
+        fakeRaw.clearSentQueries()
+        val emptyResult = client.sendPhotoAlbum(chatId = 200L, filePaths = emptyList())
+        assertTrue(emptyResult.isFailure)
+        assertTrue(emptyResult.exceptionOrNull() is IllegalArgumentException)
+        assertTrue(fakeRaw.queriesOfType<TdApi.SendMessageAlbum>().isEmpty())
+        assertTrue(fakeRaw.queriesOfType<TdApi.SendMessage>().isEmpty())
+
+        // 2. Single photo delegates to sendPhotoMessage (SendMessage, not SendMessageAlbum)
+        fakeRaw.clearSentQueries()
+        val singleResult = client.sendPhotoAlbum(
+            chatId = 200L,
+            filePaths = listOf("/tmp/single.jpg"),
+            caption = "Solo shot",
+            replyToMessageId = 44L,
+        )
+        assertTrue(singleResult.isSuccess)
+        assertTrue(fakeRaw.queriesOfType<TdApi.SendMessageAlbum>().isEmpty())
+        val singleQuery = fakeRaw.queriesOfType<TdApi.SendMessage>().single()
+        assertEquals(200L, singleQuery.chatId)
+        assertEquals(44L, (singleQuery.replyTo as TdApi.InputMessageReplyToMessage).messageId)
+        val singlePhoto = singleQuery.inputMessageContent as TdApi.InputMessagePhoto
+        assertEquals("/tmp/single.jpg", (singlePhoto.photo as TdApi.InputFileLocal).path)
+        assertEquals("Solo shot", singlePhoto.caption.text)
+
+        // 3. Multiple photos (3) sends single SendMessageAlbum with caption on first item only
+        fakeRaw.clearSentQueries()
+        val albumResult = client.sendPhotoAlbum(
+            chatId = 200L,
+            filePaths = listOf("/tmp/a.jpg", "/tmp/b.jpg", "/tmp/c.jpg"),
+            caption = "Trip album",
+            replyToMessageId = 88L,
+        )
+        assertTrue(albumResult.isSuccess)
+        assertTrue(fakeRaw.queriesOfType<TdApi.SendMessage>().isEmpty())
+        val albumQuery = fakeRaw.queriesOfType<TdApi.SendMessageAlbum>().single()
+        assertEquals(200L, albumQuery.chatId)
+        assertNull(albumQuery.topicId)
+        assertEquals(88L, (albumQuery.replyTo as TdApi.InputMessageReplyToMessage).messageId)
+        assertNull(albumQuery.options)
+        assertEquals(3, albumQuery.inputMessageContents.size)
+        val item0 = albumQuery.inputMessageContents[0] as TdApi.InputMessagePhoto
+        val item1 = albumQuery.inputMessageContents[1] as TdApi.InputMessagePhoto
+        val item2 = albumQuery.inputMessageContents[2] as TdApi.InputMessagePhoto
+        assertEquals("/tmp/a.jpg", (item0.photo as TdApi.InputFileLocal).path)
+        assertEquals("/tmp/b.jpg", (item1.photo as TdApi.InputFileLocal).path)
+        assertEquals("/tmp/c.jpg", (item2.photo as TdApi.InputFileLocal).path)
+        assertEquals("Trip album", item0.caption.text)
+        assertNull(item1.caption)
+        assertNull(item2.caption)
+
+        // 4. >10 photos (13) chunks into batches of 10 and 3, caption & replyTo only on first photo of first batch
+        fakeRaw.clearSentQueries()
+        val paths13 = (1..13).map { "/tmp/photo_$it.jpg" }
+        val chunkedResult = client.sendPhotoAlbum(
+            chatId = 200L,
+            filePaths = paths13,
+            caption = "Big album",
+            replyToMessageId = 99L,
+        )
+        assertTrue(chunkedResult.isSuccess)
+        val albumQueries = fakeRaw.queriesOfType<TdApi.SendMessageAlbum>()
+        assertEquals(2, albumQueries.size)
+        assertEquals(10, albumQueries[0].inputMessageContents.size)
+        assertEquals(3, albumQueries[1].inputMessageContents.size)
+        assertEquals(99L, (albumQueries[0].replyTo as TdApi.InputMessageReplyToMessage).messageId)
+        assertNull(albumQueries[1].replyTo)
+        assertEquals("Big album", (albumQueries[0].inputMessageContents[0] as TdApi.InputMessagePhoto).caption.text)
+        for (i in 1 until 10) {
+            assertNull((albumQueries[0].inputMessageContents[i] as TdApi.InputMessagePhoto).caption)
+        }
+        for (i in 0 until 3) {
+            assertNull((albumQueries[1].inputMessageContents[i] as TdApi.InputMessagePhoto).caption)
+        }
+
+        // 5. Chunk failure returns failure and aborts remaining chunks
+        fakeRaw.clearSentQueries()
+        fakeRaw.registerHandler<TdApi.SendMessageAlbum> { TdApi.Error(400, "ALBUM_FAILED") }
+        val failResult = client.sendPhotoAlbum(chatId = 200L, filePaths = paths13, caption = "Fail")
+        assertTrue(failResult.isFailure)
+        assertEquals(1, fakeRaw.queriesOfType<TdApi.SendMessageAlbum>().size)
+    }
+
+    @Test
     fun sendDocumentSendsInputMessageDocumentWithCaptionAndReplyTo() = runTest {
         val fakeRaw = FakeTdRawClient()
         val client = createClient(fakeRaw = fakeRaw)

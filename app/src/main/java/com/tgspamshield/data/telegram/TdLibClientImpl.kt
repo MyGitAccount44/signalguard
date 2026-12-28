@@ -722,6 +722,72 @@ class TdLibClientImpl(
         )
     }
 
+    override suspend fun sendPhotoAlbum(
+        chatId: Long,
+        filePaths: List<String>,
+        caption: String,
+        replyToMessageId: Long?,
+    ): Result<Unit> {
+        val cleanPaths = filePaths.map { it.trim() }.filter { it.isNotEmpty() }
+        if (cleanPaths.isEmpty()) {
+            return Result.failure(IllegalArgumentException("No photos provided"))
+        }
+        if (cleanPaths.size == 1) {
+            return try {
+                sendPhotoMessage(
+                    chatId = chatId,
+                    localFilePath = cleanPaths[0],
+                    caption = caption,
+                    replyToMessageId = replyToMessageId,
+                )
+                Result.success(Unit)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (t: Throwable) {
+                Result.failure(t)
+            }
+        }
+        val replyTo = replyToMessageId?.takeIf { it > 0L }?.let {
+            TdApi.InputMessageReplyToMessage(it, null, 0)
+        }
+        val firstCaption = caption.takeIf { it.isNotBlank() }?.let {
+            TdApi.FormattedText(it, emptyArray())
+        }
+        return try {
+            cleanPaths.chunked(10).forEachIndexed { batchIndex, batch ->
+                val contents = Array<TdApi.InputMessageContent>(batch.size) { index ->
+                    val itemCaption = if (batchIndex == 0 && index == 0) firstCaption else null
+                    TdApi.InputMessagePhoto(
+                        /* photo = */ TdApi.InputFileLocal(batch[index]),
+                        /* thumbnail = */ null,
+                        /* addedStickerFileIds = */ null,
+                        /* width = */ 0,
+                        /* height = */ 0,
+                        /* caption = */ itemCaption,
+                        /* showCaptionAboveMedia = */ false,
+                        /* selfDestructType = */ null,
+                        /* hasSpoiler = */ false,
+                    )
+                }
+                sendQuery<TdApi.Messages>(
+                    TdApi.SendMessageAlbum(
+                        /* chatId = */ chatId,
+                        /* topicId = */ null,
+                        /* replyTo = */ if (batchIndex == 0) replyTo else null,
+                        /* options = */ null,
+                        /* inputMessageContents = */ contents,
+                    ),
+                )
+            }
+            _chatUpdates.tryEmit(chatId)
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (t: Throwable) {
+            Result.failure(t)
+        }
+    }
+
     override suspend fun sendDocument(
         chatId: Long,
         filePath: String,

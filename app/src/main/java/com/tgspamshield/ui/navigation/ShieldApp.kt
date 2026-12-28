@@ -329,6 +329,7 @@ private fun MainShell(
     }
 
     var nextShareNonce by remember { mutableLongStateOf(1L) }
+    val pendingMultiSharePayloads = remember { mutableMapOf<Long, PendingSharePayload>() }
     var loadedTelegramChats by remember { mutableStateOf<List<TelegramChatSummary>>(emptyList()) }
     var loadedSmsThreads by remember { mutableStateOf<List<SmsThreadSummary>>(emptyList()) }
     val cachedTelegramChats by container.telegramClient.cachedChats.collectAsStateWithLifecycle()
@@ -581,6 +582,9 @@ private fun MainShell(
                 val mediaMimeType = backStackEntry.arguments?.getString("mediaMimeType").orEmpty()
                 val shareNonce = backStackEntry.arguments?.getLong("shareNonce") ?: 0L
                 val isSharedDocument = mediaPath.isNotBlank() && !isImageMimeType(mediaMimeType)
+                val isMultiShare = remember(backStackEntry.id, shareNonce) {
+                    shareNonce > 0L && pendingMultiSharePayloads.containsKey(shareNonce)
+                }
                 val telegramChatViewModel: TelegramChatViewModel = viewModel(
                     key = "tg_chat_${chatId}_${backStackEntry.id}",
                     factory = TelegramChatViewModel.factory(
@@ -591,19 +595,28 @@ private fun MainShell(
                         peerUserId = peerUserId,
                         settingsRepository = container.settingsRepository,
                         allowedMessageNotifier = container.allowedMessageNotifier,
-                        initialDraft = if (isSharedDocument) "" else draft,
-                        initialPhotoPath = if (isSharedDocument) null else mediaPath.ifBlank { null },
-                        initialShareNonce = if (isSharedDocument) 0L else shareNonce,
+                        initialDraft = if (isSharedDocument || isMultiShare) "" else draft,
+                        initialPhotoPath = if (isSharedDocument || isMultiShare) null else mediaPath.ifBlank { null },
+                        initialShareNonce = if (isSharedDocument || isMultiShare) 0L else shareNonce,
                     ),
                 )
                 LaunchedEffect(shareNonce) {
                     if (shareNonce > 0L) {
-                        telegramChatViewModel.applySharedMedia(
-                            filePath = mediaPath.takeIf { it.isNotBlank() },
-                            mimeType = mediaMimeType.takeIf { it.isNotBlank() },
-                            caption = draft.takeIf { it.isNotBlank() },
-                            shareNonce = shareNonce,
-                        )
+                        val multiPayload = pendingMultiSharePayloads.remove(shareNonce)
+                        if (multiPayload != null) {
+                            telegramChatViewModel.applySharedMultipleMedia(
+                                items = multiPayload.allMediaItems,
+                                caption = multiPayload.text,
+                                shareNonce = shareNonce,
+                            )
+                        } else {
+                            telegramChatViewModel.applySharedMedia(
+                                filePath = mediaPath.takeIf { it.isNotBlank() },
+                                mimeType = mediaMimeType.takeIf { it.isNotBlank() },
+                                caption = draft.takeIf { it.isNotBlank() },
+                                shareNonce = shareNonce,
+                            )
+                        }
                     }
                 }
                 val lifecycleOwner = LocalLifecycleOwner.current
@@ -684,28 +697,40 @@ private fun MainShell(
                 val mediaPath = backStackEntry.arguments?.getString("mediaPath").orEmpty()
                 val mediaMimeType = backStackEntry.arguments?.getString("mediaMimeType").orEmpty()
                 val shareNonce = backStackEntry.arguments?.getLong("shareNonce") ?: 0L
+                val isMultiShare = remember(backStackEntry.id, shareNonce) {
+                    shareNonce > 0L && pendingMultiSharePayloads.containsKey(shareNonce)
+                }
                 val smsThreadViewModel: SmsThreadViewModel = viewModel(
                     key = "sms_thread_${threadId}_${address}_${backStackEntry.id}",
                     factory = SmsThreadViewModel.factory(
                         smsStore = container.smsStore,
                         initialThreadId = threadId,
                         initialAddress = address,
-                        initialDraft = draft,
+                        initialDraft = if (isMultiShare) "" else draft,
                         settingsRepository = container.settingsRepository,
                         incomingSmsNotifier = container.incomingSmsNotifier,
-                        initialMediaPath = mediaPath.ifBlank { null },
-                        initialMediaMimeType = mediaMimeType.ifBlank { null },
-                        initialShareNonce = shareNonce,
+                        initialMediaPath = if (isMultiShare) null else mediaPath.ifBlank { null },
+                        initialMediaMimeType = if (isMultiShare) null else mediaMimeType.ifBlank { null },
+                        initialShareNonce = if (isMultiShare) 0L else shareNonce,
                     ),
                 )
                 LaunchedEffect(shareNonce) {
                     if (shareNonce > 0L) {
-                        smsThreadViewModel.stageSharedContent(
-                            text = draft.takeIf { it.isNotBlank() },
-                            mediaFilePath = mediaPath.takeIf { it.isNotBlank() },
-                            mimeType = mediaMimeType.takeIf { it.isNotBlank() },
-                            shareNonce = shareNonce,
-                        )
+                        val multiPayload = pendingMultiSharePayloads.remove(shareNonce)
+                        if (multiPayload != null) {
+                            smsThreadViewModel.applySharedMultipleMedia(
+                                items = multiPayload.allMediaItems,
+                                caption = multiPayload.text,
+                                shareNonce = shareNonce,
+                            )
+                        } else {
+                            smsThreadViewModel.stageSharedContent(
+                                text = draft.takeIf { it.isNotBlank() },
+                                mediaFilePath = mediaPath.takeIf { it.isNotBlank() },
+                                mimeType = mediaMimeType.takeIf { it.isNotBlank() },
+                                shareNonce = shareNonce,
+                            )
+                        }
                     }
                 }
                 val lifecycleOwner = LocalLifecycleOwner.current
@@ -854,35 +879,65 @@ private fun MainShell(
             onSelectTelegram = { selectedChatId ->
                 val selectedChat = telegramTargets.firstOrNull { it.chatId == selectedChatId }
                 val nonce = nextShareNonce++
-                navController.navigate(
-                    telegramChatRoute(
-                        chatId = selectedChatId,
-                        title = selectedChat?.title.orEmpty(),
-                        kind = selectedChat?.kind ?: TelegramChatKind.PRIVATE,
-                        peerUserId = selectedChat?.peerUserId,
-                        draft = pendingSharePayload.text.orEmpty(),
-                        mediaPath = pendingSharePayload.mediaFilePath.orEmpty(),
-                        mediaMimeType = pendingSharePayload.mimeType.orEmpty(),
-                        shareNonce = nonce,
-                    ),
-                ) {
-                    launchSingleTop = true
+                val allItems = pendingSharePayload.allMediaItems
+                if (allItems.size > 1) {
+                    pendingMultiSharePayloads[nonce] = pendingSharePayload
+                    navController.navigate(
+                        telegramChatRoute(
+                            chatId = selectedChatId,
+                            title = selectedChat?.title.orEmpty(),
+                            kind = selectedChat?.kind ?: TelegramChatKind.PRIVATE,
+                            peerUserId = selectedChat?.peerUserId,
+                            shareNonce = nonce,
+                        ),
+                    ) {
+                        launchSingleTop = true
+                    }
+                } else {
+                    navController.navigate(
+                        telegramChatRoute(
+                            chatId = selectedChatId,
+                            title = selectedChat?.title.orEmpty(),
+                            kind = selectedChat?.kind ?: TelegramChatKind.PRIVATE,
+                            peerUserId = selectedChat?.peerUserId,
+                            draft = pendingSharePayload.text.orEmpty(),
+                            mediaPath = pendingSharePayload.mediaFilePath.orEmpty(),
+                            mediaMimeType = pendingSharePayload.mimeType.orEmpty(),
+                            shareNonce = nonce,
+                        ),
+                    ) {
+                        launchSingleTop = true
+                    }
                 }
                 onConsumeSharePayload()
             },
             onSelectSms = { selectedThreadId, selectedAddress ->
                 val nonce = nextShareNonce++
-                navController.navigate(
-                    smsThreadRoute(
-                        threadId = selectedThreadId,
-                        address = selectedAddress,
-                        draft = pendingSharePayload.text.orEmpty(),
-                        mediaPath = pendingSharePayload.mediaFilePath.orEmpty(),
-                        mediaMimeType = pendingSharePayload.mimeType.orEmpty(),
-                        shareNonce = nonce,
-                    ),
-                ) {
-                    launchSingleTop = true
+                val allItems = pendingSharePayload.allMediaItems
+                if (allItems.size > 1) {
+                    pendingMultiSharePayloads[nonce] = pendingSharePayload
+                    navController.navigate(
+                        smsThreadRoute(
+                            threadId = selectedThreadId,
+                            address = selectedAddress,
+                            shareNonce = nonce,
+                        ),
+                    ) {
+                        launchSingleTop = true
+                    }
+                } else {
+                    navController.navigate(
+                        smsThreadRoute(
+                            threadId = selectedThreadId,
+                            address = selectedAddress,
+                            draft = pendingSharePayload.text.orEmpty(),
+                            mediaPath = pendingSharePayload.mediaFilePath.orEmpty(),
+                            mediaMimeType = pendingSharePayload.mimeType.orEmpty(),
+                            shareNonce = nonce,
+                        ),
+                    ) {
+                        launchSingleTop = true
+                    }
                 }
                 onConsumeSharePayload()
             },
