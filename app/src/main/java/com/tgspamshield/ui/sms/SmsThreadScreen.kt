@@ -115,6 +115,7 @@ import com.tgspamshield.ui.common.CompactMessageTextWithMeta
 import com.tgspamshield.ui.common.FloatingChatTopBar
 import com.tgspamshield.ui.common.FloatingComposerBar
 import com.tgspamshield.ui.common.MessageDeliveryStatusIcon
+import com.tgspamshield.ui.common.ZoomableMediaContainer
 import com.tgspamshield.ui.common.computeBoundedMediaSizeDp
 import com.tgspamshield.ui.common.formatChatDateDivider
 import com.tgspamshield.ui.common.formatChatTime
@@ -1145,7 +1146,7 @@ private fun SmsStaticImage(
 }
 
 @Composable
-private fun SmsMediaLightboxDialog(
+internal fun SmsMediaLightboxDialog(
     source: String,
     isGif: Boolean,
     onDismiss: () -> Unit,
@@ -1161,25 +1162,29 @@ private fun SmsMediaLightboxDialog(
                 .background(Color.Black.copy(alpha = 0.94f))
                 .testTag("sms_media_lightbox"),
         ) {
-            if (isGif) {
-                AnimatedGifImage(
-                    source = source,
-                    contentDescription = "GIF preview",
-                    contentScale = ContentScale.Fit,
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .testTag("sms_lightbox_gif"),
-                )
-            } else {
-                SmsStaticImage(
-                    source = source,
-                    contentDescription = "Photo preview",
-                    contentScale = ContentScale.Fit,
-                    maxDimensionPx = 2048,
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .testTag("sms_lightbox_image"),
-                )
+            ZoomableMediaContainer(
+                modifier = Modifier.fillMaxSize(),
+            ) {
+                if (isGif) {
+                    AnimatedGifImage(
+                        source = source,
+                        contentDescription = "GIF preview",
+                        contentScale = ContentScale.Fit,
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .testTag("sms_lightbox_gif"),
+                    )
+                } else {
+                    SmsStaticImage(
+                        source = source,
+                        contentDescription = "Photo preview",
+                        contentScale = ContentScale.Fit,
+                        maxDimensionPx = 2048,
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .testTag("sms_lightbox_image"),
+                    )
+                }
             }
 
             IconButton(

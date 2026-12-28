@@ -155,6 +155,7 @@ import com.tgspamshield.ui.common.LoopingGifVideoView
 import com.tgspamshield.ui.common.MessageDeliveryStatusIcon
 import com.tgspamshield.ui.common.TelegramLinkPreviewCard
 import com.tgspamshield.ui.common.VideoLightboxDialog
+import com.tgspamshield.ui.common.ZoomableMediaContainer
 import com.tgspamshield.ui.common.computeBoundedMediaSizeDp
 import com.tgspamshield.ui.common.copyUriToShareCacheAsync
 import com.tgspamshield.ui.common.formatChatDateDivider
@@ -2874,7 +2875,7 @@ private fun TelegramMessageBubble(
 }
 
 @Composable
-private fun PhotoLightboxDialog(
+internal fun PhotoLightboxDialog(
     photoPath: String,
     isAnimation: Boolean = false,
     onDismiss: () -> Unit,
@@ -2910,32 +2911,36 @@ private fun PhotoLightboxDialog(
                 .fillMaxSize()
                 .background(Color.Black.copy(alpha = 0.94f)),
         ) {
-            if (isAnimation) {
-                LoopingGifVideoView(
-                    filePath = photoPath,
-                    thumbnailPath = null,
-                    contentScale = ContentScale.Fit,
-                    cornerRadiusDp = 0.dp,
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .testTag("lightbox_animation"),
-                )
-            } else {
-                val decodedBitmap = bitmap
-                if (decodedBitmap != null) {
-                    Image(
-                        bitmap = decodedBitmap,
-                        contentDescription = "Photo preview",
+            ZoomableMediaContainer(
+                modifier = Modifier.fillMaxSize(),
+            ) {
+                if (isAnimation) {
+                    LoopingGifVideoView(
+                        filePath = photoPath,
+                        thumbnailPath = null,
                         contentScale = ContentScale.Fit,
+                        cornerRadiusDp = 0.dp,
                         modifier = Modifier
                             .fillMaxSize()
-                            .testTag("lightbox_image"),
+                            .testTag("lightbox_animation"),
                     )
                 } else {
-                    CircularProgressIndicator(
-                        color = Color.White,
-                        modifier = Modifier.align(Alignment.Center),
-                    )
+                    val decodedBitmap = bitmap
+                    if (decodedBitmap != null) {
+                        Image(
+                            bitmap = decodedBitmap,
+                            contentDescription = "Photo preview",
+                            contentScale = ContentScale.Fit,
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .testTag("lightbox_image"),
+                        )
+                    } else {
+                        CircularProgressIndicator(
+                            color = Color.White,
+                            modifier = Modifier.align(Alignment.Center),
+                        )
+                    }
                 }
             }
 
