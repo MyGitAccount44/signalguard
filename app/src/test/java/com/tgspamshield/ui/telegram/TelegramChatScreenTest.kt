@@ -1477,6 +1477,7 @@ class TelegramChatScreenTest {
         composeRule.onNodeWithTag("quick_bot_chip_gif").assertIsDisplayed()
         composeRule.onNodeWithTag("quick_bot_chip_pic").assertIsDisplayed()
         composeRule.onNodeWithTag("quick_bot_chip_vid").assertIsDisplayed()
+        composeRule.onNodeWithTag("chip_inline_bot_aigif").assertIsDisplayed()
 
         composeRule.runOnIdle {
             ShadowLooper.idleMainLooper(250, TimeUnit.MILLISECONDS)
@@ -1641,6 +1642,37 @@ class TelegramChatScreenTest {
         }
         composeRule.onNodeWithText("Sunset Photo").assertIsDisplayed()
         composeRule.onNodeWithText("Golden hour over the bay").assertIsDisplayed()
+    }
+
+    @Test
+    fun tappingAiGifQuickBotChipInsertsAtAiGifAndShowsAiGifStrip() {
+        val chatId = 702L
+        val fakeClient = FakeTelegramClient()
+        val viewModel = TelegramChatViewModel(
+            telegramClient = fakeClient,
+            chatId = chatId,
+            title = "Alice TG",
+            kind = TelegramChatKind.PRIVATE,
+            peerUserId = 9001L,
+        )
+
+        composeRule.setContent {
+            TgSpamShieldTheme {
+                TelegramChatRoute(
+                    viewModel = viewModel,
+                    onBack = {},
+                )
+            }
+        }
+
+        composeRule.onNodeWithTag("input_tg_message").performTextInput("@")
+        composeRule.onNodeWithTag("quick_bot_chip_gif").assertIsDisplayed()
+        composeRule.onNodeWithTag("quick_bot_chip_pic").assertIsDisplayed()
+        composeRule.onNodeWithTag("quick_bot_chip_vid").assertIsDisplayed()
+        composeRule.onNodeWithTag("chip_inline_bot_aigif").assertIsDisplayed().performClick()
+
+        assertEquals("@aigif ", viewModel.uiState.value.draft)
+        composeRule.onNodeWithTag("aigif_strip").assertIsDisplayed()
     }
 
     @Test

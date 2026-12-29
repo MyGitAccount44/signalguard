@@ -11,6 +11,7 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyRow
@@ -50,6 +51,8 @@ fun AiGifStrip(
     if (state is AiGifGenerationState.Idle) return
 
     val providerBadgeLabel = when (provider) {
+        AiGifProvider.HUGGINGFACE_FLUX -> "HF FLUX"
+        AiGifProvider.CLOUDFLARE_FLUX -> "Cloudflare"
         AiGifProvider.GEMINI_SPRITE -> "Gemini"
         AiGifProvider.FAL_VIDEO -> "fal.ai"
     }
@@ -218,13 +221,18 @@ fun AiGifStrip(
 
                 is AiGifGenerationState.Error -> {
                     val errorText = if (state.missingApiKey) {
-                        "Add your API key in Settings → AI GIF Generator"
+                        if (provider.requiresAccountId) {
+                            state.message.ifBlank { "Add your Account ID & API key in Settings → AI GIF Generator" }
+                        } else {
+                            "Add your API key in Settings → AI GIF Generator"
+                        }
                     } else {
                         state.message.ifBlank { "Failed to generate AI GIFs." }
                     }
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
+                            .heightIn(max = 96.dp)
                             .padding(horizontal = 12.dp),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -234,6 +242,8 @@ fun AiGifStrip(
                             text = errorText,
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.error,
+                            maxLines = 3,
+                            overflow = TextOverflow.Ellipsis,
                             modifier = Modifier.weight(1f),
                         )
                         OutlinedButton(

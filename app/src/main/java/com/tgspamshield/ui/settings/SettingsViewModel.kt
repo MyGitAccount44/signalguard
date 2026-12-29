@@ -248,9 +248,19 @@ class SettingsViewModel(
         viewModelScope.launch {
             runSettingsAction {
                 when (provider) {
+                    AiGifProvider.HUGGINGFACE_FLUX -> settingsRepository.setAiGifHuggingFaceApiKey(apiKey)
+                    AiGifProvider.CLOUDFLARE_FLUX -> settingsRepository.setAiGifCloudflareApiKey(apiKey)
                     AiGifProvider.GEMINI_SPRITE -> settingsRepository.setAiGifGeminiApiKey(apiKey)
                     AiGifProvider.FAL_VIDEO -> settingsRepository.setAiGifFalApiKey(apiKey)
                 }
+            }
+        }
+    }
+
+    fun setAiGifCloudflareAccountId(accountId: String) {
+        viewModelScope.launch {
+            runSettingsAction {
+                settingsRepository.setAiGifCloudflareAccountId(accountId)
             }
         }
     }

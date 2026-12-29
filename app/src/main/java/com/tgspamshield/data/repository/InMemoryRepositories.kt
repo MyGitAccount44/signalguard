@@ -146,6 +146,18 @@ class InMemorySettingsRepository(initial: ShieldSettings = ShieldSettings()) : S
         stateFlow.update { it.copy(aiGifProvider = provider) }
     }
 
+    override suspend fun setAiGifHuggingFaceApiKey(apiKey: String) {
+        stateFlow.update { it.copy(aiGifHuggingFaceApiKey = apiKey.trim()) }
+    }
+
+    override suspend fun setAiGifCloudflareAccountId(accountId: String) {
+        stateFlow.update { it.copy(aiGifCloudflareAccountId = accountId.trim()) }
+    }
+
+    override suspend fun setAiGifCloudflareApiKey(apiKey: String) {
+        stateFlow.update { it.copy(aiGifCloudflareApiKey = apiKey.trim()) }
+    }
+
     override suspend fun setAiGifGeminiApiKey(apiKey: String) {
         stateFlow.update { it.copy(aiGifGeminiApiKey = apiKey.trim()) }
     }
@@ -164,6 +176,9 @@ class InMemorySettingsRepository(initial: ShieldSettings = ShieldSettings()) : S
             updated.copy(
                 messageTextSizeSp = clampMessageTextSizeSp(updated.messageTextSizeSp),
                 messageCornerRadiusDp = clampMessageCornerRadiusDp(updated.messageCornerRadiusDp),
+                aiGifHuggingFaceApiKey = updated.aiGifHuggingFaceApiKey.trim(),
+                aiGifCloudflareAccountId = updated.aiGifCloudflareAccountId.trim(),
+                aiGifCloudflareApiKey = updated.aiGifCloudflareApiKey.trim(),
                 aiGifGeminiApiKey = updated.aiGifGeminiApiKey.trim(),
                 aiGifFalApiKey = updated.aiGifFalApiKey.trim(),
                 aiGifCount = clampAiGifCount(updated.aiGifCount),

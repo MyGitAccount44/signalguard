@@ -56,6 +56,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.PasswordVisualTransformation
@@ -187,6 +188,7 @@ fun SettingsRoute(
         onAiGifProviderChange = viewModel::setAiGifProvider,
         onAiGifCountChange = viewModel::setAiGifCount,
         onSaveAiGifApiKey = viewModel::setAiGifApiKey,
+        onSaveAiGifAccountId = viewModel::setAiGifCloudflareAccountId,
     )
 }
 
@@ -227,6 +229,7 @@ fun SettingsContent(
     onAiGifProviderChange: (AiGifProvider) -> Unit = {},
     onAiGifCountChange: (Int) -> Unit = {},
     onSaveAiGifApiKey: (AiGifProvider, String) -> Unit = { _, _ -> },
+    onSaveAiGifAccountId: (String) -> Unit = {},
 ) {
     Column(
         modifier = modifier
@@ -328,13 +331,20 @@ fun SettingsContent(
             title = "AI GIF Generator (@aigif)",
             modifier = Modifier.testTag("settings_ai_gif_card"),
         ) {
+            val uriHandler = LocalUriHandler.current
             val activeProvider = uiState.settings.aiGifProvider
             val savedApiKey = when (activeProvider) {
+                AiGifProvider.HUGGINGFACE_FLUX -> uiState.settings.aiGifHuggingFaceApiKey
+                AiGifProvider.CLOUDFLARE_FLUX -> uiState.settings.aiGifCloudflareApiKey
                 AiGifProvider.GEMINI_SPRITE -> uiState.settings.aiGifGeminiApiKey
                 AiGifProvider.FAL_VIDEO -> uiState.settings.aiGifFalApiKey
             }
+            val savedAccountId = uiState.settings.aiGifCloudflareAccountId
             var apiKeyInput by remember(activeProvider, savedApiKey) {
                 mutableStateOf(savedApiKey)
+            }
+            var accountIdInput by remember(activeProvider, savedAccountId) {
+                mutableStateOf(savedAccountId)
             }
             var showApiKey by remember(activeProvider) { mutableStateOf(false) }
 
@@ -354,25 +364,56 @@ fun SettingsContent(
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                 verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
-                FilterChip(
-                    selected = activeProvider == AiGifProvider.GEMINI_SPRITE,
-                    onClick = { onAiGifProviderChange(AiGifProvider.GEMINI_SPRITE) },
-                    label = { Text(text = AiGifProvider.GEMINI_SPRITE.displayName) },
-                    modifier = Modifier.testTag("chip_aigif_gemini"),
-                )
-                FilterChip(
-                    selected = activeProvider == AiGifProvider.FAL_VIDEO,
-                    onClick = { onAiGifProviderChange(AiGifProvider.FAL_VIDEO) },
-                    label = { Text(text = AiGifProvider.FAL_VIDEO.displayName) },
-                    modifier = Modifier.testTag("chip_aigif_fal"),
+                AiGifProvider.entries.forEach { provider ->
+                    val tag = when (provider) {
+                        AiGifProvider.HUGGINGFACE_FLUX -> "chip_aigif_huggingface"
+                        AiGifProvider.CLOUDFLARE_FLUX -> "chip_aigif_cloudflare"
+                        AiGifProvider.GEMINI_SPRITE -> "chip_aigif_gemini"
+                        AiGifProvider.FAL_VIDEO -> "chip_aigif_fal"
+                    }
+                    FilterChip(
+                        selected = activeProvider == provider,
+                        onClick = { onAiGifProviderChange(provider) },
+                        label = { Text(text = provider.displayName) },
+                        modifier = Modifier.testTag(tag),
+                    )
+                }
+            }
+            Spacer(modifier = Modifier.height(6.dp))
+            val isFreeTier = activeProvider.badge.contains("Free", ignoreCase = true)
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                Surface(
+                    shape = RoundedCornerShape(8.dp),
+                    color = if (isFreeTier) {
+                        MaterialTheme.colorScheme.primaryContainer
+                    } else {
+                        MaterialTheme.colorScheme.secondaryContainer
+                    },
+                    contentColor = if (isFreeTier) {
+                        MaterialTheme.colorScheme.onPrimaryContainer
+                    } else {
+                        MaterialTheme.colorScheme.onSecondaryContainer
+                    },
+                    modifier = Modifier.testTag("badge_aigif_tier"),
+                ) {
+                    Text(
+                        text = activeProvider.badge,
+                        style = MaterialTheme.typography.labelSmall,
+                        fontWeight = FontWeight.SemiBold,
+                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
+                    )
+                }
+                Text(
+                    text = activeProvider.description,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.weight(1f),
                 )
             }
-            Spacer(modifier = Modifier.height(4.dp))
-            Text(
-                text = activeProvider.description,
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
 
             Spacer(modifier = Modifier.height(12.dp))
             Text(
@@ -399,6 +440,20 @@ fun SettingsContent(
                 )
             }
 
+            if (activeProvider.requiresAccountId) {
+                Spacer(modifier = Modifier.height(12.dp))
+                OutlinedTextField(
+                    value = accountIdInput,
+                    onValueChange = { accountIdInput = it },
+                    singleLine = true,
+                    label = { Text(text = "Cloudflare Account ID") },
+                    placeholder = { Text(text = "Account ID from Cloudflare Workers AI") },
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("input_aigif_account_id"),
+                )
+            }
+
             Spacer(modifier = Modifier.height(12.dp))
             OutlinedTextField(
                 value = apiKeyInput,
@@ -407,6 +462,8 @@ fun SettingsContent(
                 label = {
                     Text(
                         text = when (activeProvider) {
+                            AiGifProvider.HUGGINGFACE_FLUX -> "Hugging Face Access Token"
+                            AiGifProvider.CLOUDFLARE_FLUX -> "Cloudflare API Token"
                             AiGifProvider.GEMINI_SPRITE -> "Gemini API Key"
                             AiGifProvider.FAL_VIDEO -> "fal.ai API Key"
                         },
@@ -429,15 +486,17 @@ fun SettingsContent(
                     .fillMaxWidth()
                     .testTag("input_aigif_api_key"),
             )
-            Spacer(modifier = Modifier.height(6.dp))
-            Text(
-                text = when (activeProvider) {
-                    AiGifProvider.GEMINI_SPRITE -> "Get a Gemini API key at aistudio.google.com"
-                    AiGifProvider.FAL_VIDEO -> "Get a fal.ai API key at fal.ai/dashboard/keys"
+            Spacer(modifier = Modifier.height(8.dp))
+            OutlinedButton(
+                onClick = {
+                    runCatching { uriHandler.openUri(activeProvider.apiKeyUrl) }
                 },
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("btn_aigif_get_api_key"),
+            ) {
+                Text(text = "Get ${activeProvider.displayName} API Key ↗")
+            }
             Spacer(modifier = Modifier.height(10.dp))
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -445,7 +504,12 @@ fun SettingsContent(
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Button(
-                    onClick = { onSaveAiGifApiKey(activeProvider, apiKeyInput.trim()) },
+                    onClick = {
+                        if (activeProvider.requiresAccountId) {
+                            onSaveAiGifAccountId(accountIdInput.trim())
+                        }
+                        onSaveAiGifApiKey(activeProvider, apiKeyInput.trim())
+                    },
                     modifier = Modifier.testTag("btn_save_aigif_key"),
                 ) {
                     Text(text = "Save")

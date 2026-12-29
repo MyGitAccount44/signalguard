@@ -1,6 +1,7 @@
 package com.tgspamshield.data.aigif
 
 import com.tgspamshield.domain.aigif.AiGifCandidate
+import com.tgspamshield.domain.aigif.AiGifErrorFormatter
 import com.tgspamshield.domain.aigif.AiGifProvider
 import com.tgspamshield.domain.aigif.clampAiGifCount
 import kotlinx.coroutines.CancellationException
@@ -91,10 +92,15 @@ class FalVideoAiGifClient(
             Result.success(candidates)
         } else {
             val firstError = results.firstNotNullOfOrNull { it.exceptionOrNull() }
+            val httpCode = (firstError as? AiGifHttpException)?.httpCode
+            val sanitized = sanitizeErrorMessage(firstError?.message, cleanKey)
             Result.failure(
                 IllegalStateException(
-                    sanitizeErrorMessage(firstError?.message, cleanKey)
-                        ?: "fal.ai failed to generate GIFs",
+                    AiGifErrorFormatter.formatFriendlyError(
+                        provider = AiGifProvider.FAL_VIDEO,
+                        httpCode = httpCode,
+                        rawMessage = sanitized,
+                    ),
                 ),
             )
         }
@@ -131,11 +137,11 @@ class FalVideoAiGifClient(
             val body = stream?.bufferedReader(Charsets.UTF_8)?.use { it.readText() }.orEmpty()
             if (code !in 200..299) {
                 val apiError = extractFalErrorMessage(body)
-                val msg = when (code) {
-                    401, 403 -> apiError ?: "Invalid fal.ai API key (HTTP $code)"
-                    else -> apiError ?: "fal.ai API error (HTTP $code)"
-                }
-                throw IllegalStateException(sanitizeErrorMessage(msg, apiKey) ?: "fal.ai API error")
+                throw AiGifHttpException(
+                    httpCode = code,
+                    message = sanitizeErrorMessage(apiError ?: body, apiKey)
+                        ?: "fal.ai API error (HTTP $code)",
+                )
             }
             extractVideoUrl(body)
                 ?: throw IllegalStateException("fal.ai response did not contain a video URL")
@@ -154,7 +160,10 @@ class FalVideoAiGifClient(
         try {
             val code = conn.responseCode
             if (code !in 200..299) {
-                throw IllegalStateException("Failed to download generated video (HTTP $code)")
+                throw AiGifHttpException(
+                    httpCode = code,
+                    message = "Failed to download generated video (HTTP $code)",
+                )
             }
             conn.inputStream.use { input ->
                 destination.outputStream().use { output ->

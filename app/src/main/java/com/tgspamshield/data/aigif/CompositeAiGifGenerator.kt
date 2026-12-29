@@ -9,6 +9,8 @@ import java.io.File
 
 class CompositeAiGifGenerator(
     private val cacheRootDir: File,
+    private val huggingFaceClient: HuggingFaceAiGifClient = HuggingFaceAiGifClient(cacheRootDir),
+    private val cloudflareClient: CloudflareAiGifClient = CloudflareAiGifClient(cacheRootDir),
     private val geminiClient: GeminiSpriteAiGifClient = GeminiSpriteAiGifClient(cacheRootDir),
     private val falClient: FalVideoAiGifClient = FalVideoAiGifClient(cacheRootDir),
 ) : AiGifGenerator {
@@ -20,19 +22,37 @@ class CompositeAiGifGenerator(
         provider: AiGifProvider,
         apiKey: String,
         count: Int,
+        accountId: String,
         onProgress: (completed: Int, total: Int) -> Unit,
     ): Result<List<AiGifCandidate>> {
         val cleanPrompt = prompt.trim()
         val cleanKey = apiKey.trim()
+        val cleanAccountId = accountId.trim()
         if (cleanPrompt.isEmpty()) {
             return Result.failure(IllegalArgumentException("Prompt is empty"))
         }
         if (cleanKey.isEmpty()) {
             return Result.failure(IllegalArgumentException("API key is required"))
         }
+        if (provider.requiresAccountId && cleanAccountId.isEmpty()) {
+            return Result.failure(IllegalArgumentException("${provider.displayName} Account ID is required"))
+        }
 
         val clampedCount = clampAiGifCount(count)
         val result = when (provider) {
+            AiGifProvider.HUGGINGFACE_FLUX -> huggingFaceClient.generate(
+                prompt = cleanPrompt,
+                apiKey = cleanKey,
+                count = clampedCount,
+                onProgress = onProgress,
+            )
+            AiGifProvider.CLOUDFLARE_FLUX -> cloudflareClient.generate(
+                prompt = cleanPrompt,
+                accountId = cleanAccountId,
+                apiKey = cleanKey,
+                count = clampedCount,
+                onProgress = onProgress,
+            )
             AiGifProvider.GEMINI_SPRITE -> geminiClient.generate(
                 prompt = cleanPrompt,
                 apiKey = cleanKey,

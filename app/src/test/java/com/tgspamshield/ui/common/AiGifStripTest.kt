@@ -12,6 +12,7 @@ import com.tgspamshield.domain.aigif.AiGifGenerationState
 import com.tgspamshield.domain.aigif.AiGifProvider
 import com.tgspamshield.ui.theme.TgSpamShieldTheme
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -179,5 +180,46 @@ class AiGifStripTest {
             .assertIsEnabled()
             .performClick()
         assertEquals(1, retryClicks)
+    }
+
+    @Test
+    fun longErrorMessageStaysCompactAndDisplaysRetryButton() {
+        var retryClicks = 0
+        val veryLongError = buildString {
+            repeat(20) {
+                append("Very long error details that would overflow the chat viewport if unbounded. ")
+            }
+        }
+
+        composeRule.setContent {
+            TgSpamShieldTheme {
+                AiGifStrip(
+                    state = AiGifGenerationState.Error(
+                        prompt = "space cat",
+                        message = veryLongError,
+                        missingApiKey = false,
+                    ),
+                    provider = AiGifProvider.HUGGINGFACE_FLUX,
+                    count = 3,
+                    onGenerate = { retryClicks++ },
+                    onCancel = {},
+                    onSelectCandidate = {},
+                )
+            }
+        }
+
+        composeRule.onNodeWithText("HF FLUX").assertIsDisplayed()
+        composeRule.onNodeWithTag("btn_aigif_retry")
+            .assertIsDisplayed()
+            .assertIsEnabled()
+            .performClick()
+        assertEquals(1, retryClicks)
+
+        val stripBounds = composeRule.onNodeWithTag("aigif_strip").fetchSemanticsNode().boundsInRoot
+        val stripHeightPx = stripBounds.bottom - stripBounds.top
+        assertTrue(
+            "Expected compact error strip height, got ${stripHeightPx}px",
+            stripHeightPx <= 450f,
+        )
     }
 }

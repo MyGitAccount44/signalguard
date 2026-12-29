@@ -492,6 +492,7 @@ class TelegramChatViewModelTest {
                 provider: AiGifProvider,
                 apiKey: String,
                 count: Int,
+                accountId: String,
                 onProgress: (Int, Int) -> Unit,
             ): Result<List<AiGifCandidate>> {
                 onProgress(1, count)
@@ -536,6 +537,7 @@ class TelegramChatViewModelTest {
                 provider: AiGifProvider,
                 apiKey: String,
                 count: Int,
+                accountId: String,
                 onProgress: (Int, Int) -> Unit,
             ): Result<List<AiGifCandidate>> {
                 doneGate.complete(Unit)

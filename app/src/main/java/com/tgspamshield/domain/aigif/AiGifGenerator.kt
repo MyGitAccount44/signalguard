@@ -6,6 +6,7 @@ interface AiGifGenerator {
         provider: AiGifProvider,
         apiKey: String,
         count: Int = DEFAULT_AI_GIF_COUNT,
+        accountId: String = "",
         onProgress: (completed: Int, total: Int) -> Unit = { _, _ -> },
     ): Result<List<AiGifCandidate>>
 }
