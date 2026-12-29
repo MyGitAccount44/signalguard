@@ -59,8 +59,8 @@ android {
         applicationId = "com.tgspamshield"
         minSdk = 26
         targetSdk = 35
-        versionCode = 33
-        versionName = "1.9.0-beta.1"
+        versionCode = 34
+        versionName = "1.10.0-beta.1"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
 
