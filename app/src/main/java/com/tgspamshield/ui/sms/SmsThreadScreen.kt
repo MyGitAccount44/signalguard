@@ -105,8 +105,11 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.tgspamshield.domain.aigif.AiGifCandidate
+import com.tgspamshield.domain.aigif.AiGifGenerationState
 import com.tgspamshield.domain.sms.SmsMessageRecord
 import com.tgspamshield.sms.DefaultSmsRoleHelper
+import com.tgspamshield.ui.common.AiGifStrip
 import com.tgspamshield.ui.common.AnimatedGifImage
 import com.tgspamshield.ui.common.ChatBubbleBox
 import com.tgspamshield.ui.common.ChatDateDivider
@@ -223,6 +226,14 @@ fun SmsThreadRoute(
         onConfirmForward = viewModel::confirmForward,
         onDeleteMessage = viewModel::deleteMessage,
         onDeleteSelectedMessages = viewModel::deleteSelectedMessages,
+        onGenerateAiGifs = viewModel::generateAiGifs,
+        onCancelAiGifGeneration = viewModel::cancelAiGifGeneration,
+        onSelectAiGifCandidate = { candidate ->
+            viewModel.selectAiGifCandidate(
+                candidate = candidate,
+                hasSendPermission = hasSendPermission,
+            )
+        },
     )
 }
 
@@ -251,6 +262,9 @@ fun SmsThreadContent(
     onConfirmForward: (String) -> Unit = {},
     onDeleteMessage: (Long) -> Unit = {},
     onDeleteSelectedMessages: () -> Unit = {},
+    onGenerateAiGifs: () -> Unit = {},
+    onCancelAiGifGeneration: () -> Unit = {},
+    onSelectAiGifCandidate: (AiGifCandidate) -> Unit = {},
 ) {
     var showDeleteConfirmDialog by remember { mutableStateOf(false) }
     var lightboxMedia by remember { mutableStateOf<Pair<String, Boolean>?>(null) }
@@ -713,6 +727,18 @@ fun SmsThreadContent(
                             }
                         }
                     }
+                }
+
+                if (uiState.aiGifState !is AiGifGenerationState.Idle) {
+                    AiGifStrip(
+                        state = uiState.aiGifState,
+                        provider = uiState.aiGifProvider,
+                        count = uiState.aiGifCount,
+                        onGenerate = onGenerateAiGifs,
+                        onCancel = onCancelAiGifGeneration,
+                        onSelectCandidate = onSelectAiGifCandidate,
+                        isSending = uiState.isSending,
+                    )
                 }
 
                 FloatingComposerBar(

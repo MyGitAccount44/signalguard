@@ -58,6 +58,14 @@ interface TelegramClient {
         caption: String = "",
         replyToMessageId: Long? = null,
     ): Result<Unit>
+    suspend fun sendAnimationMessage(
+        chatId: Long,
+        filePath: String,
+        width: Int = 0,
+        height: Int = 0,
+        caption: String = "",
+        replyToMessageId: Long? = null,
+    ): Result<Unit>
     suspend fun sendDocument(
         chatId: Long,
         filePath: String,

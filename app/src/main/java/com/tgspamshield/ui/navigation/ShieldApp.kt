@@ -598,6 +598,7 @@ private fun MainShell(
                         initialDraft = if (isSharedDocument || isMultiShare) "" else draft,
                         initialPhotoPath = if (isSharedDocument || isMultiShare) null else mediaPath.ifBlank { null },
                         initialShareNonce = if (isSharedDocument || isMultiShare) 0L else shareNonce,
+                        aiGifGenerator = container.aiGifGenerator,
                     ),
                 )
                 LaunchedEffect(shareNonce) {
@@ -712,6 +713,7 @@ private fun MainShell(
                         initialMediaPath = if (isMultiShare) null else mediaPath.ifBlank { null },
                         initialMediaMimeType = if (isMultiShare) null else mediaMimeType.ifBlank { null },
                         initialShareNonce = if (isMultiShare) 0L else shareNonce,
+                        aiGifGenerator = container.aiGifGenerator,
                     ),
                 )
                 LaunchedEffect(shareNonce) {

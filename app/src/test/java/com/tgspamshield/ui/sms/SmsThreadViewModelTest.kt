@@ -1,9 +1,16 @@
 package com.tgspamshield.ui.sms
 
 import com.tgspamshield.SharedMediaItem
+import com.tgspamshield.data.repository.InMemorySettingsRepository
+import com.tgspamshield.domain.aigif.AiGifCandidate
+import com.tgspamshield.domain.aigif.AiGifGenerationState
+import com.tgspamshield.domain.aigif.AiGifGenerator
+import com.tgspamshield.domain.aigif.AiGifProvider
+import com.tgspamshield.domain.model.ShieldSettings
 import com.tgspamshield.domain.sms.MmsSendResult
 import com.tgspamshield.domain.sms.SmsThreadSummary
 import com.tgspamshield.fakes.FakeSmsStore
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
@@ -204,5 +211,88 @@ class SmsThreadViewModelTest {
         viewModel.applySharedMultipleMedia(items = shared, caption = "Shared album", shareNonce = 99L)
         advanceUntilIdle()
         assertEquals(2, fakeStore.sentMms.size)
+    }
+
+    @Test
+    fun aiGifDetectionMissingKeyCancelGenerationAndMmsSendFlow() = runTest {
+        val fakeStore = FakeSmsStore(
+            initialThreads = listOf(
+                SmsThreadSummary(
+                    threadId = 88L,
+                    address = "+15550500",
+                    displayName = "Dan",
+                    snippet = "Hey",
+                    dateEpochMs = 1_735_000_000_000L,
+                    unreadCount = 0,
+                ),
+            ),
+        )
+        val settingsRepo = InMemorySettingsRepository(
+            ShieldSettings(
+                aiGifProvider = AiGifProvider.FAL_VIDEO,
+                aiGifFalApiKey = "",
+            ),
+        )
+        val gate = CompletableDeferred<Unit>()
+        val candidates = listOf(
+            AiGifCandidate("s1", "/tmp/sms1.gif", "happy dog", AiGifProvider.FAL_VIDEO, 320, 240, 4096L),
+            AiGifCandidate("s2", "/tmp/sms2.gif", "happy dog", AiGifProvider.FAL_VIDEO, 320, 240, 4096L),
+        )
+        val generator = object : AiGifGenerator {
+            override suspend fun generate(
+                prompt: String,
+                provider: AiGifProvider,
+                apiKey: String,
+                count: Int,
+                onProgress: (Int, Int) -> Unit,
+            ): Result<List<AiGifCandidate>> {
+                onProgress(1, count)
+                gate.await()
+                return Result.success(candidates)
+            }
+        }
+
+        val viewModel = SmsThreadViewModel(
+            smsStore = fakeStore,
+            initialThreadId = 88L,
+            initialAddress = "+15550500",
+            settingsRepository = settingsRepo,
+            aiGifGenerator = generator,
+        )
+        advanceUntilIdle()
+
+        viewModel.onDraftChange("@aigif happy dog")
+        assertEquals(AiGifGenerationState.Ready("happy dog"), viewModel.uiState.value.aiGifState)
+
+        viewModel.generateAiGifs()
+        val missingError = viewModel.uiState.value.aiGifState
+        assertTrue(missingError is AiGifGenerationState.Error)
+        assertTrue((missingError as AiGifGenerationState.Error).missingApiKey)
+
+        settingsRepo.setAiGifFalApiKey("fal-secret-key")
+        viewModel.generateAiGifs()
+        assertTrue(viewModel.uiState.value.aiGifState is AiGifGenerationState.Generating)
+
+        viewModel.cancelAiGifGeneration()
+        assertEquals(AiGifGenerationState.Ready("happy dog"), viewModel.uiState.value.aiGifState)
+
+        gate.complete(Unit)
+        viewModel.generateAiGifs()
+        advanceUntilIdle()
+
+        val results = viewModel.uiState.value.aiGifState
+        assertTrue(results is AiGifGenerationState.Results)
+        assertEquals(2, (results as AiGifGenerationState.Results).candidates.size)
+
+        viewModel.selectAiGifCandidate(candidates[0])
+        advanceUntilIdle()
+
+        assertEquals(
+            listOf(FakeSmsStore.SentMmsRecord("+15550500", "/tmp/sms1.gif", "image/gif", "")),
+            fakeStore.sentMms,
+        )
+        assertEquals("", viewModel.uiState.value.draft)
+        assertEquals(AiGifGenerationState.Idle, viewModel.uiState.value.aiGifState)
+        assertEquals(1, viewModel.uiState.value.scrollToBottomNonce)
     }
 }

@@ -6,6 +6,13 @@ import androidx.lifecycle.viewModelScope
 import com.tgspamshield.SharedMediaItem
 import com.tgspamshield.data.telegram.TelegramClient
 import com.tgspamshield.data.telegram.normalizeTelegramReactionEmoji
+import com.tgspamshield.domain.aigif.AiGifCandidate
+import com.tgspamshield.domain.aigif.AiGifGenerationState
+import com.tgspamshield.domain.aigif.AiGifGenerator
+import com.tgspamshield.domain.aigif.AiGifPromptParser
+import com.tgspamshield.domain.aigif.AiGifProvider
+import com.tgspamshield.domain.aigif.DEFAULT_AI_GIF_COUNT
+import com.tgspamshield.domain.aigif.clampAiGifCount
 import com.tgspamshield.domain.messaging.TelegramChatKind
 import com.tgspamshield.domain.messaging.TelegramChatMessage
 import com.tgspamshield.domain.messaging.TelegramChatSummary
@@ -20,6 +27,7 @@ import com.tgspamshield.domain.messaging.TelegramReplyPreview
 import com.tgspamshield.domain.messaging.extractReplyThumbnail
 import com.tgspamshield.domain.messaging.formatGroupMemberCount
 import com.tgspamshield.domain.messaging.toReplyPreview
+import com.tgspamshield.domain.model.ShieldSettings
 import com.tgspamshield.domain.model.TelegramInlineResult
 import com.tgspamshield.domain.model.TelegramMentionQuery
 import com.tgspamshield.domain.model.TelegramMentionSuggestion
@@ -102,6 +110,9 @@ data class TelegramChatUiState(
     val callbackAlertText: String? = null,
     val activeReplyKeyboard: TelegramReplyKeyboard? = null,
     val isReplyKeyboardVisible: Boolean = false,
+    val aiGifState: AiGifGenerationState = AiGifGenerationState.Idle,
+    val aiGifProvider: AiGifProvider = AiGifProvider.GEMINI_SPRITE,
+    val aiGifCount: Int = DEFAULT_AI_GIF_COUNT,
 )
 
 class TelegramChatViewModel(
@@ -115,6 +126,7 @@ class TelegramChatViewModel(
     initialDraft: String = "",
     initialPhotoPath: String? = null,
     initialShareNonce: Long = 0L,
+    private val aiGifGenerator: AiGifGenerator? = null,
 ) : ViewModel() {
 
     private val initialCachedSummary: TelegramChatSummary? =
@@ -150,6 +162,17 @@ class TelegramChatViewModel(
                     initialResolvedPeerUserId in telegramClient.onlineUserIds.value ||
                         initialCachedSummary?.isOnline == true
                     ),
+            aiGifState = if (initialResolvedKind != TelegramChatKind.CHANNEL) {
+                AiGifPromptParser.parsePrompt(initialDraft)?.let { AiGifGenerationState.Ready(it) }
+                    ?: AiGifGenerationState.Idle
+            } else {
+                AiGifGenerationState.Idle
+            },
+            aiGifProvider = settingsRepository?.settings?.value?.aiGifProvider
+                ?: AiGifProvider.GEMINI_SPRITE,
+            aiGifCount = clampAiGifCount(
+                settingsRepository?.settings?.value?.aiGifCount ?: DEFAULT_AI_GIF_COUNT,
+            ),
         ),
     )
     val uiState: StateFlow<TelegramChatUiState> = _uiState.asStateFlow()
@@ -163,6 +186,7 @@ class TelegramChatViewModel(
     private var reactionInspectorJob: Job? = null
     private var mentionSearchJob: Job? = null
     private var inlineQueryJob: Job? = null
+    private var aiGifJob: Job? = null
     private var chatAvatarFileId: Int? = null
     private var appliedShareNonce: Long = initialShareNonce
     private val markedReadMessageIds = mutableSetOf<Long>()
@@ -258,7 +282,13 @@ class TelegramChatViewModel(
             viewModelScope.launch {
                 settingsRepository.settings.collect { settings ->
                     val emoji = settings.defaultReactionEmoji.ifBlank { "❤️" }
-                    _uiState.update { it.copy(defaultReactionEmoji = emoji) }
+                    _uiState.update {
+                        it.copy(
+                            defaultReactionEmoji = emoji,
+                            aiGifProvider = settings.aiGifProvider,
+                            aiGifCount = clampAiGifCount(settings.aiGifCount),
+                        )
+                    }
                 }
             }
         }
@@ -559,6 +589,7 @@ class TelegramChatViewModel(
         if (current.kind == TelegramChatKind.CHANNEL || current.editingMessage != null) {
             mentionSearchJob?.cancel()
             inlineQueryJob?.cancel()
+            aiGifJob?.cancel()
             _uiState.update {
                 it.copy(
                     draft = value,
@@ -568,10 +599,45 @@ class TelegramChatViewModel(
                     activeInlineBotUsername = null,
                     inlineResults = emptyList(),
                     isLoadingInlineResults = false,
+                    aiGifState = AiGifGenerationState.Idle,
                 )
             }
             return
         }
+
+        val aiGifPrompt = AiGifPromptParser.parsePrompt(value)
+        if (aiGifPrompt != null) {
+            mentionSearchJob?.cancel()
+            inlineQueryJob?.cancel()
+            val existingAiState = current.aiGifState
+            val nextAiState = when {
+                existingAiState is AiGifGenerationState.Results && existingAiState.prompt == aiGifPrompt -> {
+                    existingAiState
+                }
+                existingAiState is AiGifGenerationState.Generating && existingAiState.prompt == aiGifPrompt -> {
+                    existingAiState
+                }
+                else -> {
+                    aiGifJob?.cancel()
+                    AiGifGenerationState.Ready(aiGifPrompt)
+                }
+            }
+            _uiState.update {
+                it.copy(
+                    draft = value,
+                    mentionSuggestions = emptyList(),
+                    showQuickBotChips = false,
+                    quickBotSuggestions = emptyList(),
+                    activeInlineBotUsername = null,
+                    inlineResults = emptyList(),
+                    isLoadingInlineResults = false,
+                    aiGifState = nextAiState,
+                )
+            }
+            return
+        }
+
+        aiGifJob?.cancel()
 
         when (val parsed = parseTelegramAtQuery(value)) {
             is TelegramMentionQuery.MentionPrefix -> {
@@ -588,6 +654,7 @@ class TelegramChatViewModel(
                         activeInlineBotUsername = null,
                         inlineResults = emptyList(),
                         isLoadingInlineResults = false,
+                        aiGifState = AiGifGenerationState.Idle,
                     )
                 }
                 mentionSearchJob = viewModelScope.launch {
@@ -625,6 +692,7 @@ class TelegramChatViewModel(
                         quickBotSuggestions = emptyList(),
                         activeInlineBotUsername = parsed.botUsername,
                         isLoadingInlineResults = true,
+                        aiGifState = AiGifGenerationState.Idle,
                     )
                 }
                 inlineQueryJob = viewModelScope.launch {
@@ -690,6 +758,189 @@ class TelegramChatViewModel(
                         activeInlineBotUsername = null,
                         inlineResults = emptyList(),
                         isLoadingInlineResults = false,
+                        aiGifState = AiGifGenerationState.Idle,
+                    )
+                }
+            }
+        }
+    }
+
+    fun generateAiGifs() {
+        val current = _uiState.value
+        if (current.kind == TelegramChatKind.CHANNEL || current.editingMessage != null) return
+        val prompt = AiGifPromptParser.parsePrompt(current.draft)
+            ?.takeIf { it.isNotBlank() }
+            ?: return
+        val generator = aiGifGenerator ?: run {
+            _uiState.update {
+                it.copy(
+                    aiGifState = AiGifGenerationState.Error(
+                        prompt = prompt,
+                        message = "AI GIF generator is unavailable.",
+                    ),
+                )
+            }
+            return
+        }
+        val settings = settingsRepository?.settings?.value ?: ShieldSettings()
+        val provider = settings.aiGifProvider
+        val count = clampAiGifCount(settings.aiGifCount)
+        val apiKey = when (provider) {
+            AiGifProvider.GEMINI_SPRITE -> settings.aiGifGeminiApiKey
+            AiGifProvider.FAL_VIDEO -> settings.aiGifFalApiKey
+        }.trim()
+
+        if (apiKey.isBlank()) {
+            _uiState.update {
+                it.copy(
+                    aiGifState = AiGifGenerationState.Error(
+                        prompt = prompt,
+                        message = "Add your API key in Settings → AI GIF Generator",
+                        missingApiKey = true,
+                    ),
+                )
+            }
+            return
+        }
+
+        aiGifJob?.cancel()
+        _uiState.update {
+            it.copy(
+                aiGifProvider = provider,
+                aiGifCount = count,
+                aiGifState = AiGifGenerationState.Generating(
+                    prompt = prompt,
+                    completed = 0,
+                    total = count,
+                ),
+            )
+        }
+
+        aiGifJob = viewModelScope.launch {
+            val result = generator.generate(
+                prompt = prompt,
+                provider = provider,
+                apiKey = apiKey,
+                count = count,
+                onProgress = { completed, total ->
+                    _uiState.update { state ->
+                        val gen = state.aiGifState
+                        if (gen is AiGifGenerationState.Generating && gen.prompt == prompt) {
+                            state.copy(
+                                aiGifState = AiGifGenerationState.Generating(
+                                    prompt = prompt,
+                                    completed = completed,
+                                    total = total,
+                                ),
+                            )
+                        } else {
+                            state
+                        }
+                    }
+                },
+            )
+            result.fold(
+                onSuccess = { candidates ->
+                    _uiState.update { state ->
+                        if (AiGifPromptParser.parsePrompt(state.draft) == prompt) {
+                            state.copy(
+                                aiGifState = if (candidates.isEmpty()) {
+                                    AiGifGenerationState.Error(
+                                        prompt = prompt,
+                                        message = "No GIFs were generated. Please try again.",
+                                    )
+                                } else {
+                                    AiGifGenerationState.Results(prompt = prompt, candidates = candidates)
+                                },
+                            )
+                        } else {
+                            state
+                        }
+                    }
+                },
+                onFailure = { error ->
+                    if (error is CancellationException) throw error
+                    _uiState.update { state ->
+                        if (AiGifPromptParser.parsePrompt(state.draft) == prompt) {
+                            state.copy(
+                                aiGifState = AiGifGenerationState.Error(
+                                    prompt = prompt,
+                                    message = error.message?.takeIf { it.isNotBlank() }
+                                        ?: "Failed to generate AI GIFs.",
+                                ),
+                            )
+                        } else {
+                            state
+                        }
+                    }
+                },
+            )
+        }
+    }
+
+    fun cancelAiGifGeneration() {
+        aiGifJob?.cancel()
+        aiGifJob = null
+        _uiState.update { state ->
+            val prompt = AiGifPromptParser.parsePrompt(state.draft)
+            state.copy(
+                aiGifState = if (prompt != null) {
+                    AiGifGenerationState.Ready(prompt)
+                } else {
+                    AiGifGenerationState.Idle
+                },
+            )
+        }
+    }
+
+    fun selectAiGifCandidate(candidate: AiGifCandidate) {
+        val current = _uiState.value
+        if (current.kind == TelegramChatKind.CHANNEL || current.isSending) return
+        aiGifJob?.cancel()
+        aiGifJob = null
+        val replyToId = current.replyingTo?.id
+        _uiState.update { it.copy(isSending = true, errorMessage = null) }
+        viewModelScope.launch {
+            try {
+                val result = telegramClient.sendAnimationMessage(
+                    chatId = chatId,
+                    filePath = candidate.localGifPath,
+                    width = candidate.width,
+                    height = candidate.height,
+                    caption = "",
+                    replyToMessageId = replyToId,
+                )
+                result.fold(
+                    onSuccess = {
+                        _uiState.update {
+                            it.copy(
+                                draft = "",
+                                replyingTo = null,
+                                isSending = false,
+                                errorMessage = null,
+                                aiGifState = AiGifGenerationState.Idle,
+                                scrollToBottomNonce = it.scrollToBottomNonce + 1,
+                            )
+                        }
+                        refresh()
+                    },
+                    onFailure = { error ->
+                        _uiState.update {
+                            it.copy(
+                                isSending = false,
+                                errorMessage = error.message ?: "Failed to send GIF.",
+                            )
+                        }
+                    },
+                )
+            } catch (e: CancellationException) {
+                _uiState.update { it.copy(isSending = false) }
+                throw e
+            } catch (t: Throwable) {
+                _uiState.update {
+                    it.copy(
+                        isSending = false,
+                        errorMessage = t.message ?: "Failed to send GIF.",
                     )
                 }
             }
@@ -915,6 +1166,7 @@ class TelegramChatViewModel(
     fun startEdit(message: TelegramChatMessage) {
         mentionSearchJob?.cancel()
         inlineQueryJob?.cancel()
+        aiGifJob?.cancel()
         _uiState.update {
             it.copy(
                 editingMessage = message,
@@ -929,6 +1181,7 @@ class TelegramChatViewModel(
                 activeInlineBotUsername = null,
                 inlineResults = emptyList(),
                 isLoadingInlineResults = false,
+                aiGifState = AiGifGenerationState.Idle,
             )
         }
     }
@@ -936,6 +1189,7 @@ class TelegramChatViewModel(
     fun cancelEdit() {
         mentionSearchJob?.cancel()
         inlineQueryJob?.cancel()
+        aiGifJob?.cancel()
         _uiState.update {
             it.copy(
                 editingMessage = null,
@@ -946,6 +1200,7 @@ class TelegramChatViewModel(
                 activeInlineBotUsername = null,
                 inlineResults = emptyList(),
                 isLoadingInlineResults = false,
+                aiGifState = AiGifGenerationState.Idle,
             )
         }
     }
@@ -1607,6 +1862,7 @@ class TelegramChatViewModel(
                 )
                 mentionSearchJob?.cancel()
                 inlineQueryJob?.cancel()
+                aiGifJob?.cancel()
                 _uiState.update { state ->
                     val updatedMessages = (state.messages.filterNot { it.id == normalizedSent.id } + normalizedSent)
                         .sortedWith(compareBy<TelegramChatMessage> { it.timestampEpochMs }.thenBy { it.id })
@@ -1622,6 +1878,7 @@ class TelegramChatViewModel(
                         activeInlineBotUsername = null,
                         inlineResults = emptyList(),
                         isLoadingInlineResults = false,
+                        aiGifState = AiGifGenerationState.Idle,
                         isSending = false,
                         errorMessage = null,
                         scrollToBottomNonce = state.scrollToBottomNonce + 1,
@@ -1984,6 +2241,7 @@ class TelegramChatViewModel(
             initialDraft: String = "",
             initialPhotoPath: String? = null,
             initialShareNonce: Long = 0L,
+            aiGifGenerator: AiGifGenerator? = null,
         ): ViewModelProvider.Factory = object : ViewModelProvider.Factory {
             @Suppress("UNCHECKED_CAST")
             override fun <T : ViewModel> create(modelClass: Class<T>): T {
@@ -2001,6 +2259,7 @@ class TelegramChatViewModel(
                     initialDraft = initialDraft,
                     initialPhotoPath = initialPhotoPath,
                     initialShareNonce = initialShareNonce,
+                    aiGifGenerator = aiGifGenerator,
                 ) as T
             }
         }

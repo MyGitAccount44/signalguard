@@ -16,6 +16,7 @@ import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performTextReplacement
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleOwner
 import androidx.lifecycle.LifecycleRegistry
@@ -26,6 +27,7 @@ import com.tgspamshield.data.repository.InMemoryAllowlistRepository
 import com.tgspamshield.data.repository.InMemorySettingsRepository
 import com.tgspamshield.data.telegram.AuthState
 import com.tgspamshield.data.telegram.ConnectionState
+import com.tgspamshield.domain.aigif.AiGifProvider
 import com.tgspamshield.domain.model.AllowedUser
 import com.tgspamshield.domain.model.AppColorTheme
 import com.tgspamshield.domain.model.ShieldSettings
@@ -696,6 +698,68 @@ class SettingsScreenTest {
             .assertIsEnabled()
             .performClick()
         assertEquals(1, checkClicks)
+    }
+
+    @Test
+    fun aiGifGeneratorSettingsCardUpdatesProviderCountAndApiKey() {
+        val viewModel = createViewModel()
+
+        composeRule.setContent {
+            TgSpamShieldTheme {
+                SettingsRoute(
+                    viewModel = viewModel,
+                    onOpenLocalAllowlist = {},
+                )
+            }
+        }
+
+        composeRule.onNodeWithTag("settings_ai_gif_card")
+            .performScrollTo()
+            .assertIsDisplayed()
+        composeRule.onNodeWithText("Get a Gemini API key at aistudio.google.com").assertIsDisplayed()
+
+        // Save Gemini API key
+        composeRule.onNodeWithTag("input_aigif_api_key")
+            .performScrollTo()
+            .performTextReplacement("gemini-key-123")
+        composeRule.onNodeWithTag("btn_save_aigif_key")
+            .performScrollTo()
+            .performClick()
+        assertEquals("gemini-key-123", settingsRepository.settings.value.aiGifGeminiApiKey)
+
+        // Switch count to 4 GIFs
+        composeRule.onNodeWithTag("chip_aigif_count_4")
+            .performScrollTo()
+            .performClick()
+        assertEquals(4, settingsRepository.settings.value.aiGifCount)
+
+        // Switch provider to fal.ai and save fal key
+        composeRule.onNodeWithTag("chip_aigif_fal")
+            .performScrollTo()
+            .performClick()
+        assertEquals(AiGifProvider.FAL_VIDEO, settingsRepository.settings.value.aiGifProvider)
+        composeRule.onNodeWithText("Get a fal.ai API key at fal.ai/dashboard/keys")
+            .performScrollTo()
+            .assertIsDisplayed()
+
+        composeRule.onNodeWithTag("input_aigif_api_key")
+            .performScrollTo()
+            .performTextReplacement("fal-key-456")
+        composeRule.onNodeWithTag("btn_save_aigif_key")
+            .performScrollTo()
+            .performClick()
+        assertEquals("fal-key-456", settingsRepository.settings.value.aiGifFalApiKey)
+
+        // Switch count back to 3 and provider back to Gemini
+        composeRule.onNodeWithTag("chip_aigif_count_3")
+            .performScrollTo()
+            .performClick()
+        assertEquals(3, settingsRepository.settings.value.aiGifCount)
+
+        composeRule.onNodeWithTag("chip_aigif_gemini")
+            .performScrollTo()
+            .performClick()
+        assertEquals(AiGifProvider.GEMINI_SPRITE, settingsRepository.settings.value.aiGifProvider)
     }
 
     private fun createViewModel(appVersion: String = "0.1.0"): SettingsViewModel {

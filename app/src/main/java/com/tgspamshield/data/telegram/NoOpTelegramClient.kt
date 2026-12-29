@@ -104,6 +104,19 @@ class NoOpTelegramClient : TelegramClient {
         Result.success(Unit)
     }
 
+    override suspend fun sendAnimationMessage(
+        chatId: Long,
+        filePath: String,
+        width: Int,
+        height: Int,
+        caption: String,
+        replyToMessageId: Long?,
+    ): Result<Unit> = if (filePath.isBlank()) {
+        Result.failure(IllegalArgumentException("Animation file path is blank"))
+    } else {
+        Result.success(Unit)
+    }
+
     override suspend fun sendDocument(
         chatId: Long,
         filePath: String,

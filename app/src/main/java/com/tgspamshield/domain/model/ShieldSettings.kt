@@ -1,5 +1,8 @@
 package com.tgspamshield.domain.model
 
+import com.tgspamshield.domain.aigif.AiGifProvider
+import com.tgspamshield.domain.aigif.DEFAULT_AI_GIF_COUNT
+
 enum class EnforcementMode {
     BLOCK_AND_DELETE,
     ARCHIVE_AND_MUTE,
@@ -30,5 +33,9 @@ data class ShieldSettings(
     val autoCheckUpdatesEnabled: Boolean = true,
     val lastUpdateCheckEpochMs: Long = 0L,
     val skippedUpdateVersion: String = "",
+    val aiGifProvider: AiGifProvider = AiGifProvider.GEMINI_SPRITE,
+    val aiGifGeminiApiKey: String = "",
+    val aiGifFalApiKey: String = "",
+    val aiGifCount: Int = DEFAULT_AI_GIF_COUNT,
 )
 

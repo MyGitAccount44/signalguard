@@ -1,6 +1,11 @@
 package com.tgspamshield.ui.telegram
 
 import com.tgspamshield.SharedMediaItem
+import com.tgspamshield.data.repository.InMemorySettingsRepository
+import com.tgspamshield.domain.aigif.AiGifCandidate
+import com.tgspamshield.domain.aigif.AiGifGenerationState
+import com.tgspamshield.domain.aigif.AiGifGenerator
+import com.tgspamshield.domain.aigif.AiGifProvider
 import com.tgspamshield.domain.messaging.TelegramCallbackAnswer
 import com.tgspamshield.domain.messaging.TelegramChatKind
 import com.tgspamshield.domain.messaging.TelegramChatMessage
@@ -8,6 +13,7 @@ import com.tgspamshield.domain.messaging.TelegramChatSummary
 import com.tgspamshield.domain.messaging.TelegramInlineButtonType
 import com.tgspamshield.domain.messaging.TelegramInlineKeyboardButton
 import com.tgspamshield.domain.messaging.TelegramReplyKeyboard
+import com.tgspamshield.domain.model.ShieldSettings
 import com.tgspamshield.domain.model.UserProfile
 import com.tgspamshield.domain.model.UserType
 import com.tgspamshield.fakes.FakeTelegramClient
@@ -438,5 +444,139 @@ class TelegramChatViewModelTest {
         )
         advanceUntilIdle()
         assertEquals(1, fakeClient.sentPhotoAlbums.size)
+    }
+
+    @Test
+    fun aiGifPromptBypassesInlineBotQueryAndRegularGifBotStillWorks() = runTest {
+        val fakeClient = FakeTelegramClient()
+        val settingsRepo = InMemorySettingsRepository(
+            ShieldSettings(aiGifGeminiApiKey = "test-gemini-key"),
+        )
+        val viewModel = TelegramChatViewModel(
+            telegramClient = fakeClient,
+            chatId = 909L,
+            title = "Eve",
+            kind = TelegramChatKind.PRIVATE,
+            peerUserId = 909L,
+            settingsRepository = settingsRepo,
+        )
+        advanceUntilIdle()
+
+        viewModel.onDraftChange("@aigif dancing robot")
+        advanceUntilIdle()
+
+        assertEquals(AiGifGenerationState.Ready("dancing robot"), viewModel.uiState.value.aiGifState)
+        assertNull(viewModel.uiState.value.activeInlineBotUsername)
+        assertTrue(fakeClient.inlineBotQueries.isEmpty())
+
+        viewModel.onDraftChange("@gif cat")
+        advanceUntilIdle()
+
+        assertEquals(AiGifGenerationState.Idle, viewModel.uiState.value.aiGifState)
+        assertEquals("gif", viewModel.uiState.value.activeInlineBotUsername)
+        assertEquals(listOf(Triple(909L, "gif", "cat")), fakeClient.inlineBotQueries)
+    }
+
+    @Test
+    fun aiGifGenerationHandlesMissingKeyProgressCancelAndSendingAnimation() = runTest {
+        val fakeClient = FakeTelegramClient()
+        val settingsRepo = InMemorySettingsRepository(ShieldSettings(aiGifGeminiApiKey = ""))
+        val gate = CompletableDeferred<Unit>()
+        val generatedCandidates = listOf(
+            AiGifCandidate("g1", "/tmp/g1.gif", "neon cat", AiGifProvider.GEMINI_SPRITE, 320, 320, 2048L),
+            AiGifCandidate("g2", "/tmp/g2.gif", "neon cat", AiGifProvider.GEMINI_SPRITE, 320, 320, 2048L),
+        )
+        val fakeGenerator = object : AiGifGenerator {
+            override suspend fun generate(
+                prompt: String,
+                provider: AiGifProvider,
+                apiKey: String,
+                count: Int,
+                onProgress: (Int, Int) -> Unit,
+            ): Result<List<AiGifCandidate>> {
+                onProgress(1, count)
+                gate.await()
+                onProgress(count, count)
+                return Result.success(generatedCandidates)
+            }
+        }
+
+        val viewModel = TelegramChatViewModel(
+            telegramClient = fakeClient,
+            chatId = 910L,
+            title = "Frank",
+            kind = TelegramChatKind.PRIVATE,
+            peerUserId = 910L,
+            settingsRepository = settingsRepo,
+            aiGifGenerator = fakeGenerator,
+        )
+        advanceUntilIdle()
+
+        viewModel.onDraftChange("@aigif neon cat")
+        viewModel.generateAiGifs()
+        val missingError = viewModel.uiState.value.aiGifState
+        assertTrue(missingError is AiGifGenerationState.Error)
+        assertTrue((missingError as AiGifGenerationState.Error).missingApiKey)
+
+        // Add key and start generation, then cancel
+        settingsRepo.setAiGifGeminiApiKey("valid-key")
+        viewModel.generateAiGifs()
+        val generating = viewModel.uiState.value.aiGifState
+        assertTrue(generating is AiGifGenerationState.Generating)
+        assertEquals(1, (generating as AiGifGenerationState.Generating).completed)
+
+        viewModel.cancelAiGifGeneration()
+        assertEquals(AiGifGenerationState.Ready("neon cat"), viewModel.uiState.value.aiGifState)
+
+        // Complete generation and select candidate
+        val doneGate = CompletableDeferred<Unit>()
+        val immediateGenerator = object : AiGifGenerator {
+            override suspend fun generate(
+                prompt: String,
+                provider: AiGifProvider,
+                apiKey: String,
+                count: Int,
+                onProgress: (Int, Int) -> Unit,
+            ): Result<List<AiGifCandidate>> {
+                doneGate.complete(Unit)
+                return Result.success(generatedCandidates)
+            }
+        }
+        val viewModel2 = TelegramChatViewModel(
+            telegramClient = fakeClient,
+            chatId = 910L,
+            title = "Frank",
+            kind = TelegramChatKind.PRIVATE,
+            peerUserId = 910L,
+            settingsRepository = settingsRepo,
+            aiGifGenerator = immediateGenerator,
+        )
+        viewModel2.onDraftChange("@aigif neon cat")
+        viewModel2.generateAiGifs()
+        advanceUntilIdle()
+
+        val resultsState = viewModel2.uiState.value.aiGifState
+        assertTrue(resultsState is AiGifGenerationState.Results)
+        assertEquals(2, (resultsState as AiGifGenerationState.Results).candidates.size)
+
+        viewModel2.selectAiGifCandidate(generatedCandidates[1])
+        advanceUntilIdle()
+
+        assertEquals(
+            listOf(
+                FakeTelegramClient.SentAnimationRecord(
+                    chatId = 910L,
+                    filePath = "/tmp/g2.gif",
+                    width = 320,
+                    height = 320,
+                    caption = "",
+                    replyToMessageId = null,
+                ),
+            ),
+            fakeClient.sentAnimations,
+        )
+        assertEquals("", viewModel2.uiState.value.draft)
+        assertEquals(AiGifGenerationState.Idle, viewModel2.uiState.value.aiGifState)
+        assertTrue(viewModel2.uiState.value.scrollToBottomNonce >= 1)
     }
 }

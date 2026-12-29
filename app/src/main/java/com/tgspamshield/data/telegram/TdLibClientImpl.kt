@@ -788,6 +788,54 @@ class TdLibClientImpl(
         }
     }
 
+    override suspend fun sendAnimationMessage(
+        chatId: Long,
+        filePath: String,
+        width: Int,
+        height: Int,
+        caption: String,
+        replyToMessageId: Long?,
+    ): Result<Unit> {
+        val cleanPath = filePath.trim()
+        if (cleanPath.isEmpty()) {
+            return Result.failure(IllegalArgumentException("Animation file path is blank"))
+        }
+        val replyTo = replyToMessageId?.takeIf { it > 0L }?.let {
+            TdApi.InputMessageReplyToMessage(it, null, 0)
+        }
+        val captionFormatted = caption.takeIf { it.isNotBlank() }?.let {
+            TdApi.FormattedText(it, null)
+        }
+        return try {
+            sendQuery<TdApi.Message>(
+                TdApi.SendMessage(
+                    /* chatId = */ chatId,
+                    /* topicId = */ null,
+                    /* replyTo = */ replyTo,
+                    /* options = */ null,
+                    /* replyMarkup = */ null,
+                    /* inputMessageContent = */ TdApi.InputMessageAnimation(
+                        /* animation = */ TdApi.InputFileLocal(cleanPath),
+                        /* thumbnail = */ null,
+                        /* addedStickerFileIds = */ null,
+                        /* duration = */ 0,
+                        /* width = */ width.coerceAtLeast(0),
+                        /* height = */ height.coerceAtLeast(0),
+                        /* caption = */ captionFormatted,
+                        /* showCaptionAboveMedia = */ false,
+                        /* hasSpoiler = */ false,
+                    ),
+                ),
+            )
+            _chatUpdates.tryEmit(chatId)
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (t: Throwable) {
+            Result.failure(t)
+        }
+    }
+
     override suspend fun sendDocument(
         chatId: Long,
         filePath: String,
