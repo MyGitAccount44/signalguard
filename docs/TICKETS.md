@@ -64,6 +64,7 @@
 | M47: Fast Non-Starving Inbox Loading & Collapsible Floating Search (`SignalGuard v1.8.1`, `versionCode = 30`) | `milestone-47-fast-inbox-floating-search` | Completed | PASS (`599/599` tests, `0` lint errors) | `PR #328` |
 | M48: Multi-Photo Sending Across Telegram, SMS/MMS & Share Sheet (`SignalGuard v1.8.2`, `versionCode = 31`) | `milestone-48-multi-photo-send` | Completed | PASS (`614/614` tests, `0` lint errors) | `PR #333` |
 | M49: Lightbox Pinch-to-Zoom, Pan & Double-Tap Zoom (`SignalGuard v1.8.3`, `versionCode = 32`) | `milestone-49-lightbox-pinch-zoom` | Completed | PASS (`623/623` tests, `0` lint errors) | `PR #338` |
+| M50: `@aigif` AI GIF Generator & Beta Update Opt-In Channel (`SignalGuard v1.9.0-beta.1`, `versionCode = 33`) | `milestone-50-ai-gif-generator` | Completed | PASS (`644/644` tests, `0` lint errors) | `PR #344`, `PR #345` |
 
 ## Ticket Board
 | ID | GH Issue / PR | Milestone | Tier | Role | Summary | Status |
@@ -225,6 +226,9 @@
 | `T-4802` | `#332` | M48 | `flash` | `qa_worker` | Full verification, invariant audit & `docs/TICKETS.md` update: invariant audit (all PASS) & Gradle QA (`614/614` tests passed, `0` failures/errors/skipped; `assembleDebug` PASS; `lintDebug` `0` errors / `58` pre-existing warnings / `2` info; 0 bugs found) | DONE |
 | `T-4901` | `#336` / `PR #338` | M49 | `flash` | `dev_worker` | Shared `ZoomableMediaContainer`, pure-Kotlin `ZoomPanMath`, Telegram `PhotoLightboxDialog` & SMS `SmsMediaLightboxDialog` pinch-to-zoom/pan/double-tap integration, version bump to `1.8.3` (`32`), unit & Compose UI tests (`ZoomPanMathTest`, `ZoomableMediaContainerTest`) | DONE (Merged `5a39515`, `PR #338`) |
 | `T-4902` | `#337` | M49 | `flash` | `qa_worker` | Full unit test suite, `assembleDebug`, `lintDebug`, invariant audit, and `docs/TICKETS.md` update (`623/623` tests passed, `0` failures/errors/skipped; `assembleDebug` PASS; `lintDebug` `0` errors / `58` pre-existing warnings / `2` info; all invariants PASS; 0 bugs found) | DONE |
+| `T-5001` | `#341` / `PR #344` | M50 | `flash` | `dev_worker` | `@aigif` Engine, Dual Providers (`GeminiSpriteAiGifClient`, `FalVideoAiGifClient`, `CompositeAiGifGenerator`, `SpriteSheetGifEncoder`, `VideoToGifConverter`, `Gif89aBuilder`, `AiGifPromptParser`), Settings & Chat UI (`AiGifStrip`, `SettingsScreen`, Telegram + SMS chat integration) | DONE (Merged `a1a779b`, `PR #344`) |
+| `T-5001b` | `#343` / `PR #345` | M50 | `flash` | `dev_worker` | Beta Update Opt-In Channel (`v1.9.0-beta.1`, `versionCode = 33`), `includeBetaUpdates` setting, `SemanticVersion` pre-release comparison, `GitHubReleaseParser`, `UpdateDialog` BETA badge & `SettingsScreen` toggle | DONE (Merged `d9722df`, `PR #345`) |
+| `T-5002` | `#342` | M50 | `flash` | `qa_worker` | Full QA Verification & Invariant Audit, and `docs/TICKETS.md` update (`644/644` tests passed across 60 suites, `0` failures/errors/skipped; `assembleDebug` PASS; `lintDebug` `0` errors / `58` pre-existing warnings / `2` info; all AGENTS.md & M50 invariants PASS; 0 bugs found) | DONE |
 
 ## Bug Tracker (`BUG-*` synced with GitHub Issues)
 | Bug ID | GH Issue | Milestone | Found By | Summary | Status |
