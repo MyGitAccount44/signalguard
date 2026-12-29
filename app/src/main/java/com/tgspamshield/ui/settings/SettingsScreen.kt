@@ -41,12 +41,15 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedCard
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -98,6 +101,15 @@ fun SettingsRoute(
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
     val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
+    val snackbarHostState = remember { SnackbarHostState() }
+
+    LaunchedEffect(uiState.statusMessage) {
+        val status = uiState.statusMessage
+        if (!status.isNullOrBlank()) {
+            snackbarHostState.showSnackbar(status)
+            viewModel.dismissStatusMessage()
+        }
+    }
 
     var isDefaultSmsApp by remember(context) {
         mutableStateOf(DefaultSmsRoleHelper.isDefaultSmsApp(context))
@@ -189,6 +201,8 @@ fun SettingsRoute(
         onAiGifCountChange = viewModel::setAiGifCount,
         onSaveAiGifApiKey = viewModel::setAiGifApiKey,
         onSaveAiGifAccountId = viewModel::setAiGifCloudflareAccountId,
+        onSaveAiGifCredentials = viewModel::saveAiGifCredentials,
+        snackbarHostState = snackbarHostState,
     )
 }
 
@@ -230,14 +244,18 @@ fun SettingsContent(
     onAiGifCountChange: (Int) -> Unit = {},
     onSaveAiGifApiKey: (AiGifProvider, String) -> Unit = { _, _ -> },
     onSaveAiGifAccountId: (String) -> Unit = {},
+    onSaveAiGifCredentials: ((AiGifProvider, String, String) -> Unit)? = null,
+    snackbarHostState: SnackbarHostState? = null,
 ) {
-    Column(
-        modifier = modifier
-            .fillMaxSize()
-            .verticalScroll(rememberScrollState())
-            .padding(16.dp),
-        verticalArrangement = Arrangement.spacedBy(16.dp),
-    ) {
+    Column(modifier = modifier.fillMaxSize()) {
+        Column(
+            modifier = Modifier
+                .weight(1f)
+                .fillMaxWidth()
+                .verticalScroll(rememberScrollState())
+                .padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(16.dp),
+        ) {
         Text(
             text = "Settings",
             style = MaterialTheme.typography.headlineSmall,
@@ -347,6 +365,27 @@ fun SettingsContent(
                 mutableStateOf(savedAccountId)
             }
             var showApiKey by remember(activeProvider) { mutableStateOf(false) }
+            var savedFeedbackProvider by remember(activeProvider) {
+                mutableStateOf<AiGifProvider?>(null)
+            }
+
+            val trimmedKeyInput = apiKeyInput.trim()
+            val trimmedAccountIdInput = accountIdInput.trim()
+            val hasSavedKey = savedApiKey.isNotBlank()
+            val isMatchingSaved = if (activeProvider.requiresAccountId) {
+                trimmedKeyInput == savedApiKey && trimmedAccountIdInput == savedAccountId
+            } else {
+                trimmedKeyInput == savedApiKey
+            }
+            val isSavedState = hasSavedKey && isMatchingSaved
+
+            val isDarkTheme = isDarkThemeFor(
+                colorTheme = uiState.settings.colorTheme,
+                themeMode = uiState.settings.themeMode,
+                systemDark = isSystemInDarkTheme(),
+            )
+            val savedGreenColor = if (isDarkTheme) Color(0xFF4ADE80) else Color(0xFF1B873F)
+            val savedBannerContainer = if (isDarkTheme) Color(0xFF143522) else Color(0xFFE6F4EA)
 
             Text(
                 text = "Type @aigif <prompt> in any Telegram or SMS chat to generate custom GIFs.",
@@ -440,11 +479,38 @@ fun SettingsContent(
                 )
             }
 
+            Spacer(modifier = Modifier.height(12.dp))
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(
+                    text = "API Key Status",
+                    style = MaterialTheme.typography.labelLarge,
+                    fontWeight = FontWeight.Medium,
+                )
+                Text(
+                    text = formatAiGifSavedKeyStatus(savedApiKey),
+                    style = MaterialTheme.typography.labelMedium,
+                    fontWeight = if (hasSavedKey) FontWeight.SemiBold else FontWeight.Normal,
+                    color = if (hasSavedKey) {
+                        savedGreenColor
+                    } else {
+                        MaterialTheme.colorScheme.onSurfaceVariant
+                    },
+                    modifier = Modifier.testTag("text_aigif_key_status"),
+                )
+            }
+
             if (activeProvider.requiresAccountId) {
-                Spacer(modifier = Modifier.height(12.dp))
+                Spacer(modifier = Modifier.height(10.dp))
                 OutlinedTextField(
                     value = accountIdInput,
-                    onValueChange = { accountIdInput = it },
+                    onValueChange = {
+                        accountIdInput = it
+                        savedFeedbackProvider = null
+                    },
                     singleLine = true,
                     label = { Text(text = "Cloudflare Account ID") },
                     placeholder = { Text(text = "Account ID from Cloudflare Workers AI") },
@@ -457,7 +523,10 @@ fun SettingsContent(
             Spacer(modifier = Modifier.height(12.dp))
             OutlinedTextField(
                 value = apiKeyInput,
-                onValueChange = { apiKeyInput = it },
+                onValueChange = {
+                    apiKeyInput = it
+                    savedFeedbackProvider = null
+                },
                 singleLine = true,
                 label = {
                     Text(
@@ -497,6 +566,26 @@ fun SettingsContent(
             ) {
                 Text(text = "Get ${activeProvider.displayName} API Key ↗")
             }
+
+            if (savedFeedbackProvider == activeProvider && trimmedKeyInput.isNotEmpty()) {
+                Spacer(modifier = Modifier.height(8.dp))
+                Surface(
+                    shape = RoundedCornerShape(8.dp),
+                    color = savedBannerContainer,
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Text(
+                        text = "✓ Saved ${activeProvider.displayName} API key",
+                        style = MaterialTheme.typography.bodySmall,
+                        fontWeight = FontWeight.SemiBold,
+                        color = savedGreenColor,
+                        modifier = Modifier
+                            .padding(horizontal = 12.dp, vertical = 8.dp)
+                            .testTag("text_aigif_key_saved"),
+                    )
+                }
+            }
+
             Spacer(modifier = Modifier.height(10.dp))
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -505,14 +594,22 @@ fun SettingsContent(
             ) {
                 Button(
                     onClick = {
-                        if (activeProvider.requiresAccountId) {
-                            onSaveAiGifAccountId(accountIdInput.trim())
+                        val cleanKey = apiKeyInput.trim()
+                        val cleanAccountId = accountIdInput.trim()
+                        if (onSaveAiGifCredentials != null) {
+                            onSaveAiGifCredentials(activeProvider, cleanKey, cleanAccountId)
+                        } else {
+                            if (activeProvider.requiresAccountId) {
+                                onSaveAiGifAccountId(cleanAccountId)
+                            }
+                            onSaveAiGifApiKey(activeProvider, cleanKey)
                         }
-                        onSaveAiGifApiKey(activeProvider, apiKeyInput.trim())
+                        savedFeedbackProvider = activeProvider
                     },
+                    enabled = !isSavedState,
                     modifier = Modifier.testTag("btn_save_aigif_key"),
                 ) {
-                    Text(text = "Save")
+                    Text(text = if (isSavedState) "Saved ✓" else "Save")
                 }
             }
         }
@@ -914,6 +1011,14 @@ fun SettingsContent(
                 }
             }
         }
+        }
+
+        if (snackbarHostState != null) {
+            SnackbarHost(
+                hostState = snackbarHostState,
+                modifier = Modifier.fillMaxWidth(),
+            )
+        }
     }
 
     if (uiState.showLogoutConfirmDialog) {
@@ -1225,4 +1330,14 @@ private fun formatActivatedAt(epochSec: Long): String {
     return Instant.ofEpochSecond(epochSec)
         .atZone(ZoneId.systemDefault())
         .format(activatedAtFormatter)
+}
+
+internal fun formatAiGifSavedKeyStatus(savedKey: String): String {
+    val trimmed = savedKey.trim()
+    if (trimmed.isEmpty()) return "No key saved yet"
+    return if (trimmed.length <= 4) {
+        "✓ Key saved (••••)"
+    } else {
+        "✓ Key saved (••••${trimmed.takeLast(4)})"
+    }
 }

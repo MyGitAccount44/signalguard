@@ -20,7 +20,8 @@ import java.util.UUID
 
 class HuggingFaceAiGifClient(
     private val cacheRootDir: File,
-    private val endpointUrl: String = DEFAULT_ENDPOINT,
+    internal val endpointUrl: String = DEFAULT_ENDPOINT,
+    internal val fallbackEndpointUrl: String = FALLBACK_ENDPOINT,
 ) {
     suspend fun generate(
         prompt: String,
@@ -109,12 +110,39 @@ class HuggingFaceAiGifClient(
         }
     }
 
-    private fun requestImageBytes(promptText: String, apiKey: String): ByteArray {
+    internal fun requestImageBytes(promptText: String, apiKey: String): ByteArray {
+        return try {
+            requestImageBytesFromEndpoint(
+                targetUrl = endpointUrl,
+                promptText = promptText,
+                apiKey = apiKey,
+            )
+        } catch (error: AiGifHttpException) {
+            if (shouldFallbackToSecondary(error.httpCode) &&
+                fallbackEndpointUrl.isNotBlank() &&
+                fallbackEndpointUrl != endpointUrl
+            ) {
+                requestImageBytesFromEndpoint(
+                    targetUrl = fallbackEndpointUrl,
+                    promptText = promptText,
+                    apiKey = apiKey,
+                )
+            } else {
+                throw error
+            }
+        }
+    }
+
+    private fun requestImageBytesFromEndpoint(
+        targetUrl: String,
+        promptText: String,
+        apiKey: String,
+    ): ByteArray {
         val requestBody = JSONObject().apply {
             put("inputs", promptText)
         }.toString()
 
-        val conn = (URL(endpointUrl).openConnection() as HttpURLConnection).apply {
+        val conn = (URL(targetUrl).openConnection() as HttpURLConnection).apply {
             requestMethod = "POST"
             connectTimeout = 20_000
             readTimeout = 90_000
@@ -156,8 +184,13 @@ class HuggingFaceAiGifClient(
     }
 
     companion object {
-        private const val DEFAULT_ENDPOINT =
-            "https://router.huggingface.co/hf-inference/models/black-forest-labs/FLUX.1-schnell"
+        internal const val DEFAULT_ENDPOINT =
+            "https://router.huggingface.co/hf-inference/models/stabilityai/stable-diffusion-3-medium-diffusers"
+        internal const val FALLBACK_ENDPOINT =
+            "https://router.huggingface.co/fal-ai/fal-ai/flux/schnell"
+
+        internal fun shouldFallbackToSecondary(httpCode: Int?): Boolean =
+            httpCode == 404 || httpCode == 410 || httpCode == 403
 
         internal fun looksLikeJsonObject(bytes: ByteArray): Boolean {
             for (b in bytes) {
