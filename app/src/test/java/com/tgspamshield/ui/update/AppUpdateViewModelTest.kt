@@ -302,7 +302,43 @@ class AppUpdateViewModelTest {
         assertEquals("1.9.0", settingsRepo.settings.value.skippedUpdateVersion)
     }
 
-    private fun sampleRelease(versionName: String) = AppReleaseInfo(
+    @Test
+    fun checkForUpdatesPassesIncludeBetaUpdatesFlagToRepository() = runTest {
+        val betaRelease = sampleRelease(versionName = "1.9.0-beta.1", isPrerelease = true)
+        val fakeRepo = FakeUpdateRepository(fetchResult = Result.success(betaRelease))
+        val fakeInstaller = FakeApkInstaller()
+        val settingsRepo = InMemorySettingsRepository(
+            ShieldSettings(includeBetaUpdates = false),
+        )
+
+        val viewModel = AppUpdateViewModel(
+            updateRepository = fakeRepo,
+            apkInstaller = fakeInstaller,
+            settingsRepository = settingsRepo,
+            currentVersionName = "1.8.3",
+            clockMs = { 10_000L },
+        )
+
+        // Default OFF -> passes includePreReleases = false
+        viewModel.checkForUpdates(manual = true)
+        advanceUntilIdle()
+        assertEquals(listOf(false), fakeRepo.recordedIncludePreReleases)
+
+        // Opt in to beta -> passes includePreReleases = true and shows beta release dialog
+        viewModel.dismissUpdateDialog()
+        settingsRepo.setIncludeBetaUpdates(true)
+        viewModel.checkForUpdates(manual = true)
+        advanceUntilIdle()
+        assertEquals(listOf(false, true), fakeRepo.recordedIncludePreReleases)
+        assertTrue(viewModel.uiState.value.showDialog)
+        assertEquals(betaRelease, viewModel.uiState.value.availableRelease)
+        assertTrue(viewModel.uiState.value.availableRelease?.isPrerelease == true)
+    }
+
+    private fun sampleRelease(
+        versionName: String,
+        isPrerelease: Boolean = false,
+    ) = AppReleaseInfo(
         versionName = versionName,
         tagName = "v$versionName",
         title = "SignalGuard v$versionName",
@@ -311,6 +347,7 @@ class AppUpdateViewModelTest {
         apkFileName = "signalguard-$versionName.apk",
         apkSizeBytes = 10_485_760L,
         htmlUrl = "https://github.com/MyGitAccount44/signalguard/releases/tag/v$versionName",
+        isPrerelease = isPrerelease,
     )
 
     private class FakeUpdateRepository(
@@ -319,10 +356,12 @@ class AppUpdateViewModelTest {
         var verifySignatureResult: Boolean = true,
     ) : UpdateRepository {
         var fetchCalls = 0
+        val recordedIncludePreReleases = mutableListOf<Boolean>()
         val verifiedPaths = mutableListOf<String>()
 
-        override suspend fun fetchLatestRelease(): Result<AppReleaseInfo> {
+        override suspend fun fetchLatestRelease(includePreReleases: Boolean): Result<AppReleaseInfo> {
             fetchCalls += 1
+            recordedIncludePreReleases.add(includePreReleases)
             return fetchResult
         }
 

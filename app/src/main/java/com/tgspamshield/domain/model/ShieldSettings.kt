@@ -31,6 +31,7 @@ data class ShieldSettings(
     val chatBackgroundPattern: ChatBackgroundPattern = ChatBackgroundPattern.NONE,
     val gradientBubblesEnabled: Boolean = false,
     val autoCheckUpdatesEnabled: Boolean = true,
+    val includeBetaUpdates: Boolean = false,
     val lastUpdateCheckEpochMs: Long = 0L,
     val skippedUpdateVersion: String = "",
     val aiGifProvider: AiGifProvider = AiGifProvider.GEMINI_SPRITE,

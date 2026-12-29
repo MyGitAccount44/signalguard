@@ -567,15 +567,18 @@ class SettingsStoreTest {
 
         val defaults = store1.getSettings()
         assertTrue(defaults.autoCheckUpdatesEnabled)
+        assertFalse(defaults.includeBetaUpdates)
         assertEquals(0L, defaults.lastUpdateCheckEpochMs)
         assertEquals("", defaults.skippedUpdateVersion)
 
         store1.setAutoCheckUpdatesEnabled(false)
+        store1.setIncludeBetaUpdates(true)
         store1.setLastUpdateCheckEpochMs(1_750_000_000_000L)
         store1.setSkippedUpdateVersion("1.8.0")
 
         val updated1 = store1.getSettings()
         assertFalse(updated1.autoCheckUpdatesEnabled)
+        assertTrue(updated1.includeBetaUpdates)
         assertEquals(1_750_000_000_000L, updated1.lastUpdateCheckEpochMs)
         assertEquals("1.8.0", updated1.skippedUpdateVersion)
 
@@ -588,6 +591,7 @@ class SettingsStoreTest {
         val store2 = SettingsStore(dataStore = dataStore2, scope = scope2)
         val reopened = store2.getSettings()
         assertFalse(reopened.autoCheckUpdatesEnabled)
+        assertTrue(reopened.includeBetaUpdates)
         assertEquals(1_750_000_000_000L, reopened.lastUpdateCheckEpochMs)
         assertEquals("1.8.0", reopened.skippedUpdateVersion)
     }

@@ -9,4 +9,5 @@ data class AppReleaseInfo(
     val apkFileName: String,
     val apkSizeBytes: Long,
     val htmlUrl: String,
+    val isPrerelease: Boolean = false,
 )

@@ -220,6 +220,14 @@ class SettingsViewModel(
         }
     }
 
+    fun setIncludeBetaUpdates(enabled: Boolean) {
+        viewModelScope.launch {
+            runSettingsAction {
+                settingsRepository.setIncludeBetaUpdates(enabled)
+            }
+        }
+    }
+
     fun setAiGifProvider(provider: AiGifProvider) {
         viewModelScope.launch {
             runSettingsAction {

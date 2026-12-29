@@ -130,6 +130,10 @@ class InMemorySettingsRepository(initial: ShieldSettings = ShieldSettings()) : S
         stateFlow.update { it.copy(autoCheckUpdatesEnabled = enabled) }
     }
 
+    override suspend fun setIncludeBetaUpdates(enabled: Boolean) {
+        stateFlow.update { it.copy(includeBetaUpdates = enabled) }
+    }
+
     override suspend fun setLastUpdateCheckEpochMs(epochMs: Long) {
         stateFlow.update { it.copy(lastUpdateCheckEpochMs = epochMs.coerceAtLeast(0L)) }
     }
