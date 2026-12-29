@@ -21,3 +21,4 @@ keystore.properties
 .DS_Store
 captures/
 .externalNativeBuild/
+.kotlin/
