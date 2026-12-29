@@ -79,6 +79,15 @@ class FakeTelegramClient(
         val replyToMessageId: Long?,
     )
 
+    data class SentAnimationRecord(
+        val chatId: Long,
+        val filePath: String,
+        val width: Int,
+        val height: Int,
+        val caption: String,
+        val replyToMessageId: Long?,
+    )
+
     data class SentDocumentRecord(
         val chatId: Long,
         val filePath: String,
@@ -119,6 +128,8 @@ class FakeTelegramClient(
     val sentPhotos: MutableList<SentPhotoRecord> = mutableListOf()
     val sentPhotoAlbums: MutableList<SentPhotoAlbumRecord> = mutableListOf()
     var failNextSendPhotoAlbum: Throwable? = null
+    val sentAnimations: MutableList<SentAnimationRecord> = mutableListOf()
+    var failNextSendAnimation: Throwable? = null
     val sentDocuments: MutableList<SentDocumentRecord> = mutableListOf()
     var sendDocumentSuccess: Boolean = true
     val downloadedFileIds: MutableList<Int> = mutableListOf()
@@ -544,6 +555,73 @@ class FakeTelegramClient(
                 ),
             )
         }
+        chatUpdatesFlow.tryEmit(chatId)
+        return Result.success(Unit)
+    }
+
+    override suspend fun sendAnimationMessage(
+        chatId: Long,
+        filePath: String,
+        width: Int,
+        height: Int,
+        caption: String,
+        replyToMessageId: Long?,
+    ): Result<Unit> {
+        record("sendAnimationMessage", chatId)
+        failNextSendAnimation?.let { error ->
+            failNextSendAnimation = null
+            return Result.failure(error)
+        }
+        val cleanPath = filePath.trim()
+        if (cleanPath.isEmpty()) {
+            return Result.failure(IllegalArgumentException("Animation file path is blank"))
+        }
+        sentAnimations.add(
+            SentAnimationRecord(
+                chatId = chatId,
+                filePath = cleanPath,
+                width = width,
+                height = height,
+                caption = caption,
+                replyToMessageId = replyToMessageId,
+            ),
+        )
+        val chatMessages = messagesByChat.getOrPut(chatId) { mutableListOf() }
+        val nextId = (chatMessages.maxOfOrNull { it.id } ?: 0L) + 1L
+        val nextTimestamp = maxOf(
+            System.currentTimeMillis(),
+            (chatMessages.maxOfOrNull { it.timestampEpochMs } ?: 0L) + 1L,
+        )
+        val senderName = formatCurrentUserName()
+        val replyPreview = replyToMessageId?.let { targetId ->
+            chatMessages.find { it.id == targetId }?.toReplyPreview()
+        }
+        val animFile = java.io.File(cleanPath)
+        val message = TelegramChatMessage(
+            id = nextId,
+            chatId = chatId,
+            senderName = senderName,
+            senderUserId = currentUser.id,
+            text = caption.ifBlank { "[GIF]" },
+            timestampEpochMs = nextTimestamp,
+            isOutgoing = true,
+            isMediaPlaceholder = true,
+            canBeEdited = true,
+            canBeDeletedForAll = true,
+            media = TelegramMediaInfo(
+                kind = TelegramMediaKind.ANIMATION,
+                fileId = nextId.toInt(),
+                localPath = cleanPath,
+                fileName = animFile.name.takeIf { it.isNotBlank() },
+                fileSizeBytes = animFile.takeIf { it.exists() }?.length()?.takeIf { it > 0L },
+                width = width,
+                height = height,
+                mimeType = "image/gif",
+            ),
+            replyToMessageId = replyToMessageId,
+            replyPreview = replyPreview,
+        )
+        chatMessages.add(message)
         chatUpdatesFlow.tryEmit(chatId)
         return Result.success(Unit)
     }

@@ -7,6 +7,7 @@ import com.tgspamshield.BuildConfig
 import com.tgspamshield.data.telegram.AuthState
 import com.tgspamshield.data.telegram.ConnectionState
 import com.tgspamshield.data.telegram.TelegramClient
+import com.tgspamshield.domain.aigif.AiGifProvider
 import com.tgspamshield.domain.model.AllowedUser
 import com.tgspamshield.domain.model.ShieldSettings
 import com.tgspamshield.domain.model.UserProfile
@@ -215,6 +216,33 @@ class SettingsViewModel(
         viewModelScope.launch {
             runSettingsAction {
                 settingsRepository.setAutoCheckUpdatesEnabled(enabled)
+            }
+        }
+    }
+
+    fun setAiGifProvider(provider: AiGifProvider) {
+        viewModelScope.launch {
+            runSettingsAction {
+                settingsRepository.setAiGifProvider(provider)
+            }
+        }
+    }
+
+    fun setAiGifCount(count: Int) {
+        viewModelScope.launch {
+            runSettingsAction {
+                settingsRepository.setAiGifCount(count)
+            }
+        }
+    }
+
+    fun setAiGifApiKey(provider: AiGifProvider, apiKey: String) {
+        viewModelScope.launch {
+            runSettingsAction {
+                when (provider) {
+                    AiGifProvider.GEMINI_SPRITE -> settingsRepository.setAiGifGeminiApiKey(apiKey)
+                    AiGifProvider.FAL_VIDEO -> settingsRepository.setAiGifFalApiKey(apiKey)
+                }
             }
         }
     }

@@ -1,5 +1,6 @@
 package com.tgspamshield.domain.repository
 
+import com.tgspamshield.domain.aigif.AiGifProvider
 import com.tgspamshield.domain.model.AppColorTheme
 import com.tgspamshield.domain.model.ChatBackgroundPattern
 import com.tgspamshield.domain.model.EnforcementMode
@@ -33,6 +34,10 @@ interface SettingsRepository {
     suspend fun setAutoCheckUpdatesEnabled(enabled: Boolean)
     suspend fun setLastUpdateCheckEpochMs(epochMs: Long)
     suspend fun setSkippedUpdateVersion(versionName: String)
+    suspend fun setAiGifProvider(provider: AiGifProvider)
+    suspend fun setAiGifGeminiApiKey(apiKey: String)
+    suspend fun setAiGifFalApiKey(apiKey: String)
+    suspend fun setAiGifCount(count: Int)
     suspend fun updateSettings(transform: (ShieldSettings) -> ShieldSettings)
 }
 

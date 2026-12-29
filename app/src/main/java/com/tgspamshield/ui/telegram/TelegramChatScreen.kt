@@ -123,6 +123,8 @@ import androidx.compose.ui.window.DialogProperties
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.tgspamshield.data.telegram.TelegramClient
 import com.tgspamshield.data.telegram.normalizeTelegramReactionEmoji
+import com.tgspamshield.domain.aigif.AiGifCandidate
+import com.tgspamshield.domain.aigif.AiGifGenerationState
 import com.tgspamshield.domain.messaging.TelegramChatKind
 import com.tgspamshield.domain.messaging.TelegramChatMessage
 import com.tgspamshield.domain.messaging.TelegramChatSummary
@@ -141,6 +143,7 @@ import com.tgspamshield.domain.messaging.isEditableByUser
 import com.tgspamshield.domain.messaging.resolveTelegramDeliveryStatus
 import com.tgspamshield.domain.model.TelegramInlineResult
 import com.tgspamshield.domain.model.TelegramMentionSuggestion
+import com.tgspamshield.ui.common.AiGifStrip
 import com.tgspamshield.ui.common.AttachFileIcon
 import com.tgspamshield.ui.common.ChatBubbleBox
 import com.tgspamshield.ui.common.ChatDateDivider
@@ -318,6 +321,9 @@ fun TelegramChatRoute(
         onDismissCallbackAlert = viewModel::dismissCallbackAlert,
         onReplyKeyboardButtonClick = viewModel::onReplyKeyboardButtonClick,
         onToggleReplyKeyboard = viewModel::toggleReplyKeyboard,
+        onGenerateAiGifs = viewModel::generateAiGifs,
+        onCancelAiGifGeneration = viewModel::cancelAiGifGeneration,
+        onSelectAiGifCandidate = viewModel::selectAiGifCandidate,
         modifier = modifier,
     )
 }
@@ -370,6 +376,9 @@ fun TelegramChatContent(
     onDismissCallbackAlert: () -> Unit = {},
     onReplyKeyboardButtonClick: (String) -> Unit = {},
     onToggleReplyKeyboard: () -> Unit = {},
+    onGenerateAiGifs: () -> Unit = {},
+    onCancelAiGifGeneration: () -> Unit = {},
+    onSelectAiGifCandidate: (AiGifCandidate) -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     val listState = rememberLazyListState()
@@ -1448,27 +1457,39 @@ fun TelegramChatContent(
                         }
                     }
 
-                    val activeInlineBot = uiState.activeInlineBotUsername
-                    if (activeInlineBot != null) {
-                        InlineBotResultsBar(
-                            botUsername = activeInlineBot,
-                            results = uiState.inlineResults,
-                            isLoading = uiState.isLoadingInlineResults,
-                            downloadedPaths = uiState.downloadedPaths,
-                            downloadingFileIds = uiState.downloadingFileIds,
-                            onSelectResult = onSelectInlineResult,
+                    if (uiState.aiGifState !is AiGifGenerationState.Idle) {
+                        AiGifStrip(
+                            state = uiState.aiGifState,
+                            provider = uiState.aiGifProvider,
+                            count = uiState.aiGifCount,
+                            onGenerate = onGenerateAiGifs,
+                            onCancel = onCancelAiGifGeneration,
+                            onSelectCandidate = onSelectAiGifCandidate,
+                            isSending = uiState.isSending,
                         )
-                    } else if (uiState.showQuickBotChips || uiState.mentionSuggestions.isNotEmpty()) {
-                        MentionAndQuickBotBar(
-                            quickBotSuggestions = if (uiState.showQuickBotChips) {
-                                uiState.quickBotSuggestions
-                            } else {
-                                emptyList()
-                            },
-                            mentionSuggestions = uiState.mentionSuggestions,
-                            onSelectQuickBot = onSelectQuickBot,
-                            onSelectMention = onSelectMention,
-                        )
+                    } else {
+                        val activeInlineBot = uiState.activeInlineBotUsername
+                        if (activeInlineBot != null) {
+                            InlineBotResultsBar(
+                                botUsername = activeInlineBot,
+                                results = uiState.inlineResults,
+                                isLoading = uiState.isLoadingInlineResults,
+                                downloadedPaths = uiState.downloadedPaths,
+                                downloadingFileIds = uiState.downloadingFileIds,
+                                onSelectResult = onSelectInlineResult,
+                            )
+                        } else if (uiState.showQuickBotChips || uiState.mentionSuggestions.isNotEmpty()) {
+                            MentionAndQuickBotBar(
+                                quickBotSuggestions = if (uiState.showQuickBotChips) {
+                                    uiState.quickBotSuggestions
+                                } else {
+                                    emptyList()
+                                },
+                                mentionSuggestions = uiState.mentionSuggestions,
+                                onSelectQuickBot = onSelectQuickBot,
+                                onSelectMention = onSelectMention,
+                            )
+                        }
                     }
 
                     val activeReplyKeyboard = uiState.activeReplyKeyboard

@@ -40,6 +40,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedCard
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
@@ -57,6 +58,8 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
@@ -65,6 +68,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.tgspamshield.ShieldApplication
 import com.tgspamshield.data.telegram.ConnectionState
 import com.tgspamshield.data.telegram.normalizeTelegramReactionEmoji
+import com.tgspamshield.domain.aigif.AiGifProvider
 import com.tgspamshield.domain.messaging.MessageSource
 import com.tgspamshield.domain.model.AppColorTheme
 import com.tgspamshield.domain.model.ThemeMode
@@ -179,6 +183,9 @@ fun SettingsRoute(
         updateCheckInProgress = updateCheckInProgress,
         updateCheckStatusMessage = updateCheckStatusMessage,
         onCheckForUpdates = onCheckForUpdates,
+        onAiGifProviderChange = viewModel::setAiGifProvider,
+        onAiGifCountChange = viewModel::setAiGifCount,
+        onSaveAiGifApiKey = viewModel::setAiGifApiKey,
     )
 }
 
@@ -215,6 +222,9 @@ fun SettingsContent(
     updateCheckInProgress: Boolean = false,
     updateCheckStatusMessage: String? = null,
     onCheckForUpdates: () -> Unit = {},
+    onAiGifProviderChange: (AiGifProvider) -> Unit = {},
+    onAiGifCountChange: (Int) -> Unit = {},
+    onSaveAiGifApiKey: (AiGifProvider, String) -> Unit = { _, _ -> },
 ) {
     Column(
         modifier = modifier
@@ -308,6 +318,135 @@ fun SettingsContent(
                         },
                         modifier = Modifier.testTag("chip_default_reaction_$emoji"),
                     )
+                }
+            }
+        }
+
+        SettingsSectionCard(
+            title = "AI GIF Generator (@aigif)",
+            modifier = Modifier.testTag("settings_ai_gif_card"),
+        ) {
+            val activeProvider = uiState.settings.aiGifProvider
+            val savedApiKey = when (activeProvider) {
+                AiGifProvider.GEMINI_SPRITE -> uiState.settings.aiGifGeminiApiKey
+                AiGifProvider.FAL_VIDEO -> uiState.settings.aiGifFalApiKey
+            }
+            var apiKeyInput by remember(activeProvider, savedApiKey) {
+                mutableStateOf(savedApiKey)
+            }
+            var showApiKey by remember(activeProvider) { mutableStateOf(false) }
+
+            Text(
+                text = "Type @aigif <prompt> in any Telegram or SMS chat to generate custom GIFs.",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            Spacer(modifier = Modifier.height(10.dp))
+            Text(
+                text = "Provider",
+                style = MaterialTheme.typography.labelLarge,
+                fontWeight = FontWeight.Medium,
+            )
+            Spacer(modifier = Modifier.height(6.dp))
+            FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                FilterChip(
+                    selected = activeProvider == AiGifProvider.GEMINI_SPRITE,
+                    onClick = { onAiGifProviderChange(AiGifProvider.GEMINI_SPRITE) },
+                    label = { Text(text = AiGifProvider.GEMINI_SPRITE.displayName) },
+                    modifier = Modifier.testTag("chip_aigif_gemini"),
+                )
+                FilterChip(
+                    selected = activeProvider == AiGifProvider.FAL_VIDEO,
+                    onClick = { onAiGifProviderChange(AiGifProvider.FAL_VIDEO) },
+                    label = { Text(text = AiGifProvider.FAL_VIDEO.displayName) },
+                    modifier = Modifier.testTag("chip_aigif_fal"),
+                )
+            }
+            Spacer(modifier = Modifier.height(4.dp))
+            Text(
+                text = activeProvider.description,
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+
+            Spacer(modifier = Modifier.height(12.dp))
+            Text(
+                text = "GIFs per prompt",
+                style = MaterialTheme.typography.labelLarge,
+                fontWeight = FontWeight.Medium,
+            )
+            Spacer(modifier = Modifier.height(6.dp))
+            FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                FilterChip(
+                    selected = uiState.settings.aiGifCount == 3,
+                    onClick = { onAiGifCountChange(3) },
+                    label = { Text(text = "3 GIFs") },
+                    modifier = Modifier.testTag("chip_aigif_count_3"),
+                )
+                FilterChip(
+                    selected = uiState.settings.aiGifCount == 4,
+                    onClick = { onAiGifCountChange(4) },
+                    label = { Text(text = "4 GIFs") },
+                    modifier = Modifier.testTag("chip_aigif_count_4"),
+                )
+            }
+
+            Spacer(modifier = Modifier.height(12.dp))
+            OutlinedTextField(
+                value = apiKeyInput,
+                onValueChange = { apiKeyInput = it },
+                singleLine = true,
+                label = {
+                    Text(
+                        text = when (activeProvider) {
+                            AiGifProvider.GEMINI_SPRITE -> "Gemini API Key"
+                            AiGifProvider.FAL_VIDEO -> "fal.ai API Key"
+                        },
+                    )
+                },
+                visualTransformation = if (showApiKey) {
+                    VisualTransformation.None
+                } else {
+                    PasswordVisualTransformation()
+                },
+                trailingIcon = {
+                    TextButton(
+                        onClick = { showApiKey = !showApiKey },
+                        modifier = Modifier.testTag("btn_toggle_aigif_key_visibility"),
+                    ) {
+                        Text(text = if (showApiKey) "Hide" else "Show")
+                    }
+                },
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("input_aigif_api_key"),
+            )
+            Spacer(modifier = Modifier.height(6.dp))
+            Text(
+                text = when (activeProvider) {
+                    AiGifProvider.GEMINI_SPRITE -> "Get a Gemini API key at aistudio.google.com"
+                    AiGifProvider.FAL_VIDEO -> "Get a fal.ai API key at fal.ai/dashboard/keys"
+                },
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            Spacer(modifier = Modifier.height(10.dp))
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.End,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Button(
+                    onClick = { onSaveAiGifApiKey(activeProvider, apiKeyInput.trim()) },
+                    modifier = Modifier.testTag("btn_save_aigif_key"),
+                ) {
+                    Text(text = "Save")
                 }
             }
         }

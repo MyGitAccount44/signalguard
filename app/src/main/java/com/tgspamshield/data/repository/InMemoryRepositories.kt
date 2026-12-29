@@ -1,5 +1,7 @@
 package com.tgspamshield.data.repository
 
+import com.tgspamshield.domain.aigif.AiGifProvider
+import com.tgspamshield.domain.aigif.clampAiGifCount
 import com.tgspamshield.domain.model.AllowedUser
 import com.tgspamshield.domain.model.AppColorTheme
 import com.tgspamshield.domain.model.BlockedEvent
@@ -136,12 +138,31 @@ class InMemorySettingsRepository(initial: ShieldSettings = ShieldSettings()) : S
         stateFlow.update { it.copy(skippedUpdateVersion = versionName.trim()) }
     }
 
+    override suspend fun setAiGifProvider(provider: AiGifProvider) {
+        stateFlow.update { it.copy(aiGifProvider = provider) }
+    }
+
+    override suspend fun setAiGifGeminiApiKey(apiKey: String) {
+        stateFlow.update { it.copy(aiGifGeminiApiKey = apiKey.trim()) }
+    }
+
+    override suspend fun setAiGifFalApiKey(apiKey: String) {
+        stateFlow.update { it.copy(aiGifFalApiKey = apiKey.trim()) }
+    }
+
+    override suspend fun setAiGifCount(count: Int) {
+        stateFlow.update { it.copy(aiGifCount = clampAiGifCount(count)) }
+    }
+
     override suspend fun updateSettings(transform: (ShieldSettings) -> ShieldSettings) {
         stateFlow.update { current ->
             val updated = transform(current)
             updated.copy(
                 messageTextSizeSp = clampMessageTextSizeSp(updated.messageTextSizeSp),
                 messageCornerRadiusDp = clampMessageCornerRadiusDp(updated.messageCornerRadiusDp),
+                aiGifGeminiApiKey = updated.aiGifGeminiApiKey.trim(),
+                aiGifFalApiKey = updated.aiGifFalApiKey.trim(),
+                aiGifCount = clampAiGifCount(updated.aiGifCount),
             )
         }
     }

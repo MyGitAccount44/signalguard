@@ -6,12 +6,21 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
 import com.tgspamshield.SharedMediaItem
+import com.tgspamshield.domain.aigif.AiGifCandidate
+import com.tgspamshield.domain.aigif.AiGifGenerationState
+import com.tgspamshield.domain.aigif.AiGifGenerator
+import com.tgspamshield.domain.aigif.AiGifPromptParser
+import com.tgspamshield.domain.aigif.AiGifProvider
+import com.tgspamshield.domain.aigif.DEFAULT_AI_GIF_COUNT
+import com.tgspamshield.domain.aigif.clampAiGifCount
+import com.tgspamshield.domain.model.ShieldSettings
 import com.tgspamshield.domain.repository.SettingsRepository
 import com.tgspamshield.domain.sms.IncomingSmsNotifier
 import com.tgspamshield.domain.sms.SmsMessageRecord
 import com.tgspamshield.domain.sms.SmsStore
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -37,6 +46,9 @@ data class SmsThreadUiState(
     val actionMenuMessage: SmsMessageRecord? = null,
     val showForwardDialogForText: String? = null,
     val scrollToBottomNonce: Int = 0,
+    val aiGifState: AiGifGenerationState = AiGifGenerationState.Idle,
+    val aiGifProvider: AiGifProvider = AiGifProvider.GEMINI_SPRITE,
+    val aiGifCount: Int = DEFAULT_AI_GIF_COUNT,
 )
 
 class SmsThreadViewModel(
@@ -50,6 +62,7 @@ class SmsThreadViewModel(
     initialMediaPath: String? = null,
     initialMediaMimeType: String? = null,
     initialShareNonce: Long = 0L,
+    private val aiGifGenerator: AiGifGenerator? = null,
 ) : ViewModel() {
 
     private val cleanInitialMediaPath = initialMediaPath?.trim()?.takeIf { it.isNotEmpty() }
@@ -69,9 +82,19 @@ class SmsThreadViewModel(
             stagedMediaMimeType = cleanInitialMediaMime,
             defaultReactionEmoji = settingsRepository?.settings?.value?.defaultReactionEmoji
                 ?.ifBlank { "❤️" } ?: "❤️",
+            aiGifState = AiGifPromptParser.parsePrompt(initialDraft)?.let {
+                AiGifGenerationState.Ready(it)
+            } ?: AiGifGenerationState.Idle,
+            aiGifProvider = settingsRepository?.settings?.value?.aiGifProvider
+                ?: AiGifProvider.GEMINI_SPRITE,
+            aiGifCount = clampAiGifCount(
+                settingsRepository?.settings?.value?.aiGifCount ?: DEFAULT_AI_GIF_COUNT,
+            ),
         ),
     )
     val uiState: StateFlow<SmsThreadUiState> = _uiState.asStateFlow()
+
+    private var aiGifJob: Job? = null
 
     init {
         if (initialThreadId > 0L) {
@@ -82,7 +105,13 @@ class SmsThreadViewModel(
             viewModelScope.launch {
                 settingsRepository.settings.collect { settings ->
                     val emoji = settings.defaultReactionEmoji.ifBlank { "❤️" }
-                    _uiState.update { it.copy(defaultReactionEmoji = emoji) }
+                    _uiState.update {
+                        it.copy(
+                            defaultReactionEmoji = emoji,
+                            aiGifProvider = settings.aiGifProvider,
+                            aiGifCount = clampAiGifCount(settings.aiGifCount),
+                        )
+                    }
                 }
             }
         }
@@ -104,7 +133,268 @@ class SmsThreadViewModel(
     }
 
     fun onDraftChange(value: String) {
-        _uiState.update { it.copy(draft = value) }
+        val aiGifPrompt = AiGifPromptParser.parsePrompt(value)
+        if (aiGifPrompt != null) {
+            val currentState = _uiState.value.aiGifState
+            val nextAiState = when {
+                currentState is AiGifGenerationState.Results && currentState.prompt == aiGifPrompt -> {
+                    currentState
+                }
+                currentState is AiGifGenerationState.Generating && currentState.prompt == aiGifPrompt -> {
+                    currentState
+                }
+                else -> {
+                    aiGifJob?.cancel()
+                    AiGifGenerationState.Ready(aiGifPrompt)
+                }
+            }
+            _uiState.update {
+                it.copy(
+                    draft = value,
+                    aiGifState = nextAiState,
+                )
+            }
+        } else {
+            aiGifJob?.cancel()
+            aiGifJob = null
+            _uiState.update {
+                it.copy(
+                    draft = value,
+                    aiGifState = AiGifGenerationState.Idle,
+                )
+            }
+        }
+    }
+
+    fun generateAiGifs() {
+        val current = _uiState.value
+        val prompt = AiGifPromptParser.parsePrompt(current.draft)
+            ?.takeIf { it.isNotBlank() }
+            ?: return
+        val generator = aiGifGenerator ?: run {
+            _uiState.update {
+                it.copy(
+                    aiGifState = AiGifGenerationState.Error(
+                        prompt = prompt,
+                        message = "AI GIF generator is unavailable.",
+                    ),
+                )
+            }
+            return
+        }
+        val settings = settingsRepository?.settings?.value ?: ShieldSettings()
+        val provider = settings.aiGifProvider
+        val count = clampAiGifCount(settings.aiGifCount)
+        val apiKey = when (provider) {
+            AiGifProvider.GEMINI_SPRITE -> settings.aiGifGeminiApiKey
+            AiGifProvider.FAL_VIDEO -> settings.aiGifFalApiKey
+        }.trim()
+
+        if (apiKey.isBlank()) {
+            _uiState.update {
+                it.copy(
+                    aiGifState = AiGifGenerationState.Error(
+                        prompt = prompt,
+                        message = "Add your API key in Settings → AI GIF Generator",
+                        missingApiKey = true,
+                    ),
+                )
+            }
+            return
+        }
+
+        aiGifJob?.cancel()
+        _uiState.update {
+            it.copy(
+                aiGifProvider = provider,
+                aiGifCount = count,
+                aiGifState = AiGifGenerationState.Generating(
+                    prompt = prompt,
+                    completed = 0,
+                    total = count,
+                ),
+            )
+        }
+
+        aiGifJob = viewModelScope.launch {
+            val result = generator.generate(
+                prompt = prompt,
+                provider = provider,
+                apiKey = apiKey,
+                count = count,
+                onProgress = { completed, total ->
+                    _uiState.update { state ->
+                        val gen = state.aiGifState
+                        if (gen is AiGifGenerationState.Generating && gen.prompt == prompt) {
+                            state.copy(
+                                aiGifState = AiGifGenerationState.Generating(
+                                    prompt = prompt,
+                                    completed = completed,
+                                    total = total,
+                                ),
+                            )
+                        } else {
+                            state
+                        }
+                    }
+                },
+            )
+            result.fold(
+                onSuccess = { candidates ->
+                    _uiState.update { state ->
+                        if (AiGifPromptParser.parsePrompt(state.draft) == prompt) {
+                            state.copy(
+                                aiGifState = if (candidates.isEmpty()) {
+                                    AiGifGenerationState.Error(
+                                        prompt = prompt,
+                                        message = "No GIFs were generated. Please try again.",
+                                    )
+                                } else {
+                                    AiGifGenerationState.Results(prompt = prompt, candidates = candidates)
+                                },
+                            )
+                        } else {
+                            state
+                        }
+                    }
+                },
+                onFailure = { error ->
+                    if (error is CancellationException) throw error
+                    _uiState.update { state ->
+                        if (AiGifPromptParser.parsePrompt(state.draft) == prompt) {
+                            state.copy(
+                                aiGifState = AiGifGenerationState.Error(
+                                    prompt = prompt,
+                                    message = error.message?.takeIf { it.isNotBlank() }
+                                        ?: "Failed to generate AI GIFs.",
+                                ),
+                            )
+                        } else {
+                            state
+                        }
+                    }
+                },
+            )
+        }
+    }
+
+    fun cancelAiGifGeneration() {
+        aiGifJob?.cancel()
+        aiGifJob = null
+        _uiState.update { state ->
+            val prompt = AiGifPromptParser.parsePrompt(state.draft)
+            state.copy(
+                aiGifState = if (prompt != null) {
+                    AiGifGenerationState.Ready(prompt)
+                } else {
+                    AiGifGenerationState.Idle
+                },
+            )
+        }
+    }
+
+    fun selectAiGifCandidate(
+        candidate: AiGifCandidate,
+        hasSendPermission: Boolean = true,
+    ) {
+        sendMediaMessage(
+            filePath = candidate.localGifPath,
+            mimeType = "image/gif",
+            hasSendPermission = hasSendPermission,
+        )
+    }
+
+    fun sendMediaMessage(
+        filePath: String,
+        mimeType: String,
+        hasSendPermission: Boolean = true,
+    ) {
+        val cleanPath = filePath.trim()
+        if (cleanPath.isEmpty()) return
+        val current = _uiState.value
+        if (current.isSending) return
+        val address = current.address.trim()
+        if (address.isBlank()) return
+
+        if (!hasSendPermission) {
+            _uiState.update {
+                it.copy(errorMessage = "Grant SEND_SMS permission to send messages.")
+            }
+            return
+        }
+
+        aiGifJob?.cancel()
+        aiGifJob = null
+        val cleanMime = mimeType.trim().ifEmpty { "image/jpeg" }
+        _uiState.update { it.copy(isSending = true, errorMessage = null) }
+        viewModelScope.launch {
+            try {
+                val result = smsStore.sendMmsWithResult(
+                    address = address,
+                    mediaPath = cleanPath,
+                    mimeType = cleanMime,
+                    caption = "",
+                )
+                if (!result.success) {
+                    _uiState.update {
+                        it.copy(
+                            isSending = false,
+                            errorMessage = result.errorMessage ?: "Failed to send MMS.",
+                        )
+                    }
+                    return@launch
+                }
+
+                val currentThreadId = _uiState.value.threadId
+                val resolvedThreadId = if (currentThreadId > 0L) {
+                    currentThreadId
+                } else {
+                    smsStore.getThreads()
+                        .firstOrNull { it.address == address }
+                        ?.threadId
+                        ?: currentThreadId
+                }
+
+                _uiState.update {
+                    it.copy(
+                        threadId = resolvedThreadId,
+                        draft = "",
+                        stagedMediaPath = null,
+                        stagedMediaMimeType = null,
+                        aiGifState = AiGifGenerationState.Idle,
+                        isSending = false,
+                        errorMessage = null,
+                        scrollToBottomNonce = if (resolvedThreadId <= 0L) {
+                            it.scrollToBottomNonce + 1
+                        } else {
+                            it.scrollToBottomNonce
+                        },
+                    )
+                }
+
+                if (resolvedThreadId > 0L) {
+                    incomingSmsNotifier?.activeThreadId = resolvedThreadId
+                    incomingSmsNotifier?.cancelThreadNotification(resolvedThreadId)
+                    val refreshed = smsStore.getMessagesForThread(resolvedThreadId)
+                        .sortedWith(compareBy<SmsMessageRecord> { it.dateEpochMs }.thenBy { it.id })
+                    _uiState.update {
+                        it.copy(
+                            messages = refreshed,
+                            scrollToBottomNonce = it.scrollToBottomNonce + 1,
+                        )
+                    }
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (t: Throwable) {
+                _uiState.update {
+                    it.copy(
+                        isSending = false,
+                        errorMessage = t.message ?: "Failed to send MMS.",
+                    )
+                }
+            }
+        }
     }
 
     fun stageMediaFromUri(
@@ -287,12 +577,15 @@ class SmsThreadViewModel(
                             ?: currentThreadId
                     }
 
+                    aiGifJob?.cancel()
+                    aiGifJob = null
                     _uiState.update {
                         it.copy(
                             threadId = resolvedThreadId,
                             draft = "",
                             stagedMediaPath = null,
                             stagedMediaMimeType = null,
+                            aiGifState = AiGifGenerationState.Idle,
                             isSending = false,
                             errorMessage = null,
                             scrollToBottomNonce = if (resolvedThreadId <= 0L) {
@@ -347,10 +640,13 @@ class SmsThreadViewModel(
                     null
                 }
 
+                aiGifJob?.cancel()
+                aiGifJob = null
                 _uiState.update {
                     it.copy(
                         threadId = updatedThreadId,
                         draft = "",
+                        aiGifState = AiGifGenerationState.Idle,
                         isSending = false,
                         errorMessage = saveWarning,
                         scrollToBottomNonce = if (updatedThreadId <= 0L) {
@@ -737,6 +1033,7 @@ class SmsThreadViewModel(
             initialMediaPath: String? = null,
             initialMediaMimeType: String? = null,
             initialShareNonce: Long = 0L,
+            aiGifGenerator: AiGifGenerator? = null,
         ): ViewModelProvider.Factory = object : ViewModelProvider.Factory {
             @Suppress("UNCHECKED_CAST")
             override fun <T : ViewModel> create(modelClass: Class<T>): T {
@@ -753,6 +1050,7 @@ class SmsThreadViewModel(
                     initialMediaPath = initialMediaPath,
                     initialMediaMimeType = initialMediaMimeType,
                     initialShareNonce = initialShareNonce,
+                    aiGifGenerator = aiGifGenerator,
                 ) as T
             }
         }

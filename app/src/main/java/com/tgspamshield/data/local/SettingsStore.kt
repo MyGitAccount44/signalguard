@@ -12,6 +12,9 @@ import androidx.datastore.preferences.core.intPreferencesKey
 import androidx.datastore.preferences.core.longPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.core.stringSetPreferencesKey
+import com.tgspamshield.domain.aigif.AiGifProvider
+import com.tgspamshield.domain.aigif.DEFAULT_AI_GIF_COUNT
+import com.tgspamshield.domain.aigif.clampAiGifCount
 import com.tgspamshield.domain.model.AppColorTheme
 import com.tgspamshield.domain.model.ChatBackgroundPattern
 import com.tgspamshield.domain.model.DEFAULT_MESSAGE_CORNER_DP
@@ -242,6 +245,34 @@ class SettingsStore(
         }
     }
 
+    override suspend fun setAiGifProvider(provider: AiGifProvider) {
+        dataStore.edit { prefs ->
+            prefs[KEY_AI_GIF_PROVIDER] = provider.id
+            _settings.value = prefs.toShieldSettings()
+        }
+    }
+
+    override suspend fun setAiGifGeminiApiKey(apiKey: String) {
+        dataStore.edit { prefs ->
+            prefs[KEY_AI_GIF_GEMINI_API_KEY] = apiKey.trim()
+            _settings.value = prefs.toShieldSettings()
+        }
+    }
+
+    override suspend fun setAiGifFalApiKey(apiKey: String) {
+        dataStore.edit { prefs ->
+            prefs[KEY_AI_GIF_FAL_API_KEY] = apiKey.trim()
+            _settings.value = prefs.toShieldSettings()
+        }
+    }
+
+    override suspend fun setAiGifCount(count: Int) {
+        dataStore.edit { prefs ->
+            prefs[KEY_AI_GIF_COUNT] = clampAiGifCount(count)
+            _settings.value = prefs.toShieldSettings()
+        }
+    }
+
     override suspend fun updateSettings(transform: (ShieldSettings) -> ShieldSettings) {
         dataStore.edit { prefs ->
             val current = prefs.toShieldSettings()
@@ -284,6 +315,10 @@ class SettingsStore(
             autoCheckUpdatesEnabled = this[KEY_AUTO_CHECK_UPDATES_ENABLED] ?: true,
             lastUpdateCheckEpochMs = (this[KEY_LAST_UPDATE_CHECK_EPOCH_MS] ?: 0L).coerceAtLeast(0L),
             skippedUpdateVersion = this[KEY_SKIPPED_UPDATE_VERSION]?.trim().orEmpty(),
+            aiGifProvider = AiGifProvider.fromId(this[KEY_AI_GIF_PROVIDER]),
+            aiGifGeminiApiKey = this[KEY_AI_GIF_GEMINI_API_KEY]?.trim().orEmpty(),
+            aiGifFalApiKey = this[KEY_AI_GIF_FAL_API_KEY]?.trim().orEmpty(),
+            aiGifCount = clampAiGifCount(this[KEY_AI_GIF_COUNT] ?: DEFAULT_AI_GIF_COUNT),
         )
     }
 
@@ -311,6 +346,10 @@ class SettingsStore(
         this[KEY_AUTO_CHECK_UPDATES_ENABLED] = settings.autoCheckUpdatesEnabled
         this[KEY_LAST_UPDATE_CHECK_EPOCH_MS] = settings.lastUpdateCheckEpochMs.coerceAtLeast(0L)
         this[KEY_SKIPPED_UPDATE_VERSION] = settings.skippedUpdateVersion.trim()
+        this[KEY_AI_GIF_PROVIDER] = settings.aiGifProvider.id
+        this[KEY_AI_GIF_GEMINI_API_KEY] = settings.aiGifGeminiApiKey.trim()
+        this[KEY_AI_GIF_FAL_API_KEY] = settings.aiGifFalApiKey.trim()
+        this[KEY_AI_GIF_COUNT] = clampAiGifCount(settings.aiGifCount)
     }
 
 
@@ -340,6 +379,10 @@ class SettingsStore(
         private val KEY_AUTO_CHECK_UPDATES_ENABLED = booleanPreferencesKey("auto_check_updates_enabled")
         private val KEY_LAST_UPDATE_CHECK_EPOCH_MS = longPreferencesKey("last_update_check_epoch_ms")
         private val KEY_SKIPPED_UPDATE_VERSION = stringPreferencesKey("skipped_update_version")
+        private val KEY_AI_GIF_PROVIDER = stringPreferencesKey("ai_gif_provider")
+        private val KEY_AI_GIF_GEMINI_API_KEY = stringPreferencesKey("ai_gif_gemini_api_key")
+        private val KEY_AI_GIF_FAL_API_KEY = stringPreferencesKey("ai_gif_fal_api_key")
+        private val KEY_AI_GIF_COUNT = intPreferencesKey("ai_gif_count")
 
         private val dataStoreCache = ConcurrentHashMap<String, DataStore<Preferences>>()
 

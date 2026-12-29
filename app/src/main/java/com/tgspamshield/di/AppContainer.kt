@@ -1,6 +1,7 @@
 package com.tgspamshield.di
 
 import android.content.Context
+import com.tgspamshield.data.aigif.CompositeAiGifGenerator
 import com.tgspamshield.data.local.SettingsStore
 import com.tgspamshield.data.local.ShieldDatabase
 import com.tgspamshield.data.repository.RoomAllowlistRepository
@@ -12,6 +13,7 @@ import com.tgspamshield.data.telegram.TelegramClient
 import com.tgspamshield.data.update.AndroidApkInstaller
 import com.tgspamshield.data.update.ApkInstaller
 import com.tgspamshield.data.update.GitHubUpdateRepository
+import com.tgspamshield.domain.aigif.AiGifGenerator
 import com.tgspamshield.domain.filter.FilterPipeline
 import com.tgspamshield.domain.notifier.AllowedMessageNotifier
 import com.tgspamshield.domain.processor.ActionThrottler
@@ -57,6 +59,7 @@ interface AppContainer {
     val smsProcessor: SmsProcessor
     val updateRepository: UpdateRepository
     val apkInstaller: ApkInstaller
+    val aiGifGenerator: AiGifGenerator
     fun close()
 }
 
@@ -79,6 +82,7 @@ class DefaultAppContainer(
     smsProcessorOverride: SmsProcessor? = null,
     updateRepositoryOverride: UpdateRepository? = null,
     apkInstallerOverride: ApkInstaller? = null,
+    aiGifGeneratorOverride: AiGifGenerator? = null,
 ) : AppContainer {
     override val appContext: Context = context.applicationContext
     override val applicationScope: CoroutineScope = CoroutineScope(SupervisorJob() + mainDispatcher)
@@ -143,6 +147,9 @@ class DefaultAppContainer(
 
     override val apkInstaller: ApkInstaller =
         apkInstallerOverride ?: AndroidApkInstaller(appContext)
+
+    override val aiGifGenerator: AiGifGenerator =
+        aiGifGeneratorOverride ?: CompositeAiGifGenerator(appContext)
 
     init {
         applicationScope.launch {
