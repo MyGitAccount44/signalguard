@@ -38,6 +38,7 @@ data class SettingsUiState(
     val showLogoutConfirmDialog: Boolean = false,
     val isLoggingOut: Boolean = false,
     val errorMessage: String? = null,
+    val statusMessage: String? = null,
     val appVersion: String = BuildConfig.VERSION_NAME,
     val appVersionCode: Int = BuildConfig.VERSION_CODE,
     val smsRuleCount: Int = 0,
@@ -51,6 +52,7 @@ private data class LocalSettingsState(
     val isLoggingOut: Boolean = false,
     val fallbackUser: UserProfile? = null,
     val errorMessage: String? = null,
+    val statusMessage: String? = null,
 )
 
 class SettingsViewModel(
@@ -96,6 +98,7 @@ class SettingsViewModel(
             showLogoutConfirmDialog = local.showLogoutConfirmDialog,
             isLoggingOut = local.isLoggingOut,
             errorMessage = local.errorMessage,
+            statusMessage = local.statusMessage,
             appVersion = appVersion,
             appVersionCode = appVersionCode,
             smsRuleCount = smsCounts.first,
@@ -245,22 +248,61 @@ class SettingsViewModel(
     }
 
     fun setAiGifApiKey(provider: AiGifProvider, apiKey: String) {
+        val cleanKey = apiKey.trim()
         viewModelScope.launch {
             runSettingsAction {
                 when (provider) {
-                    AiGifProvider.HUGGINGFACE_FLUX -> settingsRepository.setAiGifHuggingFaceApiKey(apiKey)
-                    AiGifProvider.CLOUDFLARE_FLUX -> settingsRepository.setAiGifCloudflareApiKey(apiKey)
-                    AiGifProvider.GEMINI_SPRITE -> settingsRepository.setAiGifGeminiApiKey(apiKey)
-                    AiGifProvider.FAL_VIDEO -> settingsRepository.setAiGifFalApiKey(apiKey)
+                    AiGifProvider.HUGGINGFACE_FLUX -> settingsRepository.setAiGifHuggingFaceApiKey(cleanKey)
+                    AiGifProvider.CLOUDFLARE_FLUX -> settingsRepository.setAiGifCloudflareApiKey(cleanKey)
+                    AiGifProvider.GEMINI_SPRITE -> settingsRepository.setAiGifGeminiApiKey(cleanKey)
+                    AiGifProvider.FAL_VIDEO -> settingsRepository.setAiGifFalApiKey(cleanKey)
                 }
+                val message = if (cleanKey.isNotEmpty()) {
+                    "✓ Saved ${provider.displayName} API key"
+                } else {
+                    "Cleared ${provider.displayName} API key"
+                }
+                localState.update { it.copy(statusMessage = message) }
             }
         }
     }
 
     fun setAiGifCloudflareAccountId(accountId: String) {
+        val cleanAccountId = accountId.trim()
         viewModelScope.launch {
             runSettingsAction {
-                settingsRepository.setAiGifCloudflareAccountId(accountId)
+                settingsRepository.setAiGifCloudflareAccountId(cleanAccountId)
+            }
+        }
+    }
+
+    fun saveAiGifCredentials(
+        provider: AiGifProvider,
+        apiKey: String,
+        cloudflareAccountId: String = "",
+    ) {
+        val cleanKey = apiKey.trim()
+        val cleanAccountId = cloudflareAccountId.trim()
+        viewModelScope.launch {
+            runSettingsAction {
+                settingsRepository.updateSettings { current ->
+                    when (provider) {
+                        AiGifProvider.CLOUDFLARE_FLUX -> current.copy(
+                            aiGifCloudflareAccountId = cleanAccountId,
+                            aiGifCloudflareApiKey = cleanKey,
+                        )
+                        AiGifProvider.HUGGINGFACE_FLUX -> current.copy(aiGifHuggingFaceApiKey = cleanKey)
+                        AiGifProvider.GEMINI_SPRITE -> current.copy(aiGifGeminiApiKey = cleanKey)
+                        AiGifProvider.FAL_VIDEO -> current.copy(aiGifFalApiKey = cleanKey)
+                    }
+                }
+                val message = when {
+                    cleanKey.isNotEmpty() -> "✓ Saved ${provider.displayName} API key"
+                    provider == AiGifProvider.CLOUDFLARE_FLUX && cleanAccountId.isNotEmpty() ->
+                        "✓ Saved ${provider.displayName} Account ID"
+                    else -> "Cleared ${provider.displayName} API key"
+                }
+                localState.update { it.copy(statusMessage = message) }
             }
         }
     }
@@ -373,6 +415,10 @@ class SettingsViewModel(
 
     fun dismissError() {
         localState.update { it.copy(errorMessage = null) }
+    }
+
+    fun dismissStatusMessage() {
+        localState.update { it.copy(statusMessage = null) }
     }
 
     private suspend fun refreshInvitePrivacy() {

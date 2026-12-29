@@ -111,7 +111,7 @@ data class TelegramChatUiState(
     val activeReplyKeyboard: TelegramReplyKeyboard? = null,
     val isReplyKeyboardVisible: Boolean = false,
     val aiGifState: AiGifGenerationState = AiGifGenerationState.Idle,
-    val aiGifProvider: AiGifProvider = AiGifProvider.GEMINI_SPRITE,
+    val aiGifProvider: AiGifProvider = AiGifProvider.CLOUDFLARE_FLUX,
     val aiGifCount: Int = DEFAULT_AI_GIF_COUNT,
 )
 
@@ -169,7 +169,7 @@ class TelegramChatViewModel(
                 AiGifGenerationState.Idle
             },
             aiGifProvider = settingsRepository?.settings?.value?.aiGifProvider
-                ?: AiGifProvider.GEMINI_SPRITE,
+                ?: AiGifProvider.CLOUDFLARE_FLUX,
             aiGifCount = clampAiGifCount(
                 settingsRepository?.settings?.value?.aiGifCount ?: DEFAULT_AI_GIF_COUNT,
             ),

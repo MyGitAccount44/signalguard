@@ -22,13 +22,17 @@ class AiGifModelsTest {
             assertEquals(provider, AiGifProvider.fromId(provider.id))
         }
 
+        assertEquals(AiGifProvider.CLOUDFLARE_FLUX, AiGifProvider.entries.first())
+        assertEquals(AiGifProvider.CLOUDFLARE_FLUX, AiGifProvider.fromId(null))
+        assertEquals(AiGifProvider.CLOUDFLARE_FLUX, AiGifProvider.fromId("unknown_provider"))
+
         assertFalse(AiGifProvider.HUGGINGFACE_FLUX.requiresAccountId)
         assertTrue(AiGifProvider.CLOUDFLARE_FLUX.requiresAccountId)
         assertFalse(AiGifProvider.GEMINI_SPRITE.requiresAccountId)
         assertFalse(AiGifProvider.FAL_VIDEO.requiresAccountId)
 
-        assertEquals("Free tier", AiGifProvider.HUGGINGFACE_FLUX.badge)
-        assertEquals("Free tier", AiGifProvider.CLOUDFLARE_FLUX.badge)
+        assertEquals("Free tier · ~230 imgs/day", AiGifProvider.CLOUDFLARE_FLUX.badge)
+        assertEquals("HF Pro / Paid", AiGifProvider.HUGGINGFACE_FLUX.badge)
         assertEquals("Paid tier", AiGifProvider.GEMINI_SPRITE.badge)
         assertEquals("Paid tier", AiGifProvider.FAL_VIDEO.badge)
     }

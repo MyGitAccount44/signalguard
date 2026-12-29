@@ -109,4 +109,32 @@ class AiGifErrorFormatterTest {
         assertEquals("Cloudflare AI (FLUX) error (HTTP 502). Please try again.", msg)
         assertTrue(msg.length <= 160)
     }
+
+    @Test
+    fun http410DeprecatedAndNoLongerSupportedReturnActionableMessage() {
+        val msg410 = AiGifErrorFormatter.formatFriendlyError(
+            provider = AiGifProvider.HUGGINGFACE_FLUX,
+            httpCode = 410,
+            rawMessage = "Gone",
+        )
+        assertEquals(
+            "Hugging Face (FLUX) model endpoint is deprecated. Switch provider in Settings → AI GIF or update the app.",
+            msg410,
+        )
+        assertTrue(msg410.length <= 160)
+
+        val msgDeprecated = AiGifErrorFormatter.formatFriendlyError(
+            provider = AiGifProvider.HUGGINGFACE_FLUX,
+            httpCode = 404,
+            rawMessage = "https://api-inference.huggingface.co is deprecated, please migrate",
+        )
+        assertEquals(msg410, msgDeprecated)
+
+        val msgNoLongerSupported = AiGifErrorFormatter.formatFriendlyError(
+            provider = AiGifProvider.HUGGINGFACE_FLUX,
+            httpCode = null,
+            rawMessage = "Model endpoint is no longer supported",
+        )
+        assertEquals(msg410, msgNoLongerSupported)
+    }
 }

@@ -14,21 +14,21 @@ enum class AiGifProvider(
     val apiKeyUrl: String,
     val requiresAccountId: Boolean = false,
 ) {
-    HUGGINGFACE_FLUX(
-        id = "huggingface_flux",
-        displayName = "Hugging Face (FLUX)",
-        badge = "Free tier",
-        description = "Free monthly inference credits — fast FLUX sprite-sheet GIFs",
-        apiKeyUrl = "https://huggingface.co/settings/tokens",
-        requiresAccountId = false,
-    ),
     CLOUDFLARE_FLUX(
         id = "cloudflare_flux",
         displayName = "Cloudflare AI (FLUX)",
-        badge = "Free tier",
-        description = "10,000 free Neurons/day — FLUX sprite-sheet GIFs",
+        badge = "Free tier · ~230 imgs/day",
+        description = "10,000 free Neurons/day (no card needed) — FLUX sprite-sheet GIFs",
         apiKeyUrl = "https://dash.cloudflare.com/profile/api-tokens",
         requiresAccountId = true,
+    ),
+    HUGGINGFACE_FLUX(
+        id = "huggingface_flux",
+        displayName = "Hugging Face (FLUX)",
+        badge = "HF Pro / Paid",
+        description = "Stable Diffusion 3 / FLUX via Hugging Face Inference Providers",
+        apiKeyUrl = "https://huggingface.co/settings/tokens",
+        requiresAccountId = false,
     ),
     GEMINI_SPRITE(
         id = "gemini_sprite",
@@ -49,7 +49,7 @@ enum class AiGifProvider(
 
     companion object {
         fun fromId(id: String?): AiGifProvider =
-            entries.firstOrNull { it.id == id?.trim() } ?: GEMINI_SPRITE
+            entries.firstOrNull { it.id == id?.trim() } ?: CLOUDFLARE_FLUX
     }
 }
 

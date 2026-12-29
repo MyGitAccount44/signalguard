@@ -480,7 +480,12 @@ class TelegramChatViewModelTest {
     @Test
     fun aiGifGenerationHandlesMissingKeyProgressCancelAndSendingAnimation() = runTest {
         val fakeClient = FakeTelegramClient()
-        val settingsRepo = InMemorySettingsRepository(ShieldSettings(aiGifGeminiApiKey = ""))
+        val settingsRepo = InMemorySettingsRepository(
+            ShieldSettings(
+                aiGifProvider = AiGifProvider.GEMINI_SPRITE,
+                aiGifGeminiApiKey = "",
+            ),
+        )
         val gate = CompletableDeferred<Unit>()
         val generatedCandidates = listOf(
             AiGifCandidate("g1", "/tmp/g1.gif", "neon cat", AiGifProvider.GEMINI_SPRITE, 320, 320, 2048L),

@@ -128,10 +128,7 @@ class CloudflareAiGifClient(
     ): ByteArray {
         val encodedAccountId = URLEncoder.encode(accountId, "UTF-8")
         val endpoint = "$baseUrl/$encodedAccountId/ai/run/$MODEL_PATH"
-        val requestBody = JSONObject().apply {
-            put("prompt", promptText)
-            put("num_steps", NUM_STEPS)
-        }.toString()
+        val requestBody = buildRequestBodyJson(promptText)
 
         val conn = (URL(endpoint).openConnection() as HttpURLConnection).apply {
             requestMethod = "POST"
@@ -194,7 +191,13 @@ class CloudflareAiGifClient(
     companion object {
         private const val DEFAULT_BASE_URL = "https://api.cloudflare.com/client/v4/accounts"
         private const val MODEL_PATH = "@cf/black-forest-labs/flux-1-schnell"
-        private const val NUM_STEPS = 4
+        internal const val STEPS = 4
+
+        internal fun buildRequestBodyJson(promptText: String): String =
+            JSONObject().apply {
+                put("prompt", promptText)
+                put("steps", STEPS)
+            }.toString()
 
         internal fun looksLikeJsonObject(bytes: ByteArray): Boolean {
             for (b in bytes) {
