@@ -32,6 +32,7 @@ interface SettingsRepository {
     suspend fun setChatBackgroundPattern(pattern: ChatBackgroundPattern)
     suspend fun setGradientBubblesEnabled(enabled: Boolean)
     suspend fun setAutoCheckUpdatesEnabled(enabled: Boolean)
+    suspend fun setIncludeBetaUpdates(enabled: Boolean)
     suspend fun setLastUpdateCheckEpochMs(epochMs: Long)
     suspend fun setSkippedUpdateVersion(versionName: String)
     suspend fun setAiGifProvider(provider: AiGifProvider)

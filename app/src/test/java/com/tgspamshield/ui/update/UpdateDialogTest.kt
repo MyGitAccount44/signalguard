@@ -56,6 +56,7 @@ class UpdateDialogTest {
 
         composeRule.onNodeWithTag("update_available_dialog").assertIsDisplayed()
         composeRule.onNodeWithText("Update Available — v1.8.0").assertIsDisplayed()
+        composeRule.onNodeWithTag("badge_beta_release").assertDoesNotExist()
         composeRule.onNodeWithText("Package size: 12.0 MB").assertIsDisplayed()
         composeRule.onNodeWithText(
             "- Auto-updater via GitHub Releases\n- Signature verification",
@@ -127,5 +128,34 @@ class UpdateDialogTest {
 
         composeRule.onNodeWithTag("btn_install_now").performClick()
         assertTrue(installNowClicked)
+    }
+
+    @Test
+    fun displaysBetaBadgeWhenReleaseIsPrerelease() {
+        val betaRelease = sampleRelease.copy(
+            versionName = "1.9.0-beta.1",
+            tagName = "v1.9.0-beta.1",
+            title = "SignalGuard v1.9.0-beta.1",
+            isPrerelease = true,
+        )
+
+        composeRule.setContent {
+            TgSpamShieldTheme {
+                UpdateDialog(
+                    release = betaRelease,
+                    downloadState = UpdateDownloadState.Idle,
+                    needsInstallPermission = false,
+                    onUpdateNow = {},
+                    onLater = {},
+                    onSkip = {},
+                    onOpenInstallPermissionSettings = {},
+                    onRetryInstallAfterPermission = {},
+                )
+            }
+        }
+
+        composeRule.onNodeWithText("Update Available — v1.9.0-beta.1").assertIsDisplayed()
+        composeRule.onNodeWithTag("badge_beta_release").assertIsDisplayed()
+        composeRule.onNodeWithText("BETA").assertIsDisplayed()
     }
 }

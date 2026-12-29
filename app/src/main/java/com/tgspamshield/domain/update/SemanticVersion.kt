@@ -1,7 +1,10 @@
 package com.tgspamshield.domain.update
 
+import java.math.BigInteger
+
 data class SemanticVersion(
     val segments: List<Int>,
+    val preRelease: List<String> = emptyList(),
 ) : Comparable<SemanticVersion> {
 
     override fun compareTo(other: SemanticVersion): Int {
@@ -13,7 +16,7 @@ data class SemanticVersion(
                 return left.compareTo(right)
             }
         }
-        return 0
+        return comparePreRelease(preRelease, other.preRelease)
     }
 
     companion object {
@@ -27,10 +30,17 @@ data class SemanticVersion(
                 trimmed
             }
 
-            val core = withoutPrefix
-                .substringBefore('-')
+            val withoutBuild = withoutPrefix
                 .substringBefore('+')
                 .trim()
+            if (withoutBuild.isEmpty()) return null
+
+            val hyphenIndex = withoutBuild.indexOf('-')
+            val core = if (hyphenIndex >= 0) {
+                withoutBuild.substring(0, hyphenIndex).trim()
+            } else {
+                withoutBuild
+            }
             if (core.isEmpty()) return null
 
             val parts = core.split('.')
@@ -42,7 +52,54 @@ data class SemanticVersion(
                 val number = part.toIntOrNull() ?: return null
                 parsedSegments.add(number)
             }
-            return SemanticVersion(parsedSegments)
+
+            val preRelease = if (hyphenIndex >= 0) {
+                val rawPre = withoutBuild.substring(hyphenIndex + 1).trim()
+                if (rawPre.isEmpty()) return null
+                val preParts = rawPre.split('.')
+                if (preParts.any { id ->
+                        id.isEmpty() || !id.all { ch -> ch in '0'..'9' || ch in 'A'..'Z' || ch in 'a'..'z' || ch == '-' }
+                    }
+                ) {
+                    return null
+                }
+                preParts
+            } else {
+                emptyList()
+            }
+
+            return SemanticVersion(parsedSegments, preRelease)
+        }
+
+        private fun comparePreRelease(left: List<String>, right: List<String>): Int {
+            if (left.isEmpty() && right.isEmpty()) return 0
+            if (left.isEmpty()) return 1
+            if (right.isEmpty()) return -1
+
+            val minLen = minOf(left.size, right.size)
+            for (i in 0 until minLen) {
+                val a = left[i]
+                val b = right[i]
+                if (a == b) continue
+
+                val aIsNum = a.all { it in '0'..'9' }
+                val bIsNum = b.all { it in '0'..'9' }
+                return when {
+                    aIsNum && bIsNum -> {
+                        val aLong = a.toLongOrNull()
+                        val bLong = b.toLongOrNull()
+                        if (aLong != null && bLong != null) {
+                            aLong.compareTo(bLong)
+                        } else {
+                            BigInteger(a).compareTo(BigInteger(b))
+                        }
+                    }
+                    aIsNum -> -1
+                    bIsNum -> 1
+                    else -> a.compareTo(b)
+                }
+            }
+            return left.size.compareTo(right.size)
         }
     }
 }

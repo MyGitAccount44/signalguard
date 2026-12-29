@@ -180,6 +180,7 @@ fun SettingsRoute(
         onDefaultReactionEmojiChange = viewModel::setDefaultReactionEmoji,
         onOpenAppearance = onOpenAppearance,
         onAutoCheckUpdatesChange = viewModel::setAutoCheckUpdatesEnabled,
+        onIncludeBetaUpdatesChange = viewModel::setIncludeBetaUpdates,
         updateCheckInProgress = updateCheckInProgress,
         updateCheckStatusMessage = updateCheckStatusMessage,
         onCheckForUpdates = onCheckForUpdates,
@@ -219,6 +220,7 @@ fun SettingsContent(
     onDefaultReactionEmojiChange: (String) -> Unit = {},
     onOpenAppearance: () -> Unit = {},
     onAutoCheckUpdatesChange: (Boolean) -> Unit = {},
+    onIncludeBetaUpdatesChange: (Boolean) -> Unit = {},
     updateCheckInProgress: Boolean = false,
     updateCheckStatusMessage: String? = null,
     onCheckForUpdates: () -> Unit = {},
@@ -490,6 +492,14 @@ fun SettingsContent(
                 checked = uiState.settings.autoCheckUpdatesEnabled,
                 onCheckedChange = onAutoCheckUpdatesChange,
                 switchTestTag = "switch_auto_update",
+            )
+            HorizontalDivider(modifier = Modifier.padding(vertical = 8.dp))
+            SettingsToggleRow(
+                title = "Beta updates",
+                subtitle = "Opt in to pre-release builds with experimental features",
+                checked = uiState.settings.includeBetaUpdates,
+                onCheckedChange = onIncludeBetaUpdatesChange,
+                switchTestTag = "switch_beta_updates",
             )
             Spacer(modifier = Modifier.height(12.dp))
             OutlinedButton(

@@ -33,9 +33,44 @@ class SemanticVersionTest {
         assertEquals(0, compareVersions("1", "1.0.0"))
         assertTrue(isNewerVersion("1.8", "1.8.1"))
 
-        assertEquals(0, compareVersions("1.8.0-debug", "1.8.0"))
-        assertEquals(0, compareVersions("v1.8.0-rc1", "1.8.0+build42"))
+        assertTrue(compareVersions("1.8.0-debug", "1.8.0") < 0)
+        assertTrue(compareVersions("v1.8.0-rc1", "1.8.0+build42") < 0)
+        assertEquals(0, compareVersions("1.8.0+build42", "1.8.0"))
         assertTrue(isNewerVersion("1.8.0-debug", "1.8.1-rc1"))
+    }
+
+    @Test
+    fun comparesBetaAndPrereleaseVersionsPerSemVerSpec() {
+        assertTrue(isNewerVersion("1.8.3", "1.9.0-beta.1"))
+        assertTrue(compareVersions("1.9.0-beta.1", "1.8.3") > 0)
+
+        assertTrue(isNewerVersion("1.9.0-beta.1", "1.9.0-beta.2"))
+        assertTrue(compareVersions("1.9.0-beta.2", "1.9.0-beta.1") > 0)
+
+        assertTrue(isNewerVersion("1.9.0-beta.2", "1.9.0-beta.10"))
+        assertTrue(compareVersions("1.9.0-beta.10", "1.9.0-beta.2") > 0)
+
+        assertTrue(isNewerVersion("1.9.0-beta.2", "1.9.0"))
+        assertFalse(isNewerVersion("1.9.0", "1.9.0-beta.2"))
+        assertTrue(compareVersions("1.9.0", "1.9.0-beta.2") > 0)
+
+        assertEquals(
+            SemanticVersion.parse("v1.9.0-beta.1"),
+            SemanticVersion.parse("1.9.0-beta.1"),
+        )
+        assertEquals(0, compareVersions("v1.9.0-beta.1", "1.9.0-beta.1"))
+
+        // SemVer 2.0.0 precedence rules:
+        // numeric < alphanumeric; shorter < longer on prefix match; lexicographical strings; build ignored
+        assertTrue(isNewerVersion("1.0.0-alpha", "1.0.0-alpha.1"))
+        assertTrue(isNewerVersion("1.0.0-alpha.1", "1.0.0-alpha.beta"))
+        assertTrue(isNewerVersion("1.0.0-alpha.beta", "1.0.0-beta"))
+        assertTrue(isNewerVersion("1.0.0-beta", "1.0.0-beta.2"))
+        assertTrue(isNewerVersion("1.0.0-beta.2", "1.0.0-beta.11"))
+        assertTrue(isNewerVersion("1.0.0-beta.11", "1.0.0-rc.1"))
+        assertTrue(isNewerVersion("1.0.0-rc.1", "1.0.0"))
+        assertTrue(isNewerVersion("1.0.0-1", "1.0.0-alpha"))
+        assertEquals(0, compareVersions("1.9.0-beta.1+exp.sha", "1.9.0-beta.1+other"))
     }
 
     @Test
@@ -53,6 +88,9 @@ class SemanticVersionTest {
             "v-rc1",
             "1.a.0",
             "99999999999999999999.0.0",
+            "1.9.0-",
+            "1.9.0-beta..1",
+            "1.9.0-.beta",
         )
 
         for (bad in malformedInputs) {
