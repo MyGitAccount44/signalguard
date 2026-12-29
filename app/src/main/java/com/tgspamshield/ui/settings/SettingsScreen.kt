@@ -351,12 +351,7 @@ fun SettingsContent(
         ) {
             val uriHandler = LocalUriHandler.current
             val activeProvider = uiState.settings.aiGifProvider
-            val savedApiKey = when (activeProvider) {
-                AiGifProvider.HUGGINGFACE_FLUX -> uiState.settings.aiGifHuggingFaceApiKey
-                AiGifProvider.CLOUDFLARE_FLUX -> uiState.settings.aiGifCloudflareApiKey
-                AiGifProvider.GEMINI_SPRITE -> uiState.settings.aiGifGeminiApiKey
-                AiGifProvider.FAL_VIDEO -> uiState.settings.aiGifFalApiKey
-            }
+            val savedApiKey = uiState.settings.apiKeyFor(activeProvider)
             val savedAccountId = uiState.settings.aiGifCloudflareAccountId
             var apiKeyInput by remember(activeProvider, savedApiKey) {
                 mutableStateOf(savedApiKey)
@@ -405,8 +400,11 @@ fun SettingsContent(
             ) {
                 AiGifProvider.entries.forEach { provider ->
                     val tag = when (provider) {
-                        AiGifProvider.HUGGINGFACE_FLUX -> "chip_aigif_huggingface"
                         AiGifProvider.CLOUDFLARE_FLUX -> "chip_aigif_cloudflare"
+                        AiGifProvider.NVIDIA_FLUX -> "chip_aigif_nvidia"
+                        AiGifProvider.POLLINATIONS_FREE -> "chip_aigif_pollinations"
+                        AiGifProvider.AI_HORDE_FREE -> "chip_aigif_aihorde"
+                        AiGifProvider.HUGGINGFACE_FLUX -> "chip_aigif_huggingface"
                         AiGifProvider.GEMINI_SPRITE -> "chip_aigif_gemini"
                         AiGifProvider.FAL_VIDEO -> "chip_aigif_fal"
                     }
@@ -490,11 +488,15 @@ fun SettingsContent(
                     style = MaterialTheme.typography.labelLarge,
                     fontWeight = FontWeight.Medium,
                 )
+                val isReadyStatus = hasSavedKey || !activeProvider.requiresApiKey
                 Text(
-                    text = formatAiGifSavedKeyStatus(savedApiKey),
+                    text = formatAiGifSavedKeyStatus(
+                        savedKey = savedApiKey,
+                        requiresApiKey = activeProvider.requiresApiKey,
+                    ),
                     style = MaterialTheme.typography.labelMedium,
-                    fontWeight = if (hasSavedKey) FontWeight.SemiBold else FontWeight.Normal,
-                    color = if (hasSavedKey) {
+                    fontWeight = if (isReadyStatus) FontWeight.SemiBold else FontWeight.Normal,
+                    color = if (isReadyStatus) {
                         savedGreenColor
                     } else {
                         MaterialTheme.colorScheme.onSurfaceVariant
@@ -530,11 +532,18 @@ fun SettingsContent(
                 singleLine = true,
                 label = {
                     Text(
-                        text = when (activeProvider) {
-                            AiGifProvider.HUGGINGFACE_FLUX -> "Hugging Face Access Token"
-                            AiGifProvider.CLOUDFLARE_FLUX -> "Cloudflare API Token"
-                            AiGifProvider.GEMINI_SPRITE -> "Gemini API Key"
-                            AiGifProvider.FAL_VIDEO -> "fal.ai API Key"
+                        text = if (!activeProvider.requiresApiKey) {
+                            "Optional API Key (works without one)"
+                        } else {
+                            when (activeProvider) {
+                                AiGifProvider.HUGGINGFACE_FLUX -> "Hugging Face Access Token"
+                                AiGifProvider.CLOUDFLARE_FLUX -> "Cloudflare API Token"
+                                AiGifProvider.NVIDIA_FLUX -> "NVIDIA NIM API Key"
+                                AiGifProvider.GEMINI_SPRITE -> "Gemini API Key"
+                                AiGifProvider.FAL_VIDEO -> "fal.ai API Key"
+                                AiGifProvider.POLLINATIONS_FREE,
+                                AiGifProvider.AI_HORDE_FREE -> "Optional API Key (works without one)"
+                            }
                         },
                     )
                 },
@@ -1332,9 +1341,18 @@ private fun formatActivatedAt(epochSec: Long): String {
         .format(activatedAtFormatter)
 }
 
-internal fun formatAiGifSavedKeyStatus(savedKey: String): String {
+internal fun formatAiGifSavedKeyStatus(
+    savedKey: String,
+    requiresApiKey: Boolean = true,
+): String {
     val trimmed = savedKey.trim()
-    if (trimmed.isEmpty()) return "No key saved yet"
+    if (trimmed.isEmpty()) {
+        return if (requiresApiKey) {
+            "No key saved yet"
+        } else {
+            "✓ Ready to use (no API key required)"
+        }
+    }
     return if (trimmed.length <= 4) {
         "✓ Key saved (••••)"
     } else {

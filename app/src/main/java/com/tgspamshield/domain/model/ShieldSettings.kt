@@ -38,8 +38,29 @@ data class ShieldSettings(
     val aiGifHuggingFaceApiKey: String = "",
     val aiGifCloudflareAccountId: String = "",
     val aiGifCloudflareApiKey: String = "",
+    val aiGifNvidiaApiKey: String = "",
+    val aiGifPollinationsApiKey: String = "",
+    val aiGifAiHordeApiKey: String = "",
     val aiGifGeminiApiKey: String = "",
     val aiGifFalApiKey: String = "",
     val aiGifCount: Int = DEFAULT_AI_GIF_COUNT,
-)
+) {
+    fun apiKeyFor(provider: AiGifProvider): String = when (provider) {
+        AiGifProvider.CLOUDFLARE_FLUX -> aiGifCloudflareApiKey
+        AiGifProvider.NVIDIA_FLUX -> aiGifNvidiaApiKey
+        AiGifProvider.POLLINATIONS_FREE -> aiGifPollinationsApiKey
+        AiGifProvider.AI_HORDE_FREE -> aiGifAiHordeApiKey
+        AiGifProvider.HUGGINGFACE_FLUX -> aiGifHuggingFaceApiKey
+        AiGifProvider.GEMINI_SPRITE -> aiGifGeminiApiKey
+        AiGifProvider.FAL_VIDEO -> aiGifFalApiKey
+    }.trim()
+
+    fun activeAiGifApiKey(): String = apiKeyFor(aiGifProvider)
+
+    fun hasAiGifCredentials(provider: AiGifProvider = aiGifProvider): Boolean {
+        if (provider.requiresApiKey && apiKeyFor(provider).isBlank()) return false
+        if (provider.requiresAccountId && aiGifCloudflareAccountId.trim().isBlank()) return false
+        return true
+    }
+}
 

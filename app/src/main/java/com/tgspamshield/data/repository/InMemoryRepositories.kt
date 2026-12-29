@@ -158,6 +158,18 @@ class InMemorySettingsRepository(initial: ShieldSettings = ShieldSettings()) : S
         stateFlow.update { it.copy(aiGifCloudflareApiKey = apiKey.trim()) }
     }
 
+    override suspend fun setAiGifNvidiaApiKey(apiKey: String) {
+        stateFlow.update { it.copy(aiGifNvidiaApiKey = apiKey.trim()) }
+    }
+
+    override suspend fun setAiGifPollinationsApiKey(apiKey: String) {
+        stateFlow.update { it.copy(aiGifPollinationsApiKey = apiKey.trim()) }
+    }
+
+    override suspend fun setAiGifAiHordeApiKey(apiKey: String) {
+        stateFlow.update { it.copy(aiGifAiHordeApiKey = apiKey.trim()) }
+    }
+
     override suspend fun setAiGifGeminiApiKey(apiKey: String) {
         stateFlow.update { it.copy(aiGifGeminiApiKey = apiKey.trim()) }
     }
@@ -179,6 +191,9 @@ class InMemorySettingsRepository(initial: ShieldSettings = ShieldSettings()) : S
                 aiGifHuggingFaceApiKey = updated.aiGifHuggingFaceApiKey.trim(),
                 aiGifCloudflareAccountId = updated.aiGifCloudflareAccountId.trim(),
                 aiGifCloudflareApiKey = updated.aiGifCloudflareApiKey.trim(),
+                aiGifNvidiaApiKey = updated.aiGifNvidiaApiKey.trim(),
+                aiGifPollinationsApiKey = updated.aiGifPollinationsApiKey.trim(),
+                aiGifAiHordeApiKey = updated.aiGifAiHordeApiKey.trim(),
                 aiGifGeminiApiKey = updated.aiGifGeminiApiKey.trim(),
                 aiGifFalApiKey = updated.aiGifFalApiKey.trim(),
                 aiGifCount = clampAiGifCount(updated.aiGifCount),

@@ -742,8 +742,11 @@ class SettingsScreenTest {
             .performScrollTo()
             .assertIsDisplayed()
 
-        // All 4 provider chips are displayed; Cloudflare is default Free tier
+        // All 7 provider chips are displayed; Cloudflare is default Free tier
         composeRule.onNodeWithTag("chip_aigif_cloudflare").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithTag("chip_aigif_nvidia").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithTag("chip_aigif_pollinations").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithTag("chip_aigif_aihorde").performScrollTo().assertIsDisplayed()
         composeRule.onNodeWithTag("chip_aigif_huggingface").performScrollTo().assertIsDisplayed()
         composeRule.onNodeWithTag("chip_aigif_gemini").performScrollTo().assertIsDisplayed()
         composeRule.onNodeWithTag("chip_aigif_fal").performScrollTo().assertIsDisplayed()
@@ -895,15 +898,75 @@ class SettingsScreenTest {
         assertEquals(AiGifProvider.CLOUDFLARE_FLUX, settingsRepository.settings.value.aiGifProvider)
         composeRule.onNodeWithText("✓ Key saved (••••-002)").performScrollTo().assertIsDisplayed()
         composeRule.onNodeWithTag("btn_save_aigif_key").performScrollTo().assertIsNotEnabled()
+
+        // Switch to NVIDIA NIM (Free tier · 40 RPM) and save key
+        composeRule.onNodeWithTag("chip_aigif_nvidia")
+            .performScrollTo()
+            .performClick()
+        assertEquals(AiGifProvider.NVIDIA_FLUX, settingsRepository.settings.value.aiGifProvider)
+        composeRule.onNodeWithText("Free tier · 40 RPM").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithText("No key saved yet").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithTag("btn_aigif_get_api_key").performScrollTo().performClick()
+        assertEquals(AiGifProvider.NVIDIA_FLUX.apiKeyUrl, openedUrls.last())
+        composeRule.onNodeWithTag("input_aigif_api_key")
+            .performScrollTo()
+            .performTextReplacement("nvapi-token-321")
+        composeRule.onNodeWithTag("btn_save_aigif_key")
+            .performScrollTo()
+            .performClick()
+        assertEquals("nvapi-token-321", settingsRepository.settings.value.aiGifNvidiaApiKey)
+        composeRule.onNodeWithText("✓ Key saved (••••-321)").performScrollTo().assertIsDisplayed()
+
+        // Switch to Pollinations (Zero-Key) -> ready status & optional label when blank
+        composeRule.onNodeWithTag("chip_aigif_pollinations")
+            .performScrollTo()
+            .performClick()
+        assertEquals(AiGifProvider.POLLINATIONS_FREE, settingsRepository.settings.value.aiGifProvider)
+        composeRule.onNodeWithText("Free · No key needed").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithText("✓ Ready to use (no API key required)").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithText("Optional API Key (works without one)").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithTag("btn_aigif_get_api_key").performScrollTo().performClick()
+        assertEquals(AiGifProvider.POLLINATIONS_FREE.apiKeyUrl, openedUrls.last())
+
+        // Switch to AI Horde (Zero-Key) -> ready status & optional label when blank, plus optional save
+        composeRule.onNodeWithTag("chip_aigif_aihorde")
+            .performScrollTo()
+            .performClick()
+        assertEquals(AiGifProvider.AI_HORDE_FREE, settingsRepository.settings.value.aiGifProvider)
+        composeRule.onNodeWithText("Free · No key needed").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithText("✓ Ready to use (no API key required)").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithText("Optional API Key (works without one)").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithTag("btn_aigif_get_api_key").performScrollTo().performClick()
+        assertEquals(AiGifProvider.AI_HORDE_FREE.apiKeyUrl, openedUrls.last())
+        composeRule.onNodeWithTag("input_aigif_api_key")
+            .performScrollTo()
+            .performTextReplacement("horde-key-654")
+        composeRule.onNodeWithTag("btn_save_aigif_key")
+            .performScrollTo()
+            .performClick()
+        assertEquals("horde-key-654", settingsRepository.settings.value.aiGifAiHordeApiKey)
+        composeRule.onNodeWithText("✓ Key saved (••••-654)").performScrollTo().assertIsDisplayed()
     }
 
     @Test
     fun formatAiGifSavedKeyStatusMasksShortAndLongKeys() {
         assertEquals("No key saved yet", formatAiGifSavedKeyStatus(""))
         assertEquals("No key saved yet", formatAiGifSavedKeyStatus("   "))
+        assertEquals(
+            "✓ Ready to use (no API key required)",
+            formatAiGifSavedKeyStatus("", requiresApiKey = false),
+        )
+        assertEquals(
+            "✓ Ready to use (no API key required)",
+            formatAiGifSavedKeyStatus("   ", requiresApiKey = false),
+        )
         assertEquals("✓ Key saved (••••)", formatAiGifSavedKeyStatus("abc"))
         assertEquals("✓ Key saved (••••)", formatAiGifSavedKeyStatus("abcd"))
         assertEquals("✓ Key saved (••••5678)", formatAiGifSavedKeyStatus("sk-12345678"))
+        assertEquals(
+            "✓ Key saved (••••5678)",
+            formatAiGifSavedKeyStatus("sk-12345678", requiresApiKey = false),
+        )
     }
 
     @Test

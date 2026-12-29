@@ -636,4 +636,48 @@ class SettingsStoreTest {
         store2.setAiGifProvider(AiGifProvider.HUGGINGFACE_FLUX)
         assertEquals(AiGifProvider.HUGGINGFACE_FLUX, store2.settings.value.aiGifProvider)
     }
+
+    @Test
+    fun aiGifNewFreeProvidersPersistRoundTrip() = runTest {
+        val prefsFile = newTempPrefsFile()
+        val scope1 = CoroutineScope(
+            backgroundScope.coroutineContext + SupervisorJob(backgroundScope.coroutineContext.job),
+        )
+        val dataStore1 = PreferenceDataStoreFactory.create(scope = scope1) { prefsFile }
+        val store1 = SettingsStore(dataStore = dataStore1, scope = scope1)
+
+        store1.setAiGifProvider(AiGifProvider.NVIDIA_FLUX)
+        store1.setAiGifNvidiaApiKey("  nvapi-test-001  ")
+        store1.setAiGifPollinationsApiKey("  pol-test-002  ")
+        store1.setAiGifAiHordeApiKey("  horde-test-003  ")
+
+        val saved = store1.getSettings()
+        assertEquals(AiGifProvider.NVIDIA_FLUX, saved.aiGifProvider)
+        assertEquals("nvapi-test-001", saved.aiGifNvidiaApiKey)
+        assertEquals("pol-test-002", saved.aiGifPollinationsApiKey)
+        assertEquals("horde-test-003", saved.aiGifAiHordeApiKey)
+        assertEquals("nvapi-test-001", saved.activeAiGifApiKey())
+        assertTrue(saved.hasAiGifCredentials())
+
+        scope1.coroutineContext.job.cancelAndJoin()
+
+        val scope2 = CoroutineScope(
+            backgroundScope.coroutineContext + SupervisorJob(backgroundScope.coroutineContext.job),
+        )
+        val dataStore2 = PreferenceDataStoreFactory.create(scope = scope2) { prefsFile }
+        val store2 = SettingsStore(dataStore = dataStore2, scope = scope2)
+        val reopened = store2.getSettings()
+        assertEquals(AiGifProvider.NVIDIA_FLUX, reopened.aiGifProvider)
+        assertEquals("nvapi-test-001", reopened.aiGifNvidiaApiKey)
+        assertEquals("pol-test-002", reopened.aiGifPollinationsApiKey)
+        assertEquals("horde-test-003", reopened.aiGifAiHordeApiKey)
+
+        store2.setAiGifProvider(AiGifProvider.POLLINATIONS_FREE)
+        store2.setAiGifPollinationsApiKey("")
+        assertTrue(store2.getSettings().hasAiGifCredentials())
+
+        store2.setAiGifProvider(AiGifProvider.AI_HORDE_FREE)
+        store2.setAiGifAiHordeApiKey("")
+        assertTrue(store2.getSettings().hasAiGifCredentials())
+    }
 }

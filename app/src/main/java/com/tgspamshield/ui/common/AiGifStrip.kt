@@ -53,6 +53,9 @@ fun AiGifStrip(
     val providerBadgeLabel = when (provider) {
         AiGifProvider.HUGGINGFACE_FLUX -> "HF FLUX"
         AiGifProvider.CLOUDFLARE_FLUX -> "Cloudflare"
+        AiGifProvider.NVIDIA_FLUX -> "NVIDIA NIM"
+        AiGifProvider.POLLINATIONS_FREE -> "Pollinations"
+        AiGifProvider.AI_HORDE_FREE -> "AI Horde"
         AiGifProvider.GEMINI_SPRITE -> "Gemini"
         AiGifProvider.FAL_VIDEO -> "fal.ai"
     }

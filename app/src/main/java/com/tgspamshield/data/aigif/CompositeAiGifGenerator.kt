@@ -11,6 +11,9 @@ class CompositeAiGifGenerator(
     private val cacheRootDir: File,
     private val huggingFaceClient: HuggingFaceAiGifClient = HuggingFaceAiGifClient(cacheRootDir),
     private val cloudflareClient: CloudflareAiGifClient = CloudflareAiGifClient(cacheRootDir),
+    private val nvidiaClient: NvidiaNimAiGifClient = NvidiaNimAiGifClient(cacheRootDir),
+    private val pollinationsClient: PollinationsAiGifClient = PollinationsAiGifClient(cacheRootDir),
+    private val aiHordeClient: AiHordeAiGifClient = AiHordeAiGifClient(cacheRootDir),
     private val geminiClient: GeminiSpriteAiGifClient = GeminiSpriteAiGifClient(cacheRootDir),
     private val falClient: FalVideoAiGifClient = FalVideoAiGifClient(cacheRootDir),
 ) : AiGifGenerator {
@@ -31,7 +34,7 @@ class CompositeAiGifGenerator(
         if (cleanPrompt.isEmpty()) {
             return Result.failure(IllegalArgumentException("Prompt is empty"))
         }
-        if (cleanKey.isEmpty()) {
+        if (provider.requiresApiKey && cleanKey.isEmpty()) {
             return Result.failure(IllegalArgumentException("API key is required"))
         }
         if (provider.requiresAccountId && cleanAccountId.isEmpty()) {
@@ -49,6 +52,24 @@ class CompositeAiGifGenerator(
             AiGifProvider.CLOUDFLARE_FLUX -> cloudflareClient.generate(
                 prompt = cleanPrompt,
                 accountId = cleanAccountId,
+                apiKey = cleanKey,
+                count = clampedCount,
+                onProgress = onProgress,
+            )
+            AiGifProvider.NVIDIA_FLUX -> nvidiaClient.generate(
+                prompt = cleanPrompt,
+                apiKey = cleanKey,
+                count = clampedCount,
+                onProgress = onProgress,
+            )
+            AiGifProvider.POLLINATIONS_FREE -> pollinationsClient.generate(
+                prompt = cleanPrompt,
+                apiKey = cleanKey,
+                count = clampedCount,
+                onProgress = onProgress,
+            )
+            AiGifProvider.AI_HORDE_FREE -> aiHordeClient.generate(
+                prompt = cleanPrompt,
                 apiKey = cleanKey,
                 count = clampedCount,
                 onProgress = onProgress,
