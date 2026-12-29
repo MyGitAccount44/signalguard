@@ -254,6 +254,9 @@ class SettingsViewModel(
                 when (provider) {
                     AiGifProvider.HUGGINGFACE_FLUX -> settingsRepository.setAiGifHuggingFaceApiKey(cleanKey)
                     AiGifProvider.CLOUDFLARE_FLUX -> settingsRepository.setAiGifCloudflareApiKey(cleanKey)
+                    AiGifProvider.NVIDIA_FLUX -> settingsRepository.setAiGifNvidiaApiKey(cleanKey)
+                    AiGifProvider.POLLINATIONS_FREE -> settingsRepository.setAiGifPollinationsApiKey(cleanKey)
+                    AiGifProvider.AI_HORDE_FREE -> settingsRepository.setAiGifAiHordeApiKey(cleanKey)
                     AiGifProvider.GEMINI_SPRITE -> settingsRepository.setAiGifGeminiApiKey(cleanKey)
                     AiGifProvider.FAL_VIDEO -> settingsRepository.setAiGifFalApiKey(cleanKey)
                 }
@@ -291,6 +294,9 @@ class SettingsViewModel(
                             aiGifCloudflareAccountId = cleanAccountId,
                             aiGifCloudflareApiKey = cleanKey,
                         )
+                        AiGifProvider.NVIDIA_FLUX -> current.copy(aiGifNvidiaApiKey = cleanKey)
+                        AiGifProvider.POLLINATIONS_FREE -> current.copy(aiGifPollinationsApiKey = cleanKey)
+                        AiGifProvider.AI_HORDE_FREE -> current.copy(aiGifAiHordeApiKey = cleanKey)
                         AiGifProvider.HUGGINGFACE_FLUX -> current.copy(aiGifHuggingFaceApiKey = cleanKey)
                         AiGifProvider.GEMINI_SPRITE -> current.copy(aiGifGeminiApiKey = cleanKey)
                         AiGifProvider.FAL_VIDEO -> current.copy(aiGifFalApiKey = cleanKey)

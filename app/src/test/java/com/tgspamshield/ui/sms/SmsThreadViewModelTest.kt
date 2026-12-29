@@ -296,4 +296,72 @@ class SmsThreadViewModelTest {
         assertEquals(AiGifGenerationState.Idle, viewModel.uiState.value.aiGifState)
         assertEquals(1, viewModel.uiState.value.scrollToBottomNonce)
     }
+
+    @Test
+    fun aiGifAllowsBlankKeyForZeroKeyProviders() = runTest {
+        val fakeStore = FakeSmsStore(
+            initialThreads = listOf(
+                SmsThreadSummary(
+                    threadId = 89L,
+                    address = "+15550599",
+                    displayName = "ZeroKey",
+                    snippet = "Hi",
+                    dateEpochMs = 1_735_000_000_000L,
+                    unreadCount = 0,
+                ),
+            ),
+        )
+        val settingsRepo = InMemorySettingsRepository(
+            ShieldSettings(
+                aiGifProvider = AiGifProvider.POLLINATIONS_FREE,
+                aiGifPollinationsApiKey = "",
+            ),
+        )
+        val invokedProviders = mutableListOf<Pair<AiGifProvider, String>>()
+        val generator = object : AiGifGenerator {
+            override suspend fun generate(
+                prompt: String,
+                provider: AiGifProvider,
+                apiKey: String,
+                count: Int,
+                accountId: String,
+                onProgress: (Int, Int) -> Unit,
+            ): Result<List<AiGifCandidate>> {
+                invokedProviders.add(provider to apiKey)
+                return Result.success(
+                    listOf(AiGifCandidate("s1", "/tmp/s1.gif", prompt, provider, 320, 320, 1024L)),
+                )
+            }
+        }
+
+        val viewModel = SmsThreadViewModel(
+            smsStore = fakeStore,
+            initialThreadId = 89L,
+            initialAddress = "+15550599",
+            settingsRepository = settingsRepo,
+            aiGifGenerator = generator,
+        )
+        advanceUntilIdle()
+
+        viewModel.onDraftChange("@aigif happy penguin")
+        viewModel.generateAiGifs()
+        advanceUntilIdle()
+
+        assertTrue(viewModel.uiState.value.aiGifState is AiGifGenerationState.Results)
+        assertEquals(listOf(AiGifProvider.POLLINATIONS_FREE to ""), invokedProviders)
+
+        settingsRepo.setAiGifProvider(AiGifProvider.AI_HORDE_FREE)
+        viewModel.onDraftChange("@aigif pixel cat")
+        viewModel.generateAiGifs()
+        advanceUntilIdle()
+
+        assertTrue(viewModel.uiState.value.aiGifState is AiGifGenerationState.Results)
+        assertEquals(
+            listOf(
+                AiGifProvider.POLLINATIONS_FREE to "",
+                AiGifProvider.AI_HORDE_FREE to "",
+            ),
+            invokedProviders,
+        )
+    }
 }

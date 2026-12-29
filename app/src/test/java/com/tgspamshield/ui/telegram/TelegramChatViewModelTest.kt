@@ -586,4 +586,63 @@ class TelegramChatViewModelTest {
         assertEquals(AiGifGenerationState.Idle, viewModel2.uiState.value.aiGifState)
         assertTrue(viewModel2.uiState.value.scrollToBottomNonce >= 1)
     }
+
+    @Test
+    fun aiGifAllowsBlankKeyForZeroKeyProviders() = runTest {
+        val fakeClient = FakeTelegramClient()
+        val settingsRepo = InMemorySettingsRepository(
+            ShieldSettings(
+                aiGifProvider = AiGifProvider.POLLINATIONS_FREE,
+                aiGifPollinationsApiKey = "",
+            ),
+        )
+        val invokedProviders = mutableListOf<Pair<AiGifProvider, String>>()
+        val fakeGenerator = object : AiGifGenerator {
+            override suspend fun generate(
+                prompt: String,
+                provider: AiGifProvider,
+                apiKey: String,
+                count: Int,
+                accountId: String,
+                onProgress: (Int, Int) -> Unit,
+            ): Result<List<AiGifCandidate>> {
+                invokedProviders.add(provider to apiKey)
+                return Result.success(
+                    listOf(AiGifCandidate("p1", "/tmp/p1.gif", prompt, provider, 320, 320, 1024L)),
+                )
+            }
+        }
+
+        val viewModel = TelegramChatViewModel(
+            telegramClient = fakeClient,
+            chatId = 911L,
+            title = "ZeroKey",
+            kind = TelegramChatKind.PRIVATE,
+            peerUserId = 911L,
+            settingsRepository = settingsRepo,
+            aiGifGenerator = fakeGenerator,
+        )
+        advanceUntilIdle()
+
+        viewModel.onDraftChange("@aigif happy penguin")
+        viewModel.generateAiGifs()
+        advanceUntilIdle()
+
+        assertTrue(viewModel.uiState.value.aiGifState is AiGifGenerationState.Results)
+        assertEquals(listOf(AiGifProvider.POLLINATIONS_FREE to ""), invokedProviders)
+
+        settingsRepo.setAiGifProvider(AiGifProvider.AI_HORDE_FREE)
+        viewModel.onDraftChange("@aigif space otter")
+        viewModel.generateAiGifs()
+        advanceUntilIdle()
+
+        assertTrue(viewModel.uiState.value.aiGifState is AiGifGenerationState.Results)
+        assertEquals(
+            listOf(
+                AiGifProvider.POLLINATIONS_FREE to "",
+                AiGifProvider.AI_HORDE_FREE to "",
+            ),
+            invokedProviders,
+        )
+    }
 }

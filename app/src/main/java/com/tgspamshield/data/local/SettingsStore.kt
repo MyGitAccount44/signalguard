@@ -280,6 +280,27 @@ class SettingsStore(
         }
     }
 
+    override suspend fun setAiGifNvidiaApiKey(apiKey: String) {
+        dataStore.edit { prefs ->
+            prefs[KEY_AI_GIF_NVIDIA_API_KEY] = apiKey.trim()
+            _settings.value = prefs.toShieldSettings()
+        }
+    }
+
+    override suspend fun setAiGifPollinationsApiKey(apiKey: String) {
+        dataStore.edit { prefs ->
+            prefs[KEY_AI_GIF_POLLINATIONS_API_KEY] = apiKey.trim()
+            _settings.value = prefs.toShieldSettings()
+        }
+    }
+
+    override suspend fun setAiGifAiHordeApiKey(apiKey: String) {
+        dataStore.edit { prefs ->
+            prefs[KEY_AI_GIF_AI_HORDE_API_KEY] = apiKey.trim()
+            _settings.value = prefs.toShieldSettings()
+        }
+    }
+
     override suspend fun setAiGifGeminiApiKey(apiKey: String) {
         dataStore.edit { prefs ->
             prefs[KEY_AI_GIF_GEMINI_API_KEY] = apiKey.trim()
@@ -348,6 +369,9 @@ class SettingsStore(
             aiGifHuggingFaceApiKey = this[KEY_AI_GIF_HUGGINGFACE_API_KEY]?.trim().orEmpty(),
             aiGifCloudflareAccountId = this[KEY_AI_GIF_CLOUDFLARE_ACCOUNT_ID]?.trim().orEmpty(),
             aiGifCloudflareApiKey = this[KEY_AI_GIF_CLOUDFLARE_API_KEY]?.trim().orEmpty(),
+            aiGifNvidiaApiKey = this[KEY_AI_GIF_NVIDIA_API_KEY]?.trim().orEmpty(),
+            aiGifPollinationsApiKey = this[KEY_AI_GIF_POLLINATIONS_API_KEY]?.trim().orEmpty(),
+            aiGifAiHordeApiKey = this[KEY_AI_GIF_AI_HORDE_API_KEY]?.trim().orEmpty(),
             aiGifGeminiApiKey = this[KEY_AI_GIF_GEMINI_API_KEY]?.trim().orEmpty(),
             aiGifFalApiKey = this[KEY_AI_GIF_FAL_API_KEY]?.trim().orEmpty(),
             aiGifCount = clampAiGifCount(this[KEY_AI_GIF_COUNT] ?: DEFAULT_AI_GIF_COUNT),
@@ -383,6 +407,9 @@ class SettingsStore(
         this[KEY_AI_GIF_HUGGINGFACE_API_KEY] = settings.aiGifHuggingFaceApiKey.trim()
         this[KEY_AI_GIF_CLOUDFLARE_ACCOUNT_ID] = settings.aiGifCloudflareAccountId.trim()
         this[KEY_AI_GIF_CLOUDFLARE_API_KEY] = settings.aiGifCloudflareApiKey.trim()
+        this[KEY_AI_GIF_NVIDIA_API_KEY] = settings.aiGifNvidiaApiKey.trim()
+        this[KEY_AI_GIF_POLLINATIONS_API_KEY] = settings.aiGifPollinationsApiKey.trim()
+        this[KEY_AI_GIF_AI_HORDE_API_KEY] = settings.aiGifAiHordeApiKey.trim()
         this[KEY_AI_GIF_GEMINI_API_KEY] = settings.aiGifGeminiApiKey.trim()
         this[KEY_AI_GIF_FAL_API_KEY] = settings.aiGifFalApiKey.trim()
         this[KEY_AI_GIF_COUNT] = clampAiGifCount(settings.aiGifCount)
@@ -420,6 +447,9 @@ class SettingsStore(
         private val KEY_AI_GIF_HUGGINGFACE_API_KEY = stringPreferencesKey("ai_gif_huggingface_api_key")
         private val KEY_AI_GIF_CLOUDFLARE_ACCOUNT_ID = stringPreferencesKey("ai_gif_cloudflare_account_id")
         private val KEY_AI_GIF_CLOUDFLARE_API_KEY = stringPreferencesKey("ai_gif_cloudflare_api_key")
+        private val KEY_AI_GIF_NVIDIA_API_KEY = stringPreferencesKey("ai_gif_nvidia_api_key")
+        private val KEY_AI_GIF_POLLINATIONS_API_KEY = stringPreferencesKey("ai_gif_pollinations_api_key")
+        private val KEY_AI_GIF_AI_HORDE_API_KEY = stringPreferencesKey("ai_gif_ai_horde_api_key")
         private val KEY_AI_GIF_GEMINI_API_KEY = stringPreferencesKey("ai_gif_gemini_api_key")
         private val KEY_AI_GIF_FAL_API_KEY = stringPreferencesKey("ai_gif_fal_api_key")
         private val KEY_AI_GIF_COUNT = intPreferencesKey("ai_gif_count")

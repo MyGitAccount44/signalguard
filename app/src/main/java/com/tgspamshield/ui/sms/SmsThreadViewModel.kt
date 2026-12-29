@@ -185,19 +185,14 @@ class SmsThreadViewModel(
         val settings = settingsRepository?.settings?.value ?: ShieldSettings()
         val provider = settings.aiGifProvider
         val count = clampAiGifCount(settings.aiGifCount)
-        val apiKey = when (provider) {
-            AiGifProvider.HUGGINGFACE_FLUX -> settings.aiGifHuggingFaceApiKey
-            AiGifProvider.CLOUDFLARE_FLUX -> settings.aiGifCloudflareApiKey
-            AiGifProvider.GEMINI_SPRITE -> settings.aiGifGeminiApiKey
-            AiGifProvider.FAL_VIDEO -> settings.aiGifFalApiKey
-        }.trim()
+        val apiKey = settings.apiKeyFor(provider)
         val accountId = if (provider.requiresAccountId) {
             settings.aiGifCloudflareAccountId.trim()
         } else {
             ""
         }
 
-        if (apiKey.isBlank() || (provider.requiresAccountId && accountId.isBlank())) {
+        if ((provider.requiresApiKey && apiKey.isBlank()) || (provider.requiresAccountId && accountId.isBlank())) {
             val missingMessage = when {
                 provider.requiresAccountId && accountId.isBlank() && apiKey.isBlank() ->
                     "Add your ${provider.displayName} Account ID and API token in Settings → AI GIF Generator"
