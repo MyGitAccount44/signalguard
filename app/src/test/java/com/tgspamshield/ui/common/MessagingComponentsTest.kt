@@ -25,10 +25,13 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertHeightIsEqualTo
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertTextContains
+import androidx.compose.ui.test.assertTextEquals
 import androidx.compose.ui.test.assertWidthIsEqualTo
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithTag
@@ -36,7 +39,10 @@ import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performTextInput
+import androidx.compose.ui.test.performTextInputSelection
 import androidx.compose.ui.text.LinkAnnotation
+import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
@@ -844,6 +850,125 @@ class MessagingComponentsTest {
         composeRule.onNodeWithContentDescription("Send message", useUnmergedTree = true)
             .assertIsDisplayed()
         assertEquals(0, composeRule.onAllNodesWithTag("btn_attach_media").fetchSemanticsNodes().size)
+    }
+
+    @Test
+    fun floatingComposerBarProgrammaticReplacementPlacesCursorAtEndAndAppendsSubsequentInput() {
+        var draft by mutableStateOf("@g")
+
+        composeRule.setContent {
+            MaterialTheme {
+                FloatingComposerBar(
+                    draft = draft,
+                    onDraftChange = { draft = it },
+                    placeholder = "Message",
+                    sendEnabled = draft.isNotBlank(),
+                    onSend = {},
+                    inputTestTag = "test_cursor_input",
+                    sendButtonTestTag = "test_cursor_send",
+                )
+            }
+        }
+
+        // Simulate user having typed "@g" (selection at end = 2)
+        composeRule.onNodeWithTag("test_cursor_input").performClick()
+        composeRule.waitForIdle()
+
+        // Programmatically replace draft from "@g" -> "@gif " (simulating tapping @gif chip)
+        composeRule.runOnUiThread {
+            draft = "@gif "
+        }
+        composeRule.waitForIdle()
+
+        val nodeAfterChip = composeRule.onNodeWithTag("test_cursor_input").fetchSemanticsNode()
+        assertEquals(TextRange(5, 5), nodeAfterChip.config[SemanticsProperties.TextSelectionRange])
+        composeRule.onNodeWithTag("test_cursor_input").assertTextEquals("@gif ")
+
+        // Typing "cat" must append to the end ("@gif cat"), NOT in the middle ("@gcatif ")
+        composeRule.onNodeWithTag("test_cursor_input").performTextInput("cat")
+        composeRule.waitForIdle()
+        assertEquals("@gif cat", draft)
+        composeRule.onNodeWithTag("test_cursor_input").assertTextEquals("@gif cat")
+    }
+
+    @OptIn(ExperimentalTestApi::class)
+    @Test
+    fun floatingComposerBarPreservesMiddleOfSentenceEditingAndResetsCursorOnClearOrEmoji() {
+        var draft by mutableStateOf("hello")
+
+        composeRule.setContent {
+            MaterialTheme {
+                FloatingComposerBar(
+                    draft = draft,
+                    onDraftChange = { draft = it },
+                    placeholder = "Message",
+                    sendEnabled = draft.isNotBlank(),
+                    onSend = {},
+                    inputTestTag = "test_mid_input",
+                    sendButtonTestTag = "test_mid_send",
+                )
+            }
+        }
+
+        // Move cursor to index 2 ("he|llo") and insert "X"
+        composeRule.onNodeWithTag("test_mid_input").performClick()
+        composeRule.onNodeWithTag("test_mid_input").performTextInputSelection(TextRange(2))
+        composeRule.onNodeWithTag("test_mid_input").performTextInput("X")
+        composeRule.waitForIdle()
+        assertEquals("heXllo", draft)
+
+        // Programmatic emoji append jumps cursor to very end
+        composeRule.onNodeWithTag("btn_composer_emoji").performClick()
+        composeRule.onNodeWithTag("composer_emoji_🔥").performClick()
+        composeRule.waitForIdle()
+        assertEquals("heXllo🔥", draft)
+        val selectionAfterEmoji = composeRule.onNodeWithTag("test_mid_input")
+            .fetchSemanticsNode()
+            .config[SemanticsProperties.TextSelectionRange]
+        assertEquals(TextRange(draft.length, draft.length), selectionAfterEmoji)
+
+        // Programmatic clear resets selection to (0, 0)
+        composeRule.runOnUiThread {
+            draft = ""
+        }
+        composeRule.waitForIdle()
+        val selectionAfterClear = composeRule.onNodeWithTag("test_mid_input")
+            .fetchSemanticsNode()
+            .config[SemanticsProperties.TextSelectionRange]
+        assertEquals(TextRange(0, 0), selectionAfterClear)
+    }
+
+    @Test
+    fun floatingComposerBarBasicTextFieldPathPlacesCursorAtEndAfterProgrammaticTag() {
+        var draft by mutableStateOf("@")
+
+        composeRule.setContent {
+            MaterialTheme {
+                FloatingComposerBar(
+                    draft = draft,
+                    onDraftChange = { draft = it },
+                    placeholder = "Text message",
+                    sendEnabled = draft.isNotBlank(),
+                    onSend = {},
+                    inputTestTag = "test_basic_cursor_input",
+                    sendButtonTestTag = "test_basic_cursor_send",
+                    onReceiveMediaUri = { _, _ -> },
+                )
+            }
+        }
+
+        composeRule.onNodeWithTag("test_basic_cursor_input").performClick()
+        composeRule.runOnUiThread {
+            draft = "@aigif "
+        }
+        composeRule.waitForIdle()
+
+        val nodeAfterChip = composeRule.onNodeWithTag("test_basic_cursor_input").fetchSemanticsNode()
+        assertEquals(TextRange(7, 7), nodeAfterChip.config[SemanticsProperties.TextSelectionRange])
+
+        composeRule.onNodeWithTag("test_basic_cursor_input").performTextInput("cat")
+        composeRule.waitForIdle()
+        assertEquals("@aigif cat", draft)
     }
 }
 
