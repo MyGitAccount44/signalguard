@@ -67,6 +67,7 @@
 | M50: `@aigif` AI GIF Generator & Beta Update Opt-In Channel (`SignalGuard v1.9.0-beta.1`, `versionCode = 33`) | `milestone-50-ai-gif-generator` | Completed | PASS (`644/644` tests, `0` lint errors) | `PR #344`, `PR #345` |
 | M51: Free-Tier `@aigif` Providers (Hugging Face & Cloudflare), Friendly Errors & `@aigif` Autocomplete (`SignalGuard v1.10.0-beta.2`, `versionCode = 35`) | `beta` | Completed | PASS (`655/655` tests, `0` lint errors) | `PR #350` |
 | M52: `@aigif` HF Endpoint Fix, Cloudflare Free-Tier Default & API Key Save UX (`SignalGuard v1.10.0-beta.3`, `versionCode = 36`) | `beta` | Completed | PASS (`665/665` tests, `0` lint errors) | `PR #355` |
+| M53: `FloatingComposerBar` Cursor Sync & 3 Free-Tier `@aigif` Providers (`SignalGuard v1.10.0-beta.4`, `versionCode = 37`) | `beta` | Completed | PASS (`692/692` tests, `0` lint errors) | `PR #361`, `PR #363` |
 
 ## Ticket Board
 | ID | GH Issue / PR | Milestone | Tier | Role | Summary | Status |
@@ -235,6 +236,9 @@
 | `T-5102` | `#349` | M51 | `flash` | `qa_worker` | Full QA Verification, Lint & Invariant Audit, and `docs/TICKETS.md` update (`655/655` tests passed across 62 suites, `0` failures/errors/skipped; `assembleDebug` PASS; `lintDebug` `0` errors / `58` pre-existing warnings / `2` info; all AGENTS.md & M51 invariants PASS; 0 bugs found) | DONE |
 | `T-5201` | `#353` / `PR #355` | M52 | `flash` | `dev_worker` | Fix HuggingFace SD3 endpoint (`stabilityai/stable-diffusion-3-medium-diffusers`) + 404/410/403 fallback (`fal-ai/fal-ai/flux/schnell`), Cloudflare `"steps"` (`4`) payload, default `aiGifProvider = CLOUDFLARE_FLUX`, API key save/clear UX & `v1.10.0-beta.3` (`versionCode = 36`) bump (`HuggingFaceAiGifClient`, `CloudflareAiGifClient`, `ShieldSettings`, `AiGifModels`, `AiGifErrorFormatter`, `SettingsScreen`, `SettingsViewModel`, `TelegramChatViewModel`, `SmsThreadViewModel`) | DONE (Merged `502b48d` / `8bd625c`, `PR #355`) |
 | `T-5202` | `#354` | M52 | `flash` | `qa_worker` | Full QA Verification, Lint & Invariant Audit, `BUG-5201` fix (`TelegramChatViewModelTest`), and `docs/TICKETS.md` update (`665/665` tests passed across 64 suites, `0` failures/errors/skipped; `assembleDebug` PASS; `lintDebug` `0` errors / `58` pre-existing warnings / `2` info; all AGENTS.md & M52 invariants PASS) | DONE |
+| `T-5301` | `#359` / `PR #361` | M53 | `flash` | `dev_worker` | `TextFieldValue` cursor-to-end sync in `FloatingComposerBar`, `@` chip/mention trailing-space audit, Compose UI tests (`MessagingComponentsTest`, `TelegramChatScreenTest`), & `v1.10.0-beta.4` (`versionCode = 37`) bump | DONE (Merged `8d4d5a6` / `c71bdcb`, `PR #361`) |
+| `T-5301b` | `#362` / `PR #363` | M53 | `flash` | `dev_worker` | Add 3 free-tier `@aigif` providers (`NVIDIA_FLUX`, `POLLINATIONS_FREE`, `AI_HORDE_FREE`), zero-key support, Settings UI chips & unit/UI tests (`NvidiaNimAiGifClient`, `PollinationsAiGifClient`, `AiHordeAiGifClient`, `CompositeAiGifGenerator`, `SettingsStore`, `SettingsScreen`) | DONE (Merged `e066b2b` / `b750229`, `PR #363`) |
+| `T-5302` | `#360` | M53 | `flash` | `qa_worker` | Full QA Verification (`testDebugUnitTest`, `assembleDebug`, `lintDebug`), invariant audit, and `docs/TICKETS.md` update (`692/692` tests passed across 68 suites, `0` failures/errors/skipped; `assembleDebug` PASS; `lintDebug` `0` errors / `58` pre-existing warnings / `2` info; all `AGENTS.md` invariants PASS; 0 defects found) | DONE |
 
 ## Bug Tracker (`BUG-*` synced with GitHub Issues)
 | Bug ID | GH Issue | Milestone | Found By | Summary | Status |
