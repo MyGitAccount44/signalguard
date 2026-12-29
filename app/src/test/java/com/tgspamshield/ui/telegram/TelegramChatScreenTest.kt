@@ -12,7 +12,9 @@ import android.os.ParcelFileDescriptor
 import android.provider.OpenableColumns
 import android.provider.Settings
 import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.TextRange
 import androidx.test.core.app.ApplicationProvider
 import androidx.activity.OnBackPressedDispatcher
 import androidx.activity.compose.BackHandler
@@ -7157,5 +7159,170 @@ class TelegramChatScreenTest {
         composeRule.waitForIdle()
         assertEquals(listOf(chatId to "Status"), fakeClient.sentMessages)
         assertEquals(0, composeRule.onAllNodesWithTag("reply_keyboard_panel").fetchSemanticsNodes().size)
+    }
+
+    @Test
+    fun selectingGifChipInsertsTrailingSpaceAndPlacesCursorAtEnd() {
+        assertQuickBotChipPlacesCursorAtEnd(
+            chipTag = "quick_bot_chip_gif",
+            expectedPrefix = "@gif ",
+            chatId = 900L,
+        )
+    }
+
+    @Test
+    fun selectingPicChipInsertsTrailingSpaceAndPlacesCursorAtEnd() {
+        assertQuickBotChipPlacesCursorAtEnd(
+            chipTag = "quick_bot_chip_pic",
+            expectedPrefix = "@pic ",
+            chatId = 901L,
+        )
+    }
+
+    @Test
+    fun selectingVidChipInsertsTrailingSpaceAndPlacesCursorAtEnd() {
+        assertQuickBotChipPlacesCursorAtEnd(
+            chipTag = "quick_bot_chip_vid",
+            expectedPrefix = "@vid ",
+            chatId = 902L,
+        )
+    }
+
+    @Test
+    fun selectingAiGifChipInsertsTrailingSpaceAndPlacesCursorAtEnd() {
+        assertQuickBotChipPlacesCursorAtEnd(
+            chipTag = "chip_inline_bot_aigif",
+            expectedPrefix = "@aigif ",
+            chatId = 903L,
+        )
+    }
+
+    private fun assertQuickBotChipPlacesCursorAtEnd(
+        chipTag: String,
+        expectedPrefix: String,
+        chatId: Long,
+    ) {
+        val fakeClient = FakeTelegramClient()
+        val viewModel = TelegramChatViewModel(
+            telegramClient = fakeClient,
+            chatId = chatId,
+            title = "Alice TG",
+            kind = TelegramChatKind.PRIVATE,
+            peerUserId = 9001L,
+        )
+
+        composeRule.setContent {
+            TgSpamShieldTheme {
+                TelegramChatRoute(
+                    viewModel = viewModel,
+                    onBack = {},
+                )
+            }
+        }
+
+        composeRule.onNodeWithTag("input_tg_message").performTextInput("@")
+        composeRule.onNodeWithTag(chipTag).assertIsDisplayed().performClick()
+        composeRule.waitForIdle()
+
+        assertEquals(expectedPrefix, viewModel.uiState.value.draft)
+        val selectionAfterChip = composeRule.onNodeWithTag("input_tg_message")
+            .fetchSemanticsNode()
+            .config[SemanticsProperties.TextSelectionRange]
+        assertEquals(
+            TextRange(expectedPrefix.length, expectedPrefix.length),
+            selectionAfterChip,
+        )
+
+        composeRule.onNodeWithTag("input_tg_message").performTextInput("cat")
+        composeRule.waitForIdle()
+        assertEquals("${expectedPrefix}cat", viewModel.uiState.value.draft)
+    }
+
+    @Test
+    fun typingPartialGifPrefixThenTappingGifChipAppendsCatAtEndNotMiddle() {
+        val chatId = 950L
+        val fakeClient = FakeTelegramClient()
+        val viewModel = TelegramChatViewModel(
+            telegramClient = fakeClient,
+            chatId = chatId,
+            title = "Alice TG",
+            kind = TelegramChatKind.PRIVATE,
+            peerUserId = 9001L,
+        )
+
+        composeRule.setContent {
+            TgSpamShieldTheme {
+                TelegramChatRoute(
+                    viewModel = viewModel,
+                    onBack = {},
+                )
+            }
+        }
+
+        composeRule.onNodeWithTag("input_tg_message").performTextInput("@g")
+        composeRule.onNodeWithTag("quick_bot_chip_gif").assertIsDisplayed().performClick()
+        composeRule.waitForIdle()
+
+        assertEquals("@gif ", viewModel.uiState.value.draft)
+        val selection = composeRule.onNodeWithTag("input_tg_message")
+            .fetchSemanticsNode()
+            .config[SemanticsProperties.TextSelectionRange]
+        assertEquals(TextRange(5, 5), selection)
+
+        composeRule.onNodeWithTag("input_tg_message").performTextInput("cat")
+        composeRule.waitForIdle()
+        assertEquals("@gif cat", viewModel.uiState.value.draft)
+    }
+
+    @Test
+    fun selectingMentionSuggestionInsertsSingleTrailingSpaceAndPlacesCursorAtEnd() {
+        val chatId = 951L
+        val fakeClient = FakeTelegramClient().apply {
+            mentionSuggestionsByChat[chatId] = listOf(
+                TelegramMentionSuggestion(
+                    userId = 2001L,
+                    username = "alice_tg",
+                    displayName = "Alice TG",
+                ),
+            )
+        }
+        val viewModel = TelegramChatViewModel(
+            telegramClient = fakeClient,
+            chatId = chatId,
+            title = "Core Team",
+            kind = TelegramChatKind.SUPERGROUP,
+            peerUserId = null,
+        )
+
+        composeRule.setContent {
+            TgSpamShieldTheme {
+                TelegramChatRoute(
+                    viewModel = viewModel,
+                    onBack = {},
+                )
+            }
+        }
+
+        composeRule.onNodeWithTag("input_tg_message").performTextInput("@al")
+        composeRule.runOnIdle {
+            ShadowLooper.idleMainLooper(250, TimeUnit.MILLISECONDS)
+        }
+        composeRule.waitUntil(timeoutMillis = 5_000) {
+            composeRule.onAllNodesWithTag("mention_row_alice_tg")
+                .fetchSemanticsNodes().isNotEmpty()
+        }
+
+        composeRule.onNodeWithTag("mention_row_alice_tg").performClick()
+        composeRule.waitForIdle()
+
+        assertEquals("@alice_tg ", viewModel.uiState.value.draft)
+        val selection = composeRule.onNodeWithTag("input_tg_message")
+            .fetchSemanticsNode()
+            .config[SemanticsProperties.TextSelectionRange]
+        assertEquals(TextRange(10, 10), selection)
+
+        composeRule.onNodeWithTag("input_tg_message").performTextInput("hi")
+        composeRule.waitForIdle()
+        assertEquals("@alice_tg hi", viewModel.uiState.value.draft)
     }
 }
