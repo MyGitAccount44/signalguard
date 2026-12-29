@@ -1985,4 +1985,43 @@ class SmsScreensTest {
             scrollButtonBounds.bottom <= composerBounds.top,
         )
     }
+
+    @Test
+    fun smsComposerTypingAtShowsAiGifSuggestionChipAndTapFillsPrefix() {
+        val fakeStore = FakeSmsStore(
+            initialThreads = listOf(
+                SmsThreadSummary(
+                    threadId = 99L,
+                    address = "+15550999",
+                    displayName = "Sam",
+                    snippet = "Hi",
+                    dateEpochMs = 1_735_000_000_000L,
+                    unreadCount = 0,
+                ),
+            ),
+        )
+        val viewModel = SmsThreadViewModel(
+            smsStore = fakeStore,
+            initialThreadId = 99L,
+            initialAddress = "+15550999",
+        )
+
+        composeRule.setContent {
+            TgSpamShieldTheme {
+                SmsThreadRoute(
+                    viewModel = viewModel,
+                    onBack = {},
+                )
+            }
+        }
+
+        assertEquals(0, composeRule.onAllNodesWithTag("chip_sms_aigif").fetchSemanticsNodes().size)
+
+        composeRule.onNodeWithTag("input_sms_composer").performTextInput("@")
+        composeRule.onNodeWithTag("chip_sms_aigif").assertIsDisplayed().performClick()
+
+        assertEquals("@aigif ", viewModel.uiState.value.draft)
+        assertEquals(0, composeRule.onAllNodesWithTag("chip_sms_aigif").fetchSemanticsNodes().size)
+        composeRule.onNodeWithTag("aigif_strip").assertIsDisplayed()
+    }
 }

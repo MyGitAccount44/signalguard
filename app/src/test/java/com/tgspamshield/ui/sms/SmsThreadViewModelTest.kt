@@ -244,6 +244,7 @@ class SmsThreadViewModelTest {
                 provider: AiGifProvider,
                 apiKey: String,
                 count: Int,
+                accountId: String,
                 onProgress: (Int, Int) -> Unit,
             ): Result<List<AiGifCandidate>> {
                 onProgress(1, count)

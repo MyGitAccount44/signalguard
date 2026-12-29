@@ -13,6 +13,16 @@ object SpriteSheetGifEncoder {
         val height: Int,
     )
 
+    fun encode2x2SpriteSheet(
+        spriteSheet: Bitmap,
+        targetSizePx: Int = DEFAULT_FRAME_SIZE_PX,
+        delayCs: Int = DEFAULT_DELAY_CS,
+    ): EncodedSpriteGif = encode(
+        spriteSheet = spriteSheet,
+        targetSizePx = targetSizePx,
+        delayCs = delayCs,
+    )
+
     fun encode(
         spriteSheet: Bitmap,
         targetSizePx: Int = DEFAULT_FRAME_SIZE_PX,

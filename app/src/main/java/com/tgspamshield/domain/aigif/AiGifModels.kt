@@ -9,17 +9,42 @@ fun clampAiGifCount(count: Int): Int = count.coerceIn(MIN_AI_GIF_COUNT, MAX_AI_G
 enum class AiGifProvider(
     val id: String,
     val displayName: String,
+    val badge: String,
     val description: String,
+    val apiKeyUrl: String,
+    val requiresAccountId: Boolean = false,
 ) {
+    HUGGINGFACE_FLUX(
+        id = "huggingface_flux",
+        displayName = "Hugging Face (FLUX)",
+        badge = "Free tier",
+        description = "Free monthly inference credits — fast FLUX sprite-sheet GIFs",
+        apiKeyUrl = "https://huggingface.co/settings/tokens",
+        requiresAccountId = false,
+    ),
+    CLOUDFLARE_FLUX(
+        id = "cloudflare_flux",
+        displayName = "Cloudflare AI (FLUX)",
+        badge = "Free tier",
+        description = "10,000 free Neurons/day — FLUX sprite-sheet GIFs",
+        apiKeyUrl = "https://dash.cloudflare.com/profile/api-tokens",
+        requiresAccountId = true,
+    ),
     GEMINI_SPRITE(
         id = "gemini_sprite",
-        displayName = "Gemini (Fast)",
-        description = "Fast 2×2 animated sprite-sheet GIFs",
+        displayName = "Gemini (Sprite-Sheet)",
+        badge = "Paid tier",
+        description = "Fast 2×2 animated sprite-sheet GIFs (requires AI Studio billing)",
+        apiKeyUrl = "https://aistudio.google.com/apikey",
+        requiresAccountId = false,
     ),
     FAL_VIDEO(
         id = "fal_video",
         displayName = "fal.ai (AI Video)",
+        badge = "Paid tier",
         description = "True AI video clips converted to looping GIFs",
+        apiKeyUrl = "https://fal.ai/dashboard/keys",
+        requiresAccountId = false,
     );
 
     companion object {
