@@ -27,14 +27,16 @@ import java.security.MessageDigest
 class GitHubUpdateRepository(
     private val context: Context,
     private val latestReleaseUrl: String = DEFAULT_LATEST_RELEASE_URL,
+    private val releasesListUrl: String = DEFAULT_RELEASES_LIST_URL,
     private val userAgent: String = "SignalGuard-Android/${BuildConfig.VERSION_NAME}",
 ) : UpdateRepository {
 
-    override suspend fun fetchLatestRelease(): Result<AppReleaseInfo> = withContext(Dispatchers.IO) {
+    override suspend fun fetchLatestRelease(includePreReleases: Boolean): Result<AppReleaseInfo> = withContext(Dispatchers.IO) {
         var connection: HttpURLConnection? = null
         try {
+            val targetUrl = if (includePreReleases) releasesListUrl else latestReleaseUrl
             connection = openConnectionWithRedirects(
-                urlString = latestReleaseUrl,
+                urlString = targetUrl,
                 acceptHeader = GITHUB_API_ACCEPT,
             )
             val statusCode = connection.responseCode
@@ -44,7 +46,11 @@ class GitHubUpdateRepository(
                 )
             }
             val body = connection.inputStream.bufferedReader().use { it.readText() }
-            GitHubReleaseParser.parse(body)
+            if (includePreReleases) {
+                GitHubReleaseParser.parseLatestFromReleaseList(body, includePreReleases = true)
+            } else {
+                GitHubReleaseParser.parse(body)
+            }
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
@@ -286,6 +292,8 @@ class GitHubUpdateRepository(
     companion object {
         const val DEFAULT_LATEST_RELEASE_URL =
             "https://api.github.com/repos/MyGitAccount44/signalguard/releases/latest"
+        const val DEFAULT_RELEASES_LIST_URL =
+            "https://api.github.com/repos/MyGitAccount44/signalguard/releases?per_page=10"
         private const val GITHUB_API_ACCEPT = "application/vnd.github+json"
         private const val OCTET_STREAM_ACCEPT = "application/octet-stream"
         private const val UPDATES_DIR_NAME = "updates"

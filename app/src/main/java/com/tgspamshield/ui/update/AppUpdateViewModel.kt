@@ -68,7 +68,9 @@ class AppUpdateViewModel(
 
             try {
                 settingsRepository.setLastUpdateCheckEpochMs(nowMs)
-                val result = updateRepository.fetchLatestRelease()
+                val result = updateRepository.fetchLatestRelease(
+                    includePreReleases = settings.includeBetaUpdates,
+                )
                 result.fold(
                     onSuccess = { release ->
                         val isNewer = isNewerVersion(currentVersionName, release.versionName)

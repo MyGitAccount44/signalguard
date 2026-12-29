@@ -228,6 +228,13 @@ class SettingsStore(
         }
     }
 
+    override suspend fun setIncludeBetaUpdates(enabled: Boolean) {
+        dataStore.edit { prefs ->
+            prefs[KEY_INCLUDE_BETA_UPDATES] = enabled
+            _settings.value = prefs.toShieldSettings()
+        }
+    }
+
     override suspend fun setLastUpdateCheckEpochMs(epochMs: Long) {
         dataStore.edit { prefs ->
             prefs[KEY_LAST_UPDATE_CHECK_EPOCH_MS] = epochMs.coerceAtLeast(0L)
@@ -282,6 +289,7 @@ class SettingsStore(
             chatBackgroundPattern = ChatBackgroundPattern.fromName(this[KEY_CHAT_BACKGROUND_PATTERN]),
             gradientBubblesEnabled = this[KEY_GRADIENT_BUBBLES_ENABLED] ?: false,
             autoCheckUpdatesEnabled = this[KEY_AUTO_CHECK_UPDATES_ENABLED] ?: true,
+            includeBetaUpdates = this[KEY_INCLUDE_BETA_UPDATES] ?: false,
             lastUpdateCheckEpochMs = (this[KEY_LAST_UPDATE_CHECK_EPOCH_MS] ?: 0L).coerceAtLeast(0L),
             skippedUpdateVersion = this[KEY_SKIPPED_UPDATE_VERSION]?.trim().orEmpty(),
         )
@@ -309,6 +317,7 @@ class SettingsStore(
         this[KEY_CHAT_BACKGROUND_PATTERN] = settings.chatBackgroundPattern.name
         this[KEY_GRADIENT_BUBBLES_ENABLED] = settings.gradientBubblesEnabled
         this[KEY_AUTO_CHECK_UPDATES_ENABLED] = settings.autoCheckUpdatesEnabled
+        this[KEY_INCLUDE_BETA_UPDATES] = settings.includeBetaUpdates
         this[KEY_LAST_UPDATE_CHECK_EPOCH_MS] = settings.lastUpdateCheckEpochMs.coerceAtLeast(0L)
         this[KEY_SKIPPED_UPDATE_VERSION] = settings.skippedUpdateVersion.trim()
     }
@@ -338,6 +347,7 @@ class SettingsStore(
         private val KEY_CHAT_BACKGROUND_PATTERN = stringPreferencesKey("chat_background_pattern")
         private val KEY_GRADIENT_BUBBLES_ENABLED = booleanPreferencesKey("gradient_bubbles_enabled")
         private val KEY_AUTO_CHECK_UPDATES_ENABLED = booleanPreferencesKey("auto_check_updates_enabled")
+        private val KEY_INCLUDE_BETA_UPDATES = booleanPreferencesKey("include_beta_updates")
         private val KEY_LAST_UPDATE_CHECK_EPOCH_MS = longPreferencesKey("last_update_check_epoch_ms")
         private val KEY_SKIPPED_UPDATE_VERSION = stringPreferencesKey("skipped_update_version")
 

@@ -219,6 +219,13 @@ class SettingsViewModel(
         }
     }
 
+    fun setIncludeBetaUpdates(enabled: Boolean) {
+        viewModelScope.launch {
+            runSettingsAction {
+                settingsRepository.setIncludeBetaUpdates(enabled)
+            }
+        }
+    }
     fun enableContactsOnlyInvitePrivacy() {
         if (localState.value.isUpdatingInvitePrivacy) return
         viewModelScope.launch {
