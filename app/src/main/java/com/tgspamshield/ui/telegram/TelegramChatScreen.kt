@@ -3778,6 +3778,11 @@ private fun MentionAndQuickBotBar(
                         items = quickBotSuggestions,
                         key = { it },
                     ) { bot ->
+                        val chipTag = if (bot == "aigif") {
+                            "chip_inline_bot_aigif"
+                        } else {
+                            "quick_bot_chip_$bot"
+                        }
                         Surface(
                             color = MaterialTheme.colorScheme.primaryContainer,
                             contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
@@ -3785,7 +3790,7 @@ private fun MentionAndQuickBotBar(
                             modifier = Modifier
                                 .clip(RoundedCornerShape(16.dp))
                                 .clickable { onSelectQuickBot(bot) }
-                                .testTag("quick_bot_chip_$bot"),
+                                .testTag(chipTag),
                         ) {
                             Text(
                                 text = "@$bot",

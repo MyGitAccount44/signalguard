@@ -4,6 +4,8 @@ import android.content.Context
 import android.os.PowerManager
 import android.provider.Settings
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.ui.platform.LocalUriHandler
+import androidx.compose.ui.platform.UriHandler
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
@@ -717,20 +719,40 @@ class SettingsScreenTest {
     @Test
     fun aiGifGeneratorSettingsCardUpdatesProviderCountAndApiKey() {
         val viewModel = createViewModel()
+        val openedUrls = mutableListOf<String>()
+        val testUriHandler = object : UriHandler {
+            override fun openUri(uri: String) {
+                openedUrls.add(uri)
+            }
+        }
 
         composeRule.setContent {
             TgSpamShieldTheme {
-                SettingsRoute(
-                    viewModel = viewModel,
-                    onOpenLocalAllowlist = {},
-                )
+                CompositionLocalProvider(LocalUriHandler provides testUriHandler) {
+                    SettingsRoute(
+                        viewModel = viewModel,
+                        onOpenLocalAllowlist = {},
+                    )
+                }
             }
         }
 
         composeRule.onNodeWithTag("settings_ai_gif_card")
             .performScrollTo()
             .assertIsDisplayed()
-        composeRule.onNodeWithText("Get a Gemini API key at aistudio.google.com").assertIsDisplayed()
+
+        // All 4 provider chips are displayed
+        composeRule.onNodeWithTag("chip_aigif_huggingface").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithTag("chip_aigif_cloudflare").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithTag("chip_aigif_gemini").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithTag("chip_aigif_fal").performScrollTo().assertIsDisplayed()
+
+        // Clickable Get API Key button opens Gemini URL
+        composeRule.onNodeWithTag("btn_aigif_get_api_key")
+            .performScrollTo()
+            .assertIsDisplayed()
+            .performClick()
+        assertEquals(listOf(AiGifProvider.GEMINI_SPRITE.apiKeyUrl), openedUrls)
 
         // Save Gemini API key
         composeRule.onNodeWithTag("input_aigif_api_key")
@@ -740,6 +762,41 @@ class SettingsScreenTest {
             .performScrollTo()
             .performClick()
         assertEquals("gemini-key-123", settingsRepository.settings.value.aiGifGeminiApiKey)
+
+        // Switch to Hugging Face (Free tier) and save token + test Get API Key URL
+        composeRule.onNodeWithTag("chip_aigif_huggingface")
+            .performScrollTo()
+            .performClick()
+        assertEquals(AiGifProvider.HUGGINGFACE_FLUX, settingsRepository.settings.value.aiGifProvider)
+        composeRule.onNodeWithTag("badge_aigif_tier").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithText("Free tier").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithTag("btn_aigif_get_api_key").performScrollTo().performClick()
+        assertEquals(AiGifProvider.HUGGINGFACE_FLUX.apiKeyUrl, openedUrls.last())
+        composeRule.onNodeWithTag("input_aigif_api_key")
+            .performScrollTo()
+            .performTextReplacement("hf-token-789")
+        composeRule.onNodeWithTag("btn_save_aigif_key")
+            .performScrollTo()
+            .performClick()
+        assertEquals("hf-token-789", settingsRepository.settings.value.aiGifHuggingFaceApiKey)
+
+        // Switch to Cloudflare (Free tier) and save Account ID + API token
+        composeRule.onNodeWithTag("chip_aigif_cloudflare")
+            .performScrollTo()
+            .performClick()
+        assertEquals(AiGifProvider.CLOUDFLARE_FLUX, settingsRepository.settings.value.aiGifProvider)
+        composeRule.onNodeWithTag("input_aigif_account_id")
+            .performScrollTo()
+            .assertIsDisplayed()
+            .performTextReplacement("cf-account-001")
+        composeRule.onNodeWithTag("input_aigif_api_key")
+            .performScrollTo()
+            .performTextReplacement("cf-token-002")
+        composeRule.onNodeWithTag("btn_save_aigif_key")
+            .performScrollTo()
+            .performClick()
+        assertEquals("cf-account-001", settingsRepository.settings.value.aiGifCloudflareAccountId)
+        assertEquals("cf-token-002", settingsRepository.settings.value.aiGifCloudflareApiKey)
 
         // Switch count to 4 GIFs
         composeRule.onNodeWithTag("chip_aigif_count_4")
@@ -752,9 +809,8 @@ class SettingsScreenTest {
             .performScrollTo()
             .performClick()
         assertEquals(AiGifProvider.FAL_VIDEO, settingsRepository.settings.value.aiGifProvider)
-        composeRule.onNodeWithText("Get a fal.ai API key at fal.ai/dashboard/keys")
-            .performScrollTo()
-            .assertIsDisplayed()
+        composeRule.onNodeWithTag("btn_aigif_get_api_key").performScrollTo().performClick()
+        assertEquals(AiGifProvider.FAL_VIDEO.apiKeyUrl, openedUrls.last())
 
         composeRule.onNodeWithTag("input_aigif_api_key")
             .performScrollTo()

@@ -6,6 +6,7 @@ import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.intPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.test.core.app.ApplicationProvider
+import com.tgspamshield.domain.aigif.AiGifProvider
 import com.tgspamshield.domain.model.AppColorTheme
 import com.tgspamshield.domain.model.ChatBackgroundPattern
 import com.tgspamshield.domain.model.DEFAULT_MESSAGE_CORNER_DP
@@ -594,5 +595,45 @@ class SettingsStoreTest {
         assertTrue(reopened.includeBetaUpdates)
         assertEquals(1_750_000_000_000L, reopened.lastUpdateCheckEpochMs)
         assertEquals("1.8.0", reopened.skippedUpdateVersion)
+    }
+
+    @Test
+    fun aiGifHuggingFaceAndCloudflareSettingsPersistRoundTrip() = runTest {
+        val prefsFile = newTempPrefsFile()
+        val scope1 = CoroutineScope(
+            backgroundScope.coroutineContext + SupervisorJob(backgroundScope.coroutineContext.job),
+        )
+        val dataStore1 = PreferenceDataStoreFactory.create(scope = scope1) { prefsFile }
+        val store1 = SettingsStore(dataStore = dataStore1, scope = scope1)
+
+        store1.setAiGifProvider(AiGifProvider.CLOUDFLARE_FLUX)
+        store1.setAiGifHuggingFaceApiKey("  hf_test_token_123  ")
+        store1.setAiGifCloudflareAccountId("  cf_acct_abc123  ")
+        store1.setAiGifCloudflareApiKey("  cf_api_token_xyz  ")
+        store1.setAiGifCount(4)
+
+        val saved = store1.getSettings()
+        assertEquals(AiGifProvider.CLOUDFLARE_FLUX, saved.aiGifProvider)
+        assertEquals("hf_test_token_123", saved.aiGifHuggingFaceApiKey)
+        assertEquals("cf_acct_abc123", saved.aiGifCloudflareAccountId)
+        assertEquals("cf_api_token_xyz", saved.aiGifCloudflareApiKey)
+        assertEquals(4, saved.aiGifCount)
+
+        scope1.coroutineContext.job.cancelAndJoin()
+
+        val scope2 = CoroutineScope(
+            backgroundScope.coroutineContext + SupervisorJob(backgroundScope.coroutineContext.job),
+        )
+        val dataStore2 = PreferenceDataStoreFactory.create(scope = scope2) { prefsFile }
+        val store2 = SettingsStore(dataStore = dataStore2, scope = scope2)
+        val reopened = store2.getSettings()
+        assertEquals(AiGifProvider.CLOUDFLARE_FLUX, reopened.aiGifProvider)
+        assertEquals("hf_test_token_123", reopened.aiGifHuggingFaceApiKey)
+        assertEquals("cf_acct_abc123", reopened.aiGifCloudflareAccountId)
+        assertEquals("cf_api_token_xyz", reopened.aiGifCloudflareApiKey)
+        assertEquals(4, reopened.aiGifCount)
+
+        store2.setAiGifProvider(AiGifProvider.HUGGINGFACE_FLUX)
+        assertEquals(AiGifProvider.HUGGINGFACE_FLUX, store2.settings.value.aiGifProvider)
     }
 }

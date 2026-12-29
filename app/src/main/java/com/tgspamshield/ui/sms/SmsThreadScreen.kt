@@ -729,6 +729,11 @@ fun SmsThreadContent(
                     }
                 }
 
+                val trimmedDraft = uiState.draft.trimStart()
+                val showSmsAiGifChip = uiState.aiGifState is AiGifGenerationState.Idle &&
+                    trimmedDraft.startsWith("@") &&
+                    !trimmedDraft.startsWith("@aigif", ignoreCase = true)
+
                 if (uiState.aiGifState !is AiGifGenerationState.Idle) {
                     AiGifStrip(
                         state = uiState.aiGifState,
@@ -739,6 +744,27 @@ fun SmsThreadContent(
                         onSelectCandidate = onSelectAiGifCandidate,
                         isSending = uiState.isSending,
                     )
+                } else if (showSmsAiGifChip) {
+                    Surface(
+                        shape = RoundedCornerShape(16.dp),
+                        color = MaterialTheme.colorScheme.primaryContainer,
+                        contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
+                        shadowElevation = 3.dp,
+                        modifier = Modifier
+                            .padding(horizontal = 12.dp, vertical = 2.dp)
+                            .clip(RoundedCornerShape(16.dp))
+                            .clickable { onDraftChange("@aigif ") }
+                            .testTag("chip_sms_aigif"),
+                    ) {
+                        Text(
+                            text = "✨ @aigif — Generate AI GIF",
+                            style = MaterialTheme.typography.labelLarge,
+                            fontWeight = FontWeight.SemiBold,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+                        )
+                    }
                 }
 
                 FloatingComposerBar(

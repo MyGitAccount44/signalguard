@@ -786,16 +786,31 @@ class TelegramChatViewModel(
         val provider = settings.aiGifProvider
         val count = clampAiGifCount(settings.aiGifCount)
         val apiKey = when (provider) {
+            AiGifProvider.HUGGINGFACE_FLUX -> settings.aiGifHuggingFaceApiKey
+            AiGifProvider.CLOUDFLARE_FLUX -> settings.aiGifCloudflareApiKey
             AiGifProvider.GEMINI_SPRITE -> settings.aiGifGeminiApiKey
             AiGifProvider.FAL_VIDEO -> settings.aiGifFalApiKey
         }.trim()
+        val accountId = if (provider.requiresAccountId) {
+            settings.aiGifCloudflareAccountId.trim()
+        } else {
+            ""
+        }
 
-        if (apiKey.isBlank()) {
+        if (apiKey.isBlank() || (provider.requiresAccountId && accountId.isBlank())) {
+            val missingMessage = when {
+                provider.requiresAccountId && accountId.isBlank() && apiKey.isBlank() ->
+                    "Add your ${provider.displayName} Account ID and API token in Settings → AI GIF Generator"
+                provider.requiresAccountId && accountId.isBlank() ->
+                    "Add your ${provider.displayName} Account ID in Settings → AI GIF Generator"
+                else ->
+                    "Add your API key in Settings → AI GIF Generator"
+            }
             _uiState.update {
                 it.copy(
                     aiGifState = AiGifGenerationState.Error(
                         prompt = prompt,
-                        message = "Add your API key in Settings → AI GIF Generator",
+                        message = missingMessage,
                         missingApiKey = true,
                     ),
                 )
@@ -822,6 +837,7 @@ class TelegramChatViewModel(
                 provider = provider,
                 apiKey = apiKey,
                 count = count,
+                accountId = accountId,
                 onProgress = { completed, total ->
                     _uiState.update { state ->
                         val gen = state.aiGifState
@@ -2228,7 +2244,7 @@ class TelegramChatViewModel(
 
     companion object {
         val DEFAULT_TELEGRAM_REACTIONS: List<String> = TelegramClient.DEFAULT_TELEGRAM_REACTIONS
-        val QUICK_INLINE_BOTS: List<String> = listOf("gif", "pic", "vid")
+        val QUICK_INLINE_BOTS: List<String> = listOf("gif", "pic", "vid", "aigif")
 
         fun factory(
             telegramClient: TelegramClient,

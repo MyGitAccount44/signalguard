@@ -3,6 +3,7 @@ package com.tgspamshield.data.aigif
 import android.graphics.BitmapFactory
 import android.util.Base64
 import com.tgspamshield.domain.aigif.AiGifCandidate
+import com.tgspamshield.domain.aigif.AiGifErrorFormatter
 import com.tgspamshield.domain.aigif.AiGifProvider
 import com.tgspamshield.domain.aigif.clampAiGifCount
 import kotlinx.coroutines.CancellationException
@@ -55,7 +56,7 @@ class GeminiSpriteAiGifClient(
                     val bitmap = BitmapFactory.decodeByteArray(imageBytes, 0, imageBytes.size)
                         ?: throw IllegalStateException("Gemini returned an unreadable image")
                     val encoded = try {
-                        SpriteSheetGifEncoder.encode(bitmap)
+                        SpriteSheetGifEncoder.encode2x2SpriteSheet(bitmap)
                     } finally {
                         if (!bitmap.isRecycled) {
                             bitmap.recycle()
@@ -94,10 +95,15 @@ class GeminiSpriteAiGifClient(
             Result.success(candidates)
         } else {
             val firstError = results.firstNotNullOfOrNull { it.exceptionOrNull() }
+            val httpCode = (firstError as? AiGifHttpException)?.httpCode
+            val sanitized = sanitizeErrorMessage(firstError?.message, cleanKey)
             Result.failure(
                 IllegalStateException(
-                    sanitizeErrorMessage(firstError?.message, cleanKey)
-                        ?: "Gemini failed to generate GIFs",
+                    AiGifErrorFormatter.formatFriendlyError(
+                        provider = AiGifProvider.GEMINI_SPRITE,
+                        httpCode = httpCode,
+                        rawMessage = sanitized,
+                    ),
                 ),
             )
         }
@@ -142,11 +148,11 @@ class GeminiSpriteAiGifClient(
 
         if (responseJson.statusCode !in 200..299) {
             val parsedError = extractGeminiErrorMessage(responseJson.body)
-            val msg = when (responseJson.statusCode) {
-                400, 401, 403 -> parsedError ?: "Invalid Gemini API key (HTTP ${responseJson.statusCode})"
-                else -> parsedError ?: "Gemini API error (HTTP ${responseJson.statusCode})"
-            }
-            throw IllegalStateException(sanitizeErrorMessage(msg, apiKey) ?: "Gemini API error")
+            throw AiGifHttpException(
+                httpCode = responseJson.statusCode,
+                message = sanitizeErrorMessage(parsedError ?: responseJson.body, apiKey)
+                    ?: "Gemini API error (HTTP ${responseJson.statusCode})",
+            )
         }
 
         val base64Image = extractBase64Image(responseJson.body)
