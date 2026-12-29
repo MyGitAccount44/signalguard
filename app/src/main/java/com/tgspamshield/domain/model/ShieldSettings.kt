@@ -34,7 +34,7 @@ data class ShieldSettings(
     val includeBetaUpdates: Boolean = false,
     val lastUpdateCheckEpochMs: Long = 0L,
     val skippedUpdateVersion: String = "",
-    val aiGifProvider: AiGifProvider = AiGifProvider.GEMINI_SPRITE,
+    val aiGifProvider: AiGifProvider = AiGifProvider.CLOUDFLARE_FLUX,
     val aiGifHuggingFaceApiKey: String = "",
     val aiGifCloudflareAccountId: String = "",
     val aiGifCloudflareApiKey: String = "",

@@ -18,6 +18,13 @@ object AiGifErrorFormatter {
                 "Link billing in AI Studio or switch to Hugging Face / Cloudflare in Settings → AI GIF."
         }
 
+        if (httpCode == 410 ||
+            raw.contains("deprecated", ignoreCase = true) ||
+            raw.contains("no longer supported", ignoreCase = true)
+        ) {
+            return "${provider.displayName} model endpoint is deprecated. Switch provider in Settings → AI GIF or update the app."
+        }
+
         if (httpCode == 401 || httpCode == 403) {
             return "Invalid or unauthorized ${provider.displayName} API key. Check your key in Settings → AI GIF."
         }
