@@ -101,9 +101,11 @@ import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.LinkAnnotation
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.TextLinkStyles
+import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
@@ -1181,9 +1183,31 @@ fun FloatingComposerBar(
                             .testTag(inputTestTag),
                     )
                 } else {
+                    var textFieldValue by remember {
+                        mutableStateOf(
+                            TextFieldValue(
+                                text = draft,
+                                selection = TextRange(draft.length),
+                            ),
+                        )
+                    }
+                    val currentTextFieldValue = if (textFieldValue.text != draft) {
+                        TextFieldValue(
+                            text = draft,
+                            selection = TextRange(draft.length),
+                        ).also { textFieldValue = it }
+                    } else {
+                        textFieldValue
+                    }
+
                     TextField(
-                        value = draft,
-                        onValueChange = onDraftChange,
+                        value = currentTextFieldValue,
+                        onValueChange = { updated ->
+                            textFieldValue = updated
+                            if (updated.text != draft) {
+                                onDraftChange(updated.text)
+                            }
+                        },
                         placeholder = { Text(placeholder) },
                         maxLines = 4,
                         colors = TextFieldDefaults.colors(
