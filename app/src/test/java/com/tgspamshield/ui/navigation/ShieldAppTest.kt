@@ -1346,6 +1346,134 @@ class ShieldAppTest {
         }
     }
 
+    @Test
+    fun messagesInboxDetailRoutesHideBottomBarAndReturnCleanlyToAllTopLevelTabs() {
+        fakeTelegramClient.chats.add(
+            TelegramChatSummary(
+                chatId = 701L,
+                title = "Alice TG",
+                kind = TelegramChatKind.PRIVATE,
+                peerUserId = 9001L,
+                lastMessageText = "Hey from unified TG",
+                lastMessageEpochMs = 1_735_000_005_000L,
+            ),
+        )
+        fakeTelegramClient.messagesByChat[701L] = mutableListOf(
+            TelegramChatMessage(
+                id = 11L,
+                chatId = 701L,
+                senderName = "Alice TG",
+                senderUserId = 9001L,
+                text = "Hey from unified TG",
+                timestampEpochMs = 1_735_000_005_000L,
+                isOutgoing = false,
+            ),
+        )
+        fakeSmsStore.displayNames["+15550100"] = "Alex Neighbor"
+        fakeSmsStore.threads.add(
+            SmsThreadSummary(
+                threadId = 55L,
+                address = "+15550100",
+                displayName = "Alex Neighbor",
+                snippet = "Hey from unified SMS",
+                dateEpochMs = 1_735_000_000_000L,
+                unreadCount = 0,
+            ),
+        )
+        fakeSmsStore.messagesByThread[55L] = mutableListOf(
+            SmsMessageRecord(
+                id = 1L,
+                threadId = 55L,
+                address = "+15550100",
+                body = "Hey from unified SMS",
+                dateEpochMs = 1_735_000_000_000L,
+                isIncoming = true,
+                isRead = false,
+            ),
+        )
+
+        val unifiedSettings = InMemorySettingsRepository(
+            ShieldSettings(onboardingCompleted = true, unifiedInboxEnabled = true),
+        )
+        val unifiedContainer = createContainerWith(unifiedSettings)
+        try {
+            fakeTelegramClient.authStateFlow.value = AuthState.Ready(fakeTelegramClient.currentUser)
+
+            composeRule.setContent {
+                TgSpamShieldTheme {
+                    ShieldApp(container = unifiedContainer)
+                }
+            }
+
+            fun assertUnifiedBottomBarVisible(selected: MainTab) {
+                listOf(
+                    MainTab.DASHBOARD,
+                    MainTab.MESSAGES,
+                    MainTab.BLOCKED_LOG,
+                    MainTab.SETTINGS,
+                ).forEach { tab ->
+                    composeRule.onNodeWithTag(tab.testTag).assertIsDisplayed()
+                }
+                composeRule.onNodeWithTag(selected.testTag).assertIsSelected()
+            }
+
+            fun assertBottomBarHidden() {
+                MainTab.entries.forEach { tab ->
+                    assertEquals(
+                        0,
+                        composeRule.onAllNodesWithTag(tab.testTag).fetchSemanticsNodes().size,
+                    )
+                }
+            }
+
+            // Bottom bar present across all unified top-level tabs
+            assertUnifiedBottomBarVisible(MainTab.MESSAGES)
+            composeRule.onNodeWithTag(MainTab.DASHBOARD.testTag).performClick()
+            assertUnifiedBottomBarVisible(MainTab.DASHBOARD)
+            composeRule.onNodeWithTag(MainTab.BLOCKED_LOG.testTag).performClick()
+            assertUnifiedBottomBarVisible(MainTab.BLOCKED_LOG)
+            composeRule.onNodeWithTag(MainTab.SETTINGS.testTag).performClick()
+            assertUnifiedBottomBarVisible(MainTab.SETTINGS)
+
+            // Return to Messages inbox -> Telegram chat -> Back to Messages inbox
+            composeRule.onNodeWithTag(MainTab.MESSAGES.testTag).performClick()
+            assertUnifiedBottomBarVisible(MainTab.MESSAGES)
+
+            composeRule.onNodeWithTag("unified_row_tg:701").performClick()
+            composeRule.onNodeWithTag("btn_tg_chat_back").assertIsDisplayed()
+            composeRule.onNodeWithText("Hey from unified TG").assertIsDisplayed()
+            assertBottomBarHidden()
+
+            composeRule.onNodeWithTag("btn_tg_chat_back").performClick()
+            assertUnifiedBottomBarVisible(MainTab.MESSAGES)
+            composeRule.onNodeWithTag("unified_row_tg:701").assertIsDisplayed()
+
+            // Messages inbox -> SMS thread -> Back to Messages inbox
+            composeRule.onNodeWithTag("unified_row_sms:55").performClick()
+            composeRule.onNodeWithTag("btn_sms_thread_back").assertIsDisplayed()
+            composeRule.onNodeWithText("Hey from unified SMS").assertIsDisplayed()
+            assertBottomBarHidden()
+
+            composeRule.onNodeWithTag("btn_sms_thread_back").performClick()
+            assertUnifiedBottomBarVisible(MainTab.MESSAGES)
+            composeRule.onNodeWithTag("unified_row_sms:55").assertIsDisplayed()
+
+            // Switch to separate mode -> verify TELEGRAM & SMS top-level tabs also show bottom bar
+            composeRule.onNodeWithTag(MainTab.SETTINGS.testTag).performClick()
+            composeRule.onNodeWithTag("switch_unified_inbox")
+                .performScrollTo()
+                .assertIsOn()
+                .performClick()
+
+            composeRule.onNodeWithTag(MainTab.TELEGRAM.testTag).performClick()
+            composeRule.onNodeWithTag(MainTab.TELEGRAM.testTag).assertIsDisplayed().assertIsSelected()
+            composeRule.onNodeWithTag(MainTab.SMS.testTag).performClick()
+            composeRule.onNodeWithTag(MainTab.SMS.testTag).assertIsDisplayed().assertIsSelected()
+        } finally {
+            unifiedContainer.close()
+        }
+    }
+
     private fun createContainerWith(
         settingsRepo: InMemorySettingsRepository,
         serviceController: ShieldServiceController = object : ShieldServiceController {
