@@ -12,6 +12,8 @@ import com.tgspamshield.domain.messaging.TelegramMessageReactor
 import com.tgspamshield.domain.messaging.TelegramReactionSender
 import com.tgspamshield.domain.messaging.TelegramReactionUpdate
 import com.tgspamshield.domain.messaging.TelegramReplyPreview
+import com.tgspamshield.domain.messaging.TelegramStickerItem
+import com.tgspamshield.domain.messaging.TelegramStickerPackSummary
 import com.tgspamshield.domain.messaging.extractReplyThumbnail
 import com.tgspamshield.domain.messaging.toReplyPreview
 import com.tgspamshield.domain.model.GroupAddEvent
@@ -1383,6 +1385,88 @@ class TdLibClientImpl(
                 ),
             )
             Result.success(answer.toTelegramCallbackAnswer())
+        } catch (e: CancellationException) {
+            throw e
+        } catch (t: Throwable) {
+            Result.failure(t)
+        }
+    }
+
+    override suspend fun getRecentStickers(): List<TelegramStickerItem> {
+        return try {
+            val result = sendQuery<TdApi.Stickers>(TdApi.GetRecentStickers(false))
+            result.stickers
+                ?.filterNotNull()
+                ?.mapNotNull { it.toTelegramStickerItem() }
+                .orEmpty()
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Throwable) {
+            emptyList()
+        }
+    }
+
+    override suspend fun getInstalledStickerSets(): List<TelegramStickerPackSummary> {
+        return try {
+            val result = sendQuery<TdApi.StickerSets>(
+                TdApi.GetInstalledStickerSets(TdApi.StickerTypeRegular()),
+            )
+            result.sets
+                ?.filterNotNull()
+                ?.map { it.toTelegramStickerPackSummary() }
+                .orEmpty()
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Throwable) {
+            emptyList()
+        }
+    }
+
+    override suspend fun getStickerSet(setId: Long): TelegramStickerPackSummary? {
+        if (setId <= 0L) return null
+        return try {
+            val result = sendQuery<TdApi.StickerSet>(TdApi.GetStickerSet(setId))
+            result.toTelegramStickerPackSummary()
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Throwable) {
+            null
+        }
+    }
+
+    override suspend fun sendStickerMessage(
+        chatId: Long,
+        stickerFileId: Int,
+        width: Int,
+        height: Int,
+        emoji: String,
+        replyToMessageId: Long?,
+    ): Result<Unit> {
+        if (stickerFileId <= 0) {
+            return Result.failure(IllegalArgumentException("Invalid sticker file ID"))
+        }
+        val replyTo = replyToMessageId?.takeIf { it > 0L }?.let {
+            TdApi.InputMessageReplyToMessage(it, null, 0)
+        }
+        return try {
+            sendQuery<TdApi.Message>(
+                TdApi.SendMessage(
+                    /* chatId = */ chatId,
+                    /* topicId = */ null,
+                    /* replyTo = */ replyTo,
+                    /* options = */ null,
+                    /* replyMarkup = */ null,
+                    /* inputMessageContent = */ TdApi.InputMessageSticker(
+                        /* sticker = */ TdApi.InputFileId(stickerFileId),
+                        /* thumbnail = */ null,
+                        /* width = */ width.takeIf { it > 0 } ?: 512,
+                        /* height = */ height.takeIf { it > 0 } ?: 512,
+                        /* emoji = */ emoji,
+                    ),
+                ),
+            )
+            _chatUpdates.tryEmit(chatId)
+            Result.success(Unit)
         } catch (e: CancellationException) {
             throw e
         } catch (t: Throwable) {

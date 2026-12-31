@@ -136,6 +136,7 @@ import com.tgspamshield.domain.messaging.TelegramMessageReactor
 import com.tgspamshield.domain.messaging.TelegramReactionCount
 import com.tgspamshield.domain.messaging.TelegramReplyKeyboard
 import com.tgspamshield.domain.messaging.TelegramStickerFormat
+import com.tgspamshield.domain.messaging.TelegramStickerItem
 import com.tgspamshield.domain.messaging.extractReplyThumbnail
 import com.tgspamshield.domain.messaging.formatGroupMemberCount
 import com.tgspamshield.domain.messaging.formatReplyMediaSnippet
@@ -364,6 +365,9 @@ fun TelegramChatRoute(
         onDismissCallbackAlert = viewModel::dismissCallbackAlert,
         onReplyKeyboardButtonClick = viewModel::onReplyKeyboardButtonClick,
         onToggleReplyKeyboard = viewModel::toggleReplyKeyboard,
+        onLoadStickerPacks = viewModel::loadStickerPacks,
+        onSelectStickerPack = viewModel::loadStickerSet,
+        onSendSticker = viewModel::sendSticker,
         snackbarHostState = snackbarHostState,
         modifier = modifier,
     )
@@ -418,6 +422,9 @@ fun TelegramChatContent(
     onDismissCallbackAlert: () -> Unit = {},
     onReplyKeyboardButtonClick: (String) -> Unit = {},
     onToggleReplyKeyboard: () -> Unit = {},
+    onLoadStickerPacks: () -> Unit = {},
+    onSelectStickerPack: (Long) -> Unit = {},
+    onSendSticker: (TelegramStickerItem) -> Unit = {},
     snackbarHostState: SnackbarHostState = remember { SnackbarHostState() },
     modifier: Modifier = Modifier,
 ) {
@@ -456,6 +463,7 @@ fun TelegramChatContent(
         mutableStateOf(false)
     }
     var activeVideoLightbox by remember(uiState.chatId) { mutableStateOf<String?>(null) }
+    var showEmojiPicker by remember(uiState.chatId) { mutableStateOf(false) }
 
     val hasActiveOverlayOrMode = uiState.showForwardPickerForIds.isNotEmpty() ||
         uiState.pendingDeleteMessageIds.isNotEmpty() ||
@@ -465,6 +473,7 @@ fun TelegramChatContent(
         uiState.inspectingReactionMessageId != null ||
         uiState.actionMenuMessage != null ||
         isMultiSelectMode ||
+        showEmojiPicker ||
         uiState.editingMessage != null ||
         uiState.replyingTo != null
 
@@ -480,6 +489,7 @@ fun TelegramChatContent(
             uiState.inspectingReactionMessageId != null -> onDismissReactionInspector()
             uiState.actionMenuMessage != null -> onCloseMessageActions()
             isMultiSelectMode -> onClearSelection()
+            showEmojiPicker -> showEmojiPicker = false
             uiState.editingMessage != null -> onCancelEdit()
             uiState.replyingTo != null -> onCancelReply()
         }
@@ -1488,11 +1498,28 @@ fun TelegramChatContent(
                     val activeReplyKeyboard = uiState.activeReplyKeyboard
                     if (activeReplyKeyboard != null &&
                         uiState.isReplyKeyboardVisible &&
-                        editingMessage == null
+                        editingMessage == null &&
+                        !showEmojiPicker
                     ) {
                         ReplyKeyboardPanel(
                             keyboard = activeReplyKeyboard,
                             onButtonClick = onReplyKeyboardButtonClick,
+                        )
+                    }
+
+                    if (showEmojiPicker && editingMessage == null) {
+                        TelegramEmojiStickerPickerDrawer(
+                            recentStickers = uiState.recentStickers,
+                            installedStickerPacks = uiState.installedStickerPacks,
+                            loadedStickerSets = uiState.loadedStickerSets,
+                            downloadedPaths = uiState.downloadedPaths,
+                            isLoadingStickers = uiState.isLoadingStickers,
+                            onAppendEmoji = { emoji -> onDraftChange(uiState.draft + emoji) },
+                            onLoadStickerPacks = onLoadStickerPacks,
+                            onSelectStickerPack = onSelectStickerPack,
+                            onSendSticker = onSendSticker,
+                            onClose = { showEmojiPicker = false },
+                            onRequestMediaDownload = onRequestMediaDownload,
                         )
                     }
 
@@ -1509,6 +1536,8 @@ fun TelegramChatContent(
                         inputTestTag = "input_tg_message",
                         sendButtonTestTag = "btn_tg_send",
                         isEditing = editingMessage != null,
+                        isEmojiPickerOpen = showEmojiPicker,
+                        onToggleEmojiPicker = { showEmojiPicker = !showEmojiPicker },
                         leadingAction = if (editingMessage == null) {
                             {
                                 var showAttachMenu by remember { mutableStateOf(false) }

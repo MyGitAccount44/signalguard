@@ -5,6 +5,9 @@ import com.tgspamshield.domain.messaging.TelegramChatKind
 import com.tgspamshield.domain.messaging.TelegramInlineButtonType
 import com.tgspamshield.domain.messaging.TelegramInlineKeyboardButton
 import com.tgspamshield.domain.messaging.TelegramReplyKeyboard
+import com.tgspamshield.domain.messaging.TelegramStickerFormat
+import com.tgspamshield.domain.messaging.TelegramStickerItem
+import com.tgspamshield.domain.messaging.TelegramStickerPackSummary
 import java.util.Base64
 import org.drinkless.tdlib.TdApi
 import org.junit.Assert.assertEquals
@@ -413,5 +416,99 @@ class TdLibMappersTest {
         )
         assertTrue(summary.isBot)
         assertFalse(summary.isOnline)
+    }
+
+    @Test
+    fun stickerAndStickerPackMappersHandleFormatsThumbnailsAndCovers() {
+        val webpSticker = TdApi.Sticker().apply {
+            setId = 100L
+            width = 512
+            height = 512
+            emoji = "🐸"
+            format = TdApi.StickerFormatWebp()
+            thumbnail = tdThumbnail(1001, "/cache/pepe_thumb.webp")
+            sticker = tdFile(1002, "/cache/pepe.webp")
+        }
+        val tgsSticker = TdApi.Sticker().apply {
+            setId = 200L
+            width = 512
+            height = 512
+            emoji = "🔥"
+            format = TdApi.StickerFormatTgs()
+            thumbnail = tdThumbnail(2001, "/cache/fire_thumb.webp")
+            sticker = tdFile(2002, "/cache/fire.tgs")
+        }
+        val webmSticker = TdApi.Sticker().apply {
+            setId = 300L
+            width = 0
+            height = 0
+            emoji = ""
+            format = TdApi.StickerFormatWebm()
+            thumbnail = null
+            sticker = tdFile(3002, null)
+        }
+
+        assertEquals(
+            TelegramStickerItem(
+                stickerFileId = 1002,
+                thumbnailFileId = 1001,
+                localPath = "/cache/pepe.webp",
+                thumbnailLocalPath = "/cache/pepe_thumb.webp",
+                emoji = "🐸",
+                width = 512,
+                height = 512,
+                format = TelegramStickerFormat.WEBP,
+                setId = 100L,
+            ),
+            webpSticker.toTelegramStickerItem(),
+        )
+        assertEquals(
+            TelegramStickerFormat.TGS,
+            tgsSticker.toTelegramStickerItem()?.format,
+        )
+        assertEquals(
+            TelegramStickerItem(
+                stickerFileId = 3002,
+                thumbnailFileId = null,
+                localPath = null,
+                thumbnailLocalPath = null,
+                emoji = "",
+                width = 512,
+                height = 512,
+                format = TelegramStickerFormat.WEBM,
+                setId = 300L,
+            ),
+            webmSticker.toTelegramStickerItem(),
+        )
+
+        val setInfo = TdApi.StickerSetInfo().apply {
+            id = 555L
+            title = "pepefrog"
+            name = "pepefrog_pack"
+            thumbnail = null
+            covers = arrayOf(webpSticker)
+        }
+        val mappedSummary = setInfo.toTelegramStickerPackSummary()
+        assertEquals(555L, mappedSummary.setId)
+        assertEquals("pepefrog", mappedSummary.title)
+        assertEquals("pepefrog_pack", mappedSummary.name)
+        assertNull(mappedSummary.thumbnailFileId)
+        assertEquals(1001, mappedSummary.coverStickerFileId)
+        assertEquals("/cache/pepe_thumb.webp", mappedSummary.coverLocalPath)
+        assertEquals(1, mappedSummary.stickers.size)
+
+        val fullSet = TdApi.StickerSet().apply {
+            id = 555L
+            title = "pepefrog"
+            name = "pepefrog_pack"
+            thumbnail = tdThumbnail(9001, "/cache/pack_thumb.webp")
+            stickers = arrayOf(webpSticker, tgsSticker)
+        }
+        val mappedFull = fullSet.toTelegramStickerPackSummary()
+        assertEquals(9001, mappedFull.thumbnailFileId)
+        assertEquals("/cache/pack_thumb.webp", mappedFull.thumbnailLocalPath)
+        assertEquals(2, mappedFull.stickers.size)
+        assertEquals(1002, mappedFull.stickers[0].stickerFileId)
+        assertEquals(2002, mappedFull.stickers[1].stickerFileId)
     }
 }

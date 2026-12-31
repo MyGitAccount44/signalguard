@@ -12,6 +12,8 @@ import com.tgspamshield.domain.messaging.TelegramReactionCount
 import com.tgspamshield.domain.messaging.TelegramReactionSender
 import com.tgspamshield.domain.messaging.TelegramReplyKeyboard
 import com.tgspamshield.domain.messaging.TelegramStickerFormat
+import com.tgspamshield.domain.messaging.TelegramStickerItem
+import com.tgspamshield.domain.messaging.TelegramStickerPackSummary
 import com.tgspamshield.domain.messaging.formatInboxMediaLabel
 import com.tgspamshield.domain.messaging.formatNotificationMediaText
 import com.tgspamshield.domain.messaging.formatReplyMediaSnippet
@@ -486,17 +488,94 @@ fun TdApi.MessageContent?.extractMediaInfo(): TelegramMediaInfo? = when (this) {
     else -> null
 }
 
+fun TdApi.StickerFormat?.toTelegramStickerFormat(): TelegramStickerFormat = when (this) {
+    is TdApi.StickerFormatWebp -> TelegramStickerFormat.WEBP
+    is TdApi.StickerFormatWebm -> TelegramStickerFormat.WEBM
+    is TdApi.StickerFormatTgs -> TelegramStickerFormat.TGS
+    else -> TelegramStickerFormat.WEBP
+}
+
+fun TdApi.Sticker.toTelegramStickerItem(overrideSetId: Long = 0L): TelegramStickerItem? {
+    val stickerFile = sticker?.takeIf { it.id > 0 } ?: return null
+    val thumbFile = thumbnail?.file?.takeIf { it.id > 0 }
+    return TelegramStickerItem(
+        stickerFileId = stickerFile.id,
+        thumbnailFileId = thumbFile?.id,
+        localPath = stickerFile.toLocalPathOrNull(),
+        thumbnailLocalPath = thumbFile?.toLocalPathOrNull(),
+        emoji = emoji.orEmpty(),
+        width = width.takeIf { it > 0 } ?: 512,
+        height = height.takeIf { it > 0 } ?: 512,
+        format = format.toTelegramStickerFormat(),
+        setId = setId.takeIf { it != 0L } ?: overrideSetId,
+    )
+}
+
+fun TdApi.StickerSetInfo.toTelegramStickerPackSummary(): TelegramStickerPackSummary {
+    val thumbFile = thumbnail?.file?.takeIf { it.id > 0 }
+    val mappedCovers = covers?.filterNotNull()?.mapNotNull { it.toTelegramStickerItem(overrideSetId = id) }.orEmpty()
+    val firstCover = mappedCovers.firstOrNull()
+    val coverFileId = firstCover?.let { cover ->
+        if (cover.format == TelegramStickerFormat.TGS || cover.format == TelegramStickerFormat.WEBM) {
+            cover.thumbnailFileId ?: cover.stickerFileId
+        } else {
+            cover.thumbnailFileId ?: cover.stickerFileId
+        }
+    }
+    val coverPath = firstCover?.let { cover ->
+        if (cover.format == TelegramStickerFormat.TGS) {
+            cover.thumbnailLocalPath
+        } else {
+            cover.thumbnailLocalPath ?: cover.localPath
+        }
+    }
+    return TelegramStickerPackSummary(
+        setId = id,
+        title = title.orEmpty(),
+        name = name.orEmpty(),
+        thumbnailFileId = thumbFile?.id,
+        thumbnailLocalPath = thumbFile?.toLocalPathOrNull(),
+        coverStickerFileId = coverFileId,
+        coverLocalPath = coverPath,
+        stickers = mappedCovers,
+    )
+}
+
+fun TdApi.StickerSet.toTelegramStickerPackSummary(): TelegramStickerPackSummary {
+    val thumbFile = thumbnail?.file?.takeIf { it.id > 0 }
+    val mappedStickers = stickers
+        ?.filterNotNull()
+        ?.mapNotNull { it.toTelegramStickerItem(overrideSetId = id) }
+        .orEmpty()
+    val firstSticker = mappedStickers.firstOrNull()
+    val coverFileId = firstSticker?.let { cover ->
+        cover.thumbnailFileId ?: cover.stickerFileId
+    }
+    val coverPath = firstSticker?.let { cover ->
+        if (cover.format == TelegramStickerFormat.TGS) {
+            cover.thumbnailLocalPath
+        } else {
+            cover.thumbnailLocalPath ?: cover.localPath
+        }
+    }
+    return TelegramStickerPackSummary(
+        setId = id,
+        title = title.orEmpty(),
+        name = name.orEmpty(),
+        thumbnailFileId = thumbFile?.id,
+        thumbnailLocalPath = thumbFile?.toLocalPathOrNull(),
+        coverStickerFileId = coverFileId,
+        coverLocalPath = coverPath,
+        stickers = mappedStickers,
+    )
+}
+
 private fun TdApi.Sticker.toTelegramStickerMediaInfo(
     overrideEmoji: String? = null,
     fallbackWidth: Int = 0,
     fallbackHeight: Int = 0,
 ): TelegramMediaInfo? {
-    val mappedFormat = when (format) {
-        is TdApi.StickerFormatWebp -> TelegramStickerFormat.WEBP
-        is TdApi.StickerFormatWebm -> TelegramStickerFormat.WEBM
-        is TdApi.StickerFormatTgs -> TelegramStickerFormat.TGS
-        else -> TelegramStickerFormat.WEBP
-    }
+    val mappedFormat = format.toTelegramStickerFormat()
     val resolvedEmoji = overrideEmoji?.takeIf { it.isNotBlank() }
         ?: emoji?.takeIf { it.isNotBlank() }
     val resolvedWidth = width.takeIf { it > 0 } ?: fallbackWidth.takeIf { it > 0 }

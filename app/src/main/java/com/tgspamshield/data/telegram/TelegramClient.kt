@@ -5,6 +5,8 @@ import com.tgspamshield.domain.messaging.TelegramChatMessage
 import com.tgspamshield.domain.messaging.TelegramChatSummary
 import com.tgspamshield.domain.messaging.TelegramMessageReactor
 import com.tgspamshield.domain.messaging.TelegramReactionUpdate
+import com.tgspamshield.domain.messaging.TelegramStickerItem
+import com.tgspamshield.domain.messaging.TelegramStickerPackSummary
 import com.tgspamshield.domain.model.IncomingEvent
 import com.tgspamshield.domain.model.TelegramInlineResult
 import com.tgspamshield.domain.model.TelegramMentionSuggestion
@@ -107,6 +109,18 @@ interface TelegramClient {
         messageId: Long,
         dataBase64: String,
     ): Result<TelegramCallbackAnswer> = Result.success(TelegramCallbackAnswer())
+
+    suspend fun getRecentStickers(): List<TelegramStickerItem> = emptyList()
+    suspend fun getInstalledStickerSets(): List<TelegramStickerPackSummary> = emptyList()
+    suspend fun getStickerSet(setId: Long): TelegramStickerPackSummary? = null
+    suspend fun sendStickerMessage(
+        chatId: Long,
+        stickerFileId: Int,
+        width: Int = 512,
+        height: Int = 512,
+        emoji: String = "",
+        replyToMessageId: Long? = null,
+    ): Result<Unit> = Result.failure(UnsupportedOperationException("Stickers are not supported"))
 
     suspend fun blockSender(userId: Long)
     suspend fun unblockSender(userId: Long)

@@ -18,6 +18,8 @@ import com.tgspamshield.domain.messaging.TelegramReactionUpdate
 import com.tgspamshield.domain.messaging.TelegramReplyKeyboard
 import com.tgspamshield.domain.messaging.TelegramReplyPreview
 import com.tgspamshield.domain.messaging.TelegramStickerFormat
+import com.tgspamshield.domain.messaging.TelegramStickerItem
+import com.tgspamshield.domain.messaging.TelegramStickerPackSummary
 import java.util.Base64
 import com.tgspamshield.domain.model.ActionTaken
 import com.tgspamshield.domain.model.EnforcementMode
@@ -6080,5 +6082,105 @@ class TdLibClientImplTest {
         assertTrue(fakeRaw.queriesOfType<TdApi.GetUser>().isEmpty())
 
         collectJob.cancel()
+    }
+
+    @Test
+    fun stickerQueriesAndSendStickerMessageDispatchExpectedTdApiRequests() = runTest {
+        val fakeRaw = FakeTdRawClient()
+        val client = createClient(fakeRaw = fakeRaw)
+        bringClientToReady(client = client, fakeRaw = fakeRaw)
+
+        val recentTdSticker = TdApi.Sticker().apply {
+            setId = 801L
+            width = 512
+            height = 512
+            emoji = "🐸"
+            format = TdApi.StickerFormatWebp()
+            thumbnail = TdApi.Thumbnail().apply {
+                file = TdApi.File().apply {
+                    id = 4001
+                    local = TdApi.LocalFile().apply {
+                        path = "/cache/thumb_4001.webp"
+                        isDownloadingCompleted = true
+                    }
+                }
+            }
+            sticker = TdApi.File().apply {
+                id = 4002
+                local = TdApi.LocalFile().apply {
+                    path = "/cache/sticker_4002.webp"
+                    isDownloadingCompleted = true
+                }
+            }
+        }
+        fakeRaw.registerHandler<TdApi.GetRecentStickers> { query ->
+            assertFalse(query.isAttached)
+            TdApi.Stickers(arrayOf(recentTdSticker))
+        }
+        fakeRaw.registerHandler<TdApi.GetInstalledStickerSets> { query ->
+            assertTrue(query.stickerType is TdApi.StickerTypeRegular)
+            TdApi.StickerSets(
+                1,
+                arrayOf(
+                    TdApi.StickerSetInfo().apply {
+                        id = 801L
+                        title = "pepefrog"
+                        name = "pepefrog"
+                        covers = arrayOf(recentTdSticker)
+                    },
+                ),
+            )
+        }
+        fakeRaw.registerHandler<TdApi.GetStickerSet> { query ->
+            assertEquals(801L, query.setId)
+            TdApi.StickerSet().apply {
+                id = 801L
+                title = "pepefrog"
+                name = "pepefrog"
+                stickers = arrayOf(recentTdSticker)
+            }
+        }
+        fakeRaw.registerHandler<TdApi.SendMessage> { query ->
+            val stickerContent = query.inputMessageContent as TdApi.InputMessageSticker
+            val inputId = stickerContent.sticker as TdApi.InputFileId
+            assertEquals(4002, inputId.id)
+            assertEquals(512, stickerContent.width)
+            assertEquals(512, stickerContent.height)
+            assertEquals("🐸", stickerContent.emoji)
+            val reply = query.replyTo as TdApi.InputMessageReplyToMessage
+            assertEquals(77L, reply.messageId)
+            tdMessage(
+                id = 999L,
+                chatId = query.chatId,
+                senderUserId = 1001L,
+                isOutgoing = true,
+                content = TdApi.MessageSticker(recentTdSticker, false),
+            )
+        }
+
+        val recent = client.getRecentStickers()
+        assertEquals(1, recent.size)
+        assertEquals(4002, recent[0].stickerFileId)
+        assertEquals("🐸", recent[0].emoji)
+
+        val packs = client.getInstalledStickerSets()
+        assertEquals(1, packs.size)
+        assertEquals(801L, packs[0].setId)
+        assertEquals("pepefrog", packs[0].title)
+
+        val fullPack = client.getStickerSet(801L)!!
+        assertEquals(801L, fullPack.setId)
+        assertEquals(1, fullPack.stickers.size)
+
+        val sendResult = client.sendStickerMessage(
+            chatId = 555L,
+            stickerFileId = 4002,
+            width = 512,
+            height = 512,
+            emoji = "🐸",
+            replyToMessageId = 77L,
+        )
+        assertTrue(sendResult.isSuccess)
+        assertEquals(1, fakeRaw.queriesOfType<TdApi.SendMessage>().size)
     }
 }
