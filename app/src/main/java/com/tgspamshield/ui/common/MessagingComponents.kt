@@ -86,6 +86,7 @@ import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.lerp
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.graphics.vector.path
 import androidx.compose.ui.layout.ContentScale
@@ -127,8 +128,12 @@ import java.time.format.DateTimeFormatter
 import java.time.temporal.ChronoUnit
 import java.util.Locale
 import java.util.TimeZone
+import kotlin.math.PI
 import kotlin.math.abs
+import kotlin.math.cos
 import kotlin.math.floor
+import kotlin.math.sin
+import kotlin.math.sqrt
 
 private val AvatarPalette = listOf(
     Color(0xFF0284C7),
@@ -726,11 +731,13 @@ fun ChatBubbleBox(
 fun ChatWallpaperBackground(
     pattern: ChatBackgroundPattern,
     modifier: Modifier = Modifier,
+    customWallpaperPath: String = LocalChatAppearance.current.customWallpaperPath,
     content: @Composable BoxScope.() -> Unit,
 ) {
     val bubbleColors = LocalChatAppearance.current.bubbleColors
     val density = LocalDensity.current
     val doodlePath = remember { Path() }
+    val patternPath = remember { Path() }
     val doodleStroke = remember(density) {
         Stroke(
             width = with(density) { 1.4.dp.toPx() },
@@ -738,17 +745,69 @@ fun ChatWallpaperBackground(
             join = StrokeJoin.Round,
         )
     }
+    val fineStroke = remember(density) {
+        Stroke(
+            width = with(density) { 1.0.dp.toPx() },
+            cap = StrokeCap.Round,
+            join = StrokeJoin.Round,
+        )
+    }
+
+    val cachedCustomBitmap = if (
+        pattern == ChatBackgroundPattern.CUSTOM_PHOTO && customWallpaperPath.isNotBlank()
+    ) {
+        LocalBitmapCache.getCached(customWallpaperPath, 1440)
+    } else {
+        null
+    }
+    var customBitmap by remember(pattern, customWallpaperPath, cachedCustomBitmap == null) {
+        mutableStateOf(cachedCustomBitmap)
+    }
+    if (pattern == ChatBackgroundPattern.CUSTOM_PHOTO && customWallpaperPath.isNotBlank()) {
+        LaunchedEffect(customWallpaperPath, cachedCustomBitmap == null) {
+            if (customBitmap == null) {
+                customBitmap = LocalBitmapCache.loadDownsampledBitmap(
+                    path = customWallpaperPath,
+                    maxDimensionPx = 1440,
+                )
+            }
+        }
+    }
 
     Box(
         modifier = modifier
             .background(bubbleColors.wallpaperBase)
             .clipToBounds(),
     ) {
-        if (pattern != ChatBackgroundPattern.NONE) {
+        if (pattern == ChatBackgroundPattern.CUSTOM_PHOTO) {
+            val loadedPhoto = customBitmap
+            if (loadedPhoto != null) {
+                val scrimColor = if (bubbleColors.wallpaperBase.luminance() < 0.5f) {
+                    Color.Black.copy(alpha = 0.30f)
+                } else {
+                    Color.White.copy(alpha = 0.22f)
+                }
+                Image(
+                    bitmap = loadedPhoto,
+                    contentDescription = null,
+                    contentScale = ContentScale.Crop,
+                    modifier = Modifier
+                        .matchParentSize()
+                        .testTag("chat_wallpaper_custom_photo"),
+                )
+                Box(
+                    modifier = Modifier
+                        .matchParentSize()
+                        .background(scrimColor),
+                )
+            }
+        } else if (pattern != ChatBackgroundPattern.NONE) {
             Canvas(modifier = Modifier.matchParentSize()) {
                 val tint = bubbleColors.patternTint
                 when (pattern) {
-                    ChatBackgroundPattern.NONE -> Unit
+                    ChatBackgroundPattern.NONE,
+                    ChatBackgroundPattern.CUSTOM_PHOTO,
+                    -> Unit
 
                     ChatBackgroundPattern.SUBTLE_DOTS -> {
                         val spacingPx = 28.dp.toPx()
@@ -909,11 +968,310 @@ fun ChatWallpaperBackground(
                             }
                         }
                     }
+
+                    ChatBackgroundPattern.STARFIELD -> {
+                        val tilePx = 96.dp.toPx()
+                        val starDotColor = tint.copy(alpha = 0.20f)
+                        val dimStarColor = tint.copy(alpha = 0.10f)
+                        val lineColor = tint.copy(alpha = 0.06f)
+                        val lineStrokePx = 0.8.dp.toPx()
+                        val cols = (size.width / tilePx).toInt() + 1
+                        val rows = (size.height / tilePx).toInt() + 1
+
+                        fun starOffset(row: Int, col: Int, slot: Int): Offset {
+                            val seed = ((row * 73856093) xor (col * 19349663) xor (slot * 83492791))
+                            val fx = (((seed and 0xFF) / 255f) * 0.72f + 0.14f)
+                            val fy = ((((seed ushr 8) and 0xFF) / 255f) * 0.72f + 0.14f)
+                            return Offset(col * tilePx + fx * tilePx, row * tilePx + fy * tilePx)
+                        }
+
+                        for (row in 0..rows) {
+                            for (col in 0..cols) {
+                                val p0 = starOffset(row, col, 0)
+                                val p1 = starOffset(row, col, 1)
+                                val p2 = starOffset(row, col, 2)
+
+                                if ((row + col) % 2 == 0) {
+                                    drawLine(
+                                        color = lineColor,
+                                        start = p0,
+                                        end = p1,
+                                        strokeWidth = lineStrokePx,
+                                    )
+                                    drawLine(
+                                        color = lineColor,
+                                        start = p1,
+                                        end = p2,
+                                        strokeWidth = lineStrokePx,
+                                    )
+                                    if (col + 1 <= cols) {
+                                        val nextStar = starOffset(row, col + 1, 0)
+                                        drawLine(
+                                            color = lineColor,
+                                            start = p2,
+                                            end = nextStar,
+                                            strokeWidth = lineStrokePx,
+                                        )
+                                    }
+                                }
+
+                                drawCircle(
+                                    color = dimStarColor,
+                                    radius = 1.1.dp.toPx(),
+                                    center = p1,
+                                )
+                                drawCircle(
+                                    color = starDotColor,
+                                    radius = 1.5.dp.toPx(),
+                                    center = p2,
+                                )
+
+                                if ((row * 3 + col) % 3 == 0) {
+                                    val r = 4.2.dp.toPx()
+                                    val inner = r * 0.28f
+                                    patternPath.reset()
+                                    patternPath.moveTo(p0.x, p0.y - r)
+                                    patternPath.lineTo(p0.x + inner, p0.y - inner)
+                                    patternPath.lineTo(p0.x + r, p0.y)
+                                    patternPath.lineTo(p0.x + inner, p0.y + inner)
+                                    patternPath.lineTo(p0.x, p0.y + r)
+                                    patternPath.lineTo(p0.x - inner, p0.y + inner)
+                                    patternPath.lineTo(p0.x - r, p0.y)
+                                    patternPath.lineTo(p0.x - inner, p0.y - inner)
+                                    patternPath.close()
+                                    drawPath(path = patternPath, color = starDotColor)
+                                } else {
+                                    drawCircle(
+                                        color = starDotColor,
+                                        radius = 1.8.dp.toPx(),
+                                        center = p0,
+                                    )
+                                }
+                            }
+                        }
+                    }
+
+                    ChatBackgroundPattern.HEX_MESH -> {
+                        val r = 22.dp.toPx()
+                        val hexHeight = sqrt(3f) * r
+                        val horizStep = 1.5f * r
+                        val hexColor = tint.copy(alpha = 0.085f)
+                        val nodeColor = tint.copy(alpha = 0.14f)
+                        val nodeRadius = 1.3.dp.toPx()
+                        val cols = (size.width / horizStep).toInt() + 2
+                        val rows = (size.height / hexHeight).toInt() + 2
+
+                        for (col in -1..cols) {
+                            val cx = col * horizStep
+                            val yOffset = if (col and 1 == 1) hexHeight * 0.5f else 0f
+                            for (row in -1..rows) {
+                                val cy = row * hexHeight + yOffset
+                                patternPath.reset()
+                                for (i in 0 until 6) {
+                                    val angle = (PI / 3.0) * i
+                                    val vx = cx + r * cos(angle).toFloat()
+                                    val vy = cy + r * sin(angle).toFloat()
+                                    if (i == 0) {
+                                        patternPath.moveTo(vx, vy)
+                                    } else {
+                                        patternPath.lineTo(vx, vy)
+                                    }
+                                    if (i < 2) {
+                                        drawCircle(
+                                            color = nodeColor,
+                                            radius = nodeRadius,
+                                            center = Offset(vx, vy),
+                                        )
+                                    }
+                                }
+                                patternPath.close()
+                                drawPath(
+                                    path = patternPath,
+                                    color = hexColor,
+                                    style = fineStroke,
+                                )
+                            }
+                        }
+                    }
+
+                    ChatBackgroundPattern.AURORA -> {
+                        val accent = bubbleColors.accent
+                        val glowTop = Brush.radialGradient(
+                            colors = listOf(
+                                accent.copy(alpha = 0.16f),
+                                tint.copy(alpha = 0.07f),
+                                Color.Transparent,
+                            ),
+                            center = Offset(size.width * 0.25f, size.height * 0.22f),
+                            radius = maxOf(size.width, size.height) * 0.65f,
+                        )
+                        drawRect(brush = glowTop)
+
+                        val glowBottom = Brush.radialGradient(
+                            colors = listOf(
+                                tint.copy(alpha = 0.14f),
+                                accent.copy(alpha = 0.06f),
+                                Color.Transparent,
+                            ),
+                            center = Offset(size.width * 0.78f, size.height * 0.72f),
+                            radius = maxOf(size.width, size.height) * 0.62f,
+                        )
+                        drawRect(brush = glowBottom)
+
+                        val bandCount = 4
+                        val segments = 12
+                        val segWidth = size.width / segments.toFloat()
+                        for (band in 0 until bandCount) {
+                            val baseY = size.height * (0.16f + band * 0.21f)
+                            val amp = (28f + band * 8f)
+                            val phase = band * 1.15f
+                            patternPath.reset()
+                            patternPath.moveTo(0f, baseY)
+                            for (seg in 1..segments) {
+                                val x = seg * segWidth
+                                val y = baseY + sin(seg * 0.55f + phase) * amp
+                                val prevX = (seg - 1) * segWidth
+                                val prevY = baseY + sin((seg - 1) * 0.55f + phase) * amp
+                                patternPath.cubicTo(
+                                    prevX + segWidth * 0.4f,
+                                    prevY,
+                                    x - segWidth * 0.4f,
+                                    y,
+                                    x,
+                                    y,
+                                )
+                            }
+                            patternPath.lineTo(size.width, baseY + size.height * 0.14f)
+                            patternPath.lineTo(0f, baseY + size.height * 0.14f)
+                            patternPath.close()
+                            drawPath(
+                                path = patternPath,
+                                brush = Brush.horizontalGradient(
+                                    colors = listOf(
+                                        accent.copy(alpha = 0.05f),
+                                        tint.copy(alpha = 0.10f),
+                                        accent.copy(alpha = 0.07f),
+                                    ),
+                                ),
+                            )
+                        }
+                    }
+
+                    ChatBackgroundPattern.TOPOGRAPHY -> {
+                        val bandStepPx = 24.dp.toPx()
+                        val majorColor = tint.copy(alpha = 0.10f)
+                        val minorColor = tint.copy(alpha = 0.055f)
+                        val rows = (size.height / bandStepPx).toInt() + 4
+                        val cols = 10
+                        val segW = size.width / cols.toFloat()
+
+                        for (row in -1..rows) {
+                            val baseY = row * bandStepPx
+                            val isMajor = row % 3 == 0
+                            patternPath.reset()
+                            for (col in 0..cols) {
+                                val x = col * segW
+                                val wave = sin(col * 0.72f + row * 0.45f) * 14.dp.toPx() +
+                                    cos(col * 0.35f - row * 0.28f) * 7.dp.toPx()
+                                val y = baseY + wave
+                                if (col == 0) {
+                                    patternPath.moveTo(x, y)
+                                } else {
+                                    val prevX = (col - 1) * segW
+                                    val prevWave = sin((col - 1) * 0.72f + row * 0.45f) * 14.dp.toPx() +
+                                        cos((col - 1) * 0.35f - row * 0.28f) * 7.dp.toPx()
+                                    val prevY = baseY + prevWave
+                                    patternPath.cubicTo(
+                                        prevX + segW * 0.45f,
+                                        prevY,
+                                        x - segW * 0.45f,
+                                        y,
+                                        x,
+                                        y,
+                                    )
+                                }
+                            }
+                            drawPath(
+                                path = patternPath,
+                                color = if (isMajor) majorColor else minorColor,
+                                style = fineStroke,
+                            )
+                        }
+                    }
                 }
             }
         }
         content()
     }
+}
+
+internal val CameraAltIcon: ImageVector by lazy {
+    ImageVector.Builder(
+        name = "CameraAlt",
+        defaultWidth = 24.dp,
+        defaultHeight = 24.dp,
+        viewportWidth = 24f,
+        viewportHeight = 24f,
+    ).apply {
+        path(fill = SolidColor(Color.Black)) {
+            moveTo(9.0f, 2.0f)
+            lineTo(7.17f, 4.0f)
+            horizontalLineTo(4.0f)
+            curveToRelative(-1.1f, 0.0f, -2.0f, 0.9f, -2.0f, 2.0f)
+            verticalLineToRelative(12.0f)
+            curveToRelative(0.0f, 1.1f, 0.9f, 2.0f, 2.0f, 2.0f)
+            horizontalLineToRelative(16.0f)
+            curveToRelative(1.1f, 0.0f, 2.0f, -0.9f, 2.0f, -2.0f)
+            verticalLineTo(6.0f)
+            curveToRelative(0.0f, -1.1f, -0.9f, -2.0f, -2.0f, -2.0f)
+            horizontalLineToRelative(-3.17f)
+            lineTo(15.0f, 2.0f)
+            horizontalLineTo(9.0f)
+            close()
+            moveTo(12.0f, 17.0f)
+            curveToRelative(-2.76f, 0.0f, -5.0f, -2.24f, -5.0f, -5.0f)
+            reflectiveCurveToRelative(2.24f, -5.0f, 5.0f, -5.0f)
+            reflectiveCurveToRelative(5.0f, 2.24f, 5.0f, 5.0f)
+            reflectiveCurveToRelative(-2.24f, 5.0f, -5.0f, 5.0f)
+            close()
+            moveTo(12.0f, 9.2f)
+            curveToRelative(-1.55f, 0.0f, -2.8f, 1.25f, -2.8f, 2.8f)
+            reflectiveCurveToRelative(1.25f, 2.8f, 2.8f, 2.8f)
+            reflectiveCurveToRelative(2.8f, -1.25f, 2.8f, -2.8f)
+            reflectiveCurveToRelative(-1.25f, -2.8f, -2.8f, -2.8f)
+            close()
+        }
+    }.build()
+}
+
+internal val GalleryPhotoIcon: ImageVector by lazy {
+    ImageVector.Builder(
+        name = "GalleryPhoto",
+        defaultWidth = 24.dp,
+        defaultHeight = 24.dp,
+        viewportWidth = 24f,
+        viewportHeight = 24f,
+    ).apply {
+        path(fill = SolidColor(Color.Black)) {
+            moveTo(21.0f, 19.0f)
+            verticalLineTo(5.0f)
+            curveToRelative(0.0f, -1.1f, -0.9f, -2.0f, -2.0f, -2.0f)
+            horizontalLineTo(5.0f)
+            curveToRelative(-1.1f, 0.0f, -2.0f, 0.9f, -2.0f, 2.0f)
+            verticalLineToRelative(14.0f)
+            curveToRelative(0.0f, 1.1f, 0.9f, 2.0f, 2.0f, 2.0f)
+            horizontalLineToRelative(14.0f)
+            curveToRelative(1.1f, 0.0f, 2.0f, -0.9f, 2.0f, -2.0f)
+            close()
+            moveTo(8.5f, 13.5f)
+            lineToRelative(2.5f, 3.01f)
+            lineTo(14.5f, 12.0f)
+            lineToRelative(4.5f, 6.0f)
+            horizontalLineTo(5.0f)
+            lineToRelative(3.5f, -4.5f)
+            close()
+        }
+    }.build()
 }
 
 private val ComposerQuickEmojis = listOf(

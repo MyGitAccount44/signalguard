@@ -61,6 +61,11 @@ enum class ChatBackgroundPattern(val displayName: String) {
     SUBTLE_DOTS("Dots"),
     CYBER_GRID("Cyber Grid"),
     TELEGRAM_DOODLES("Doodles"),
+    STARFIELD("Starfield"),
+    HEX_MESH("Hex Mesh"),
+    AURORA("Aurora"),
+    TOPOGRAPHY("Topography"),
+    CUSTOM_PHOTO("Custom Photo"),
     ;
 
     companion object {

@@ -1123,8 +1123,8 @@ class SmsScreensTest {
         assertEquals(0, viewModel.uiState.value.scrollToBottomNonce)
         composeRule.onNodeWithText("SMS history 40").assertIsDisplayed()
 
-        // Scroll to top -> old message visible, bottom off-screen
-        composeRule.onNodeWithTag("sms_thread_message_list").performScrollToIndex(0)
+        // Scroll to top (reversed index 39) -> old message visible, bottom off-screen
+        composeRule.onNodeWithTag("sms_thread_message_list").performScrollToIndex(39)
         composeRule.onNodeWithText("SMS history 1").assertIsDisplayed()
         assertEquals(0, composeRule.onAllNodesWithText("SMS history 40").fetchSemanticsNodes().size)
 
@@ -1187,8 +1187,8 @@ class SmsScreensTest {
             viewModel.uiState.value.messages.size == 40
         }
 
-        // Scroll to top -> incoming message should NOT yank user away from top
-        composeRule.onNodeWithTag("sms_thread_message_list").performScrollToIndex(0)
+        // Scroll to top (reversed index 39) -> incoming message should NOT yank user away from top
+        composeRule.onNodeWithTag("sms_thread_message_list").performScrollToIndex(39)
         composeRule.onNodeWithText("SMS thread 1").assertIsDisplayed()
 
         fakeStore.messagesByThread[42L]?.add(
@@ -1212,8 +1212,8 @@ class SmsScreensTest {
         composeRule.onNodeWithText("SMS thread 1").assertIsDisplayed()
         assertEquals(0, composeRule.onAllNodesWithText("Incoming SMS while at top").fetchSemanticsNodes().size)
 
-        // Scroll to bottom -> next incoming message SHOULD auto-scroll into view
-        composeRule.onNodeWithTag("sms_thread_message_list").performScrollToIndex(40)
+        // Scroll to bottom (reversed index 0) -> next incoming message SHOULD auto-scroll into view
+        composeRule.onNodeWithTag("sms_thread_message_list").performScrollToIndex(0)
         composeRule.onNodeWithText("Incoming SMS while at top").assertIsDisplayed()
 
         fakeStore.messagesByThread[42L]?.add(
@@ -1362,7 +1362,7 @@ class SmsScreensTest {
         composeRule.onNodeWithText("Scrollable SMS 40").assertIsDisplayed()
         assertEquals(0, composeRule.onAllNodesWithTag("btn_scroll_to_bottom").fetchSemanticsNodes().size)
 
-        composeRule.onNodeWithTag("sms_thread_message_list").performScrollToIndex(0)
+        composeRule.onNodeWithTag("sms_thread_message_list").performScrollToIndex(39)
         composeRule.waitForIdle()
         composeRule.onNodeWithText("Scrollable SMS 1").assertIsDisplayed()
         assertEquals(0, composeRule.onAllNodesWithText("Scrollable SMS 40").fetchSemanticsNodes().size)
@@ -1453,24 +1453,41 @@ class SmsScreensTest {
 
     @Test
     @Config(qualifiers = "w411dp-h891dp")
-    fun smsThreadDisplaysAttachMediaButton() {
+    fun smsThreadDisplaysAttachMediaButtonAndMenuWithTakePhotoOption() {
         val fakeStore = FakeSmsStore()
         val viewModel = SmsThreadViewModel(
             smsStore = fakeStore,
             initialThreadId = 42L,
             initialAddress = "+15550100",
         )
+        var takePhotoCalls = 0
+        var pickMediaCalls = 0
 
         composeRule.setContent {
             TgSpamShieldTheme {
                 SmsThreadRoute(
                     viewModel = viewModel,
                     onBack = {},
+                    onPickMediaOverride = { pickMediaCalls++ },
+                    onTakePhotoOverride = { takePhotoCalls++ },
                 )
             }
         }
 
-        composeRule.onNodeWithTag("btn_attach_media").assertIsDisplayed().assertIsEnabled()
+        composeRule.onNodeWithTag("btn_attach_media").assertIsDisplayed().assertIsEnabled().performClick()
+        composeRule.onNodeWithTag("attach_menu").assertIsDisplayed()
+        composeRule.onNodeWithTag("attach_option_camera").assertIsDisplayed()
+        composeRule.onNodeWithText("Take Photo").assertIsDisplayed()
+        composeRule.onNodeWithTag("attach_menu_photo").assertIsDisplayed()
+
+        composeRule.onNodeWithTag("attach_option_camera").performClick()
+        assertEquals(1, takePhotoCalls)
+        assertEquals(0, composeRule.onAllNodesWithTag("attach_menu").fetchSemanticsNodes().size)
+
+        composeRule.onNodeWithTag("btn_attach_media").performClick()
+        composeRule.onNodeWithTag("attach_menu_photo").performClick()
+        assertEquals(1, pickMediaCalls)
+        assertEquals(0, composeRule.onAllNodesWithTag("attach_menu").fetchSemanticsNodes().size)
     }
 
     @Test
@@ -1976,7 +1993,7 @@ class SmsScreensTest {
             newestBubbleBounds.bottom <= composerBounds.top,
         )
 
-        composeRule.onNodeWithTag("sms_thread_message_list").performScrollToIndex(0)
+        composeRule.onNodeWithTag("sms_thread_message_list").performScrollToIndex(39)
         composeRule.waitForIdle()
 
         val scrollButtonBounds = composeRule.onNodeWithTag("btn_scroll_to_bottom").fetchSemanticsNode().boundsInRoot
@@ -1984,5 +2001,64 @@ class SmsScreensTest {
             "Expected scroll-to-bottom button bottom (${scrollButtonBounds.bottom}) to clear composer top (${composerBounds.top})",
             scrollButtonBounds.bottom <= composerBounds.top,
         )
+    }
+
+    @Test
+    @Config(qualifiers = "w411dp-h891dp")
+    fun smsThreadReverseLayoutAnchorsShortChatToBottomAndOrdersNewestBelowOldest() {
+        val uiState = SmsThreadUiState(
+            threadId = 42L,
+            address = "+15550100",
+            displayName = "Alex Neighbor",
+            messages = listOf(
+                SmsMessageRecord(
+                    id = 1L,
+                    threadId = 42L,
+                    address = "+15550100",
+                    body = "Older SMS",
+                    dateEpochMs = 1_735_000_100_000L,
+                    isIncoming = true,
+                    isRead = true,
+                ),
+                SmsMessageRecord(
+                    id = 2L,
+                    threadId = 42L,
+                    address = "+15550100",
+                    body = "Newer SMS",
+                    dateEpochMs = 1_735_000_200_000L,
+                    isIncoming = false,
+                    isRead = true,
+                ),
+            ),
+        )
+
+        composeRule.setContent {
+            TgSpamShieldTheme {
+                SmsThreadContent(
+                    uiState = uiState,
+                    onBack = {},
+                    onDraftChange = {},
+                    onSend = {},
+                    onDeleteThread = {},
+                    onDismissError = {},
+                )
+            }
+        }
+
+        composeRule.waitForIdle()
+        val olderBounds = composeRule.onNodeWithTag("sms_message_1").fetchSemanticsNode().boundsInRoot
+        val newerBounds = composeRule.onNodeWithTag("sms_message_2").fetchSemanticsNode().boundsInRoot
+        val listBounds = composeRule.onNodeWithTag("sms_thread_message_list").fetchSemanticsNode().boundsInRoot
+        val composerBounds = composeRule.onNodeWithTag("input_sms_composer").fetchSemanticsNode().boundsInRoot
+
+        // Chronological visual order: older message above newer message
+        assertTrue(newerBounds.top >= olderBounds.bottom)
+        // Short chat anchored to the bottom of the viewport (well below vertical midpoint)
+        val viewportMidY = (listBounds.top + listBounds.bottom) * 0.5f
+        assertTrue(
+            "Expected short chat older bubble (${olderBounds.top}) to be anchored in bottom half (mid=$viewportMidY)",
+            olderBounds.top >= viewportMidY,
+        )
+        assertTrue(newerBounds.bottom <= composerBounds.top)
     }
 }

@@ -1,5 +1,13 @@
 package com.tgspamshield.ui.settings
 
+import android.app.Application
+import android.content.ContentProvider
+import android.content.ContentValues
+import android.content.pm.ProviderInfo
+import android.database.Cursor
+import android.graphics.Bitmap
+import android.net.Uri
+import android.os.ParcelFileDescriptor
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.test.assertIsDisplayed
@@ -7,17 +15,22 @@ import androidx.compose.ui.test.assertIsOff
 import androidx.compose.ui.test.assertIsOn
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performScrollToNode
+import androidx.test.core.app.ApplicationProvider
 import com.tgspamshield.data.repository.InMemorySettingsRepository
 import com.tgspamshield.domain.model.AppColorTheme
 import com.tgspamshield.domain.model.ChatBackgroundPattern
 import com.tgspamshield.domain.model.ShieldSettings
 import com.tgspamshield.domain.model.ThemeMode
 import com.tgspamshield.ui.theme.TgSpamShieldTheme
+import java.io.File
+import java.io.FileOutputStream
+import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -26,6 +39,8 @@ import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
+import org.robolectric.shadows.ShadowContentResolver
+import org.robolectric.shadows.ShadowLooper
 
 @RunWith(RobolectricTestRunner::class)
 class AppearanceSettingsScreenTest {
@@ -295,5 +310,110 @@ class AppearanceSettingsScreenTest {
 
         assertFalse(settingsRepository.settings.value.gradientBubblesEnabled)
         composeRule.onNodeWithTag("switch_gradient_bubbles").assertIsOff()
+    }
+
+    @Test
+    fun newWallpaperChipsSelectAndCustomPhotoCopiesBytesAndUpdatesRepository() {
+        val context = ApplicationProvider.getApplicationContext<Application>()
+        val sourceFile = File.createTempFile("wallpaper_src_", ".jpg")
+        FileOutputStream(sourceFile).use { out ->
+            val bmp = Bitmap.createBitmap(16, 16, Bitmap.Config.ARGB_8888)
+            bmp.compress(Bitmap.CompressFormat.JPEG, 90, out)
+            bmp.recycle()
+        }
+        val expectedBytes = sourceFile.readBytes()
+        val authority = "com.tgspamshield.test.wallpaper"
+        val provider = object : ContentProvider() {
+            override fun onCreate(): Boolean = true
+            override fun query(
+                uri: Uri,
+                projection: Array<out String>?,
+                selection: String?,
+                selectionArgs: Array<out String>?,
+                sortOrder: String?,
+            ): Cursor? = null
+
+            override fun getType(uri: Uri): String = "image/jpeg"
+            override fun insert(uri: Uri, values: ContentValues?): Uri? = null
+            override fun delete(uri: Uri, selection: String?, selectionArgs: Array<out String>?): Int = 0
+            override fun update(
+                uri: Uri,
+                values: ContentValues?,
+                selection: String?,
+                selectionArgs: Array<out String>?,
+            ): Int = 0
+
+            override fun openFile(uri: Uri, mode: String): ParcelFileDescriptor =
+                ParcelFileDescriptor.open(sourceFile, ParcelFileDescriptor.MODE_READ_ONLY)
+        }.apply {
+            attachInfo(context, ProviderInfo().apply { this.authority = authority })
+        }
+        ShadowContentResolver.registerProviderInternal(authority, provider)
+        val pickedUri = Uri.parse("content://$authority/photo/1")
+
+        try {
+            val viewModel = AppearanceSettingsViewModel(settingsRepository)
+            composeRule.setContent {
+                val settings by settingsRepository.settings.collectAsState()
+                TgSpamShieldTheme(
+                    colorTheme = settings.colorTheme,
+                    themeMode = settings.themeMode,
+                    messageTextSizeSp = settings.messageTextSizeSp,
+                    messageCornerRadiusDp = settings.messageCornerRadiusDp,
+                    chatBackgroundPattern = settings.chatBackgroundPattern,
+                    customWallpaperPath = settings.customWallpaperPath,
+                    gradientBubblesEnabled = settings.gradientBubblesEnabled,
+                ) {
+                    AppearanceSettingsRoute(
+                        viewModel = viewModel,
+                        onBack = {},
+                        onPickCustomWallpaperOverride = { onPicked -> onPicked(pickedUri) },
+                    )
+                }
+            }
+
+            composeRule.onNodeWithTag("section_chat_wallpaper").performScrollTo()
+            for (pattern in listOf(
+                ChatBackgroundPattern.STARFIELD,
+                ChatBackgroundPattern.HEX_MESH,
+                ChatBackgroundPattern.AURORA,
+                ChatBackgroundPattern.TOPOGRAPHY,
+            )) {
+                composeRule.onNodeWithTag("wallpaper_chip_${pattern.name}")
+                    .performScrollTo()
+                    .assertIsDisplayed()
+                    .performClick()
+                assertEquals(pattern, settingsRepository.settings.value.chatBackgroundPattern)
+            }
+
+            composeRule.onNodeWithTag("wallpaper_chip_${ChatBackgroundPattern.CUSTOM_PHOTO.name}")
+                .performScrollTo()
+                .assertIsDisplayed()
+            composeRule.onNodeWithTag("btn_pick_custom_wallpaper")
+                .performScrollTo()
+                .assertIsDisplayed()
+                .performClick()
+
+            composeRule.waitUntil(timeoutMillis = 5_000) {
+                ShadowLooper.idleMainLooper()
+                settingsRepository.settings.value.customWallpaperPath.isNotBlank() &&
+                    settingsRepository.settings.value.chatBackgroundPattern == ChatBackgroundPattern.CUSTOM_PHOTO
+            }
+
+            val savedPath = settingsRepository.settings.value.customWallpaperPath
+            val savedFile = File(savedPath)
+            assertTrue(savedFile.exists())
+            assertEquals("custom_wallpaper.jpg", savedFile.name)
+            assertEquals("wallpapers", savedFile.parentFile?.name)
+            assertArrayEquals(expectedBytes, savedFile.readBytes())
+
+            composeRule.waitUntil(timeoutMillis = 5_000) {
+                composeRule.onAllNodesWithTag("chat_wallpaper_custom_photo", useUnmergedTree = true)
+                    .fetchSemanticsNodes().isNotEmpty()
+            }
+        } finally {
+            sourceFile.delete()
+            File(context.filesDir, "wallpapers").deleteRecursively()
+        }
     }
 }

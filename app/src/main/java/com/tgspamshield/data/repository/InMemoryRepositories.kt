@@ -120,6 +120,10 @@ class InMemorySettingsRepository(initial: ShieldSettings = ShieldSettings()) : S
         stateFlow.update { it.copy(chatBackgroundPattern = pattern) }
     }
 
+    override suspend fun setCustomWallpaperPath(path: String) {
+        stateFlow.update { it.copy(customWallpaperPath = path.trim()) }
+    }
+
     override suspend fun setGradientBubblesEnabled(enabled: Boolean) {
         stateFlow.update { it.copy(gradientBubblesEnabled = enabled) }
     }

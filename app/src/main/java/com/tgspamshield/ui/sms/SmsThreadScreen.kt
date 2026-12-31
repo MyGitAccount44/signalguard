@@ -1,6 +1,7 @@
 package com.tgspamshield.ui.sms
 
 import android.Manifest
+import android.content.ActivityNotFoundException
 import android.content.Context
 import android.content.pm.PackageManager
 import android.graphics.BitmapFactory
@@ -9,6 +10,7 @@ import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.core.content.FileProvider
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
@@ -54,6 +56,8 @@ import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.rounded.KeyboardArrowDown
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -62,6 +66,8 @@ import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -83,6 +89,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.layout.ContentScale
@@ -108,12 +115,15 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.tgspamshield.domain.sms.SmsMessageRecord
 import com.tgspamshield.sms.DefaultSmsRoleHelper
 import com.tgspamshield.ui.common.AnimatedGifImage
+import com.tgspamshield.ui.common.AttachFileIcon
+import com.tgspamshield.ui.common.CameraAltIcon
 import com.tgspamshield.ui.common.ChatBubbleBox
 import com.tgspamshield.ui.common.ChatDateDivider
 import com.tgspamshield.ui.common.ChatWallpaperBackground
 import com.tgspamshield.ui.common.CompactMessageTextWithMeta
 import com.tgspamshield.ui.common.FloatingChatTopBar
 import com.tgspamshield.ui.common.FloatingComposerBar
+import com.tgspamshield.ui.common.GalleryPhotoIcon
 import com.tgspamshield.ui.common.MessageDeliveryStatusIcon
 import com.tgspamshield.ui.common.ZoomableMediaContainer
 import com.tgspamshield.ui.common.computeBoundedMediaSizeDp
@@ -140,6 +150,8 @@ fun SmsThreadRoute(
     viewModel: SmsThreadViewModel,
     onBack: () -> Unit,
     modifier: Modifier = Modifier,
+    onPickMediaOverride: (() -> Unit)? = null,
+    onTakePhotoOverride: (() -> Unit)? = null,
 ) {
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
     val context = LocalContext.current
@@ -166,7 +178,25 @@ fun SmsThreadRoute(
     }
 
     val scope = rememberCoroutineScope()
+    val snackbarHostState = remember { SnackbarHostState() }
     val currentHasSendPermission by rememberUpdatedState(hasSendPermission)
+
+    var pendingCameraFile by remember { mutableStateOf<File?>(null) }
+    val cameraLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.TakePicture(),
+    ) { success ->
+        val file = pendingCameraFile
+        pendingCameraFile = null
+        if (success && file != null && file.exists() && file.length() > 0L) {
+            viewModel.sendMultipleMediaMessages(
+                mediaItems = listOf(file.absolutePath to "image/jpeg"),
+                caption = viewModel.uiState.value.draft,
+                hasSendPermission = currentHasSendPermission,
+            )
+        } else {
+            file?.delete()
+        }
+    }
 
     val pickMediaLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.PickMultipleVisualMedia(maxItems = 10),
@@ -203,9 +233,42 @@ fun SmsThreadRoute(
         onDismissError = viewModel::dismissError,
         modifier = modifier,
         onAttachClick = {
-            pickMediaLauncher.launch(
-                PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly),
-            )
+            if (onPickMediaOverride != null) {
+                onPickMediaOverride()
+            } else {
+                pickMediaLauncher.launch(
+                    PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly),
+                )
+            }
+        },
+        onTakePhoto = {
+            if (onTakePhotoOverride != null) {
+                onTakePhotoOverride()
+            } else {
+                try {
+                    val cameraDir = File(context.cacheDir, "camera").apply { mkdirs() }
+                    val photoFile = File(cameraDir, "photo_${System.currentTimeMillis()}.jpg")
+                    val uri = FileProvider.getUriForFile(
+                        context,
+                        "${context.packageName}.fileprovider",
+                        photoFile,
+                    )
+                    pendingCameraFile = photoFile
+                    cameraLauncher.launch(uri)
+                } catch (_: ActivityNotFoundException) {
+                    pendingCameraFile?.delete()
+                    pendingCameraFile = null
+                    scope.launch {
+                        snackbarHostState.showSnackbar("No camera app available on this device.")
+                    }
+                } catch (_: SecurityException) {
+                    pendingCameraFile?.delete()
+                    pendingCameraFile = null
+                    scope.launch {
+                        snackbarHostState.showSnackbar("Camera access was denied.")
+                    }
+                }
+            }
         },
         onReceiveMediaUri = { uri, mime ->
             viewModel.stageMediaFromUri(context, uri, mime)
@@ -223,6 +286,7 @@ fun SmsThreadRoute(
         onConfirmForward = viewModel::confirmForward,
         onDeleteMessage = viewModel::deleteMessage,
         onDeleteSelectedMessages = viewModel::deleteSelectedMessages,
+        snackbarHostState = snackbarHostState,
     )
 }
 
@@ -237,6 +301,7 @@ fun SmsThreadContent(
     onDismissError: () -> Unit,
     modifier: Modifier = Modifier,
     onAttachClick: () -> Unit = {},
+    onTakePhoto: () -> Unit = {},
     onReceiveMediaUri: (Uri, String) -> Unit = { _, _ -> },
     onClearStagedMedia: () -> Unit = {},
     onEnterSelectionMode: (Long) -> Unit = {},
@@ -251,6 +316,7 @@ fun SmsThreadContent(
     onConfirmForward: (String) -> Unit = {},
     onDeleteMessage: (Long) -> Unit = {},
     onDeleteSelectedMessages: () -> Unit = {},
+    snackbarHostState: SnackbarHostState = remember { SnackbarHostState() },
 ) {
     var showDeleteConfirmDialog by remember { mutableStateOf(false) }
     var lightboxMedia by remember { mutableStateOf<Pair<String, Boolean>?>(null) }
@@ -258,15 +324,14 @@ fun SmsThreadContent(
     val clipboardManager = LocalClipboardManager.current
     val appearance = LocalChatAppearance.current
     val coroutineScope = rememberCoroutineScope()
+    val reversedMessages = remember(uiState.messages) { uiState.messages.asReversed() }
     val showScrollToBottom by remember(listState) {
         derivedStateOf {
             listState.layoutInfo.totalItemsCount > 0 &&
-                (listState.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: 0) <
-                listState.layoutInfo.totalItemsCount - 2
+                listState.firstVisibleItemIndex > 2
         }
     }
 
-    var hasInitialScrolled by remember { mutableStateOf(false) }
     var previousLastMessageId by remember { mutableStateOf<Long?>(null) }
     var previousLastTimestampMs by remember { mutableStateOf<Long?>(null) }
     var previousMessageCount by remember { mutableStateOf(0) }
@@ -283,24 +348,17 @@ fun SmsThreadContent(
         val lastMessage = messages.last()
         val lastId = lastMessage.id
         val count = messages.size
-        if (!hasInitialScrolled) {
-            listState.scrollToItem(messages.lastIndex)
-            hasInitialScrolled = true
-        } else {
-            val prevLastId = previousLastMessageId
-            val prevLastTimestampMs = previousLastTimestampMs
-            val isNewMessageAppended = prevLastId != null &&
-                lastId != prevLastId &&
-                count >= previousMessageCount &&
-                (prevLastTimestampMs == null || lastMessage.dateEpochMs >= prevLastTimestampMs)
-            if (isNewMessageAppended) {
-                val layoutInfo = listState.layoutInfo
-                val totalItems = layoutInfo.totalItemsCount
-                val lastVisibleItemIndex = layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: -1
-                val isNearBottom = totalItems == 0 || lastVisibleItemIndex >= totalItems - 3
-                if (isNearBottom) {
-                    listState.animateScrollToItem(messages.lastIndex)
-                }
+        val prevLastId = previousLastMessageId
+        val prevLastTimestampMs = previousLastTimestampMs
+        val isNewMessageAppended = prevLastId != null &&
+            lastId != prevLastId &&
+            count >= previousMessageCount &&
+            (prevLastTimestampMs == null || lastMessage.dateEpochMs >= prevLastTimestampMs)
+        if (isNewMessageAppended) {
+            val totalItems = listState.layoutInfo.totalItemsCount
+            val isNearBottom = totalItems == 0 || listState.firstVisibleItemIndex <= 2
+            if (isNearBottom) {
+                listState.animateScrollToItem(0)
             }
         }
         previousLastMessageId = lastId
@@ -309,11 +367,8 @@ fun SmsThreadContent(
     }
 
     LaunchedEffect(uiState.scrollToBottomNonce) {
-        if (uiState.scrollToBottomNonce > 0) {
-            val messages = currentUiState.messages
-            if (messages.isNotEmpty()) {
-                listState.animateScrollToItem(messages.lastIndex)
-            }
+        if (uiState.scrollToBottomNonce > 0 && currentUiState.messages.isNotEmpty()) {
+            listState.animateScrollToItem(0)
         }
     }
 
@@ -342,6 +397,7 @@ fun SmsThreadContent(
 
     Scaffold(
         modifier = modifier.fillMaxSize(),
+        snackbarHost = { SnackbarHost(hostState = snackbarHostState) },
         contentWindowInsets = WindowInsets(0),
         topBar = {
             if (isMultiSelectMode) {
@@ -425,12 +481,10 @@ fun SmsThreadContent(
             val prevHeight = previousBottomOverlayHeightPx
             previousBottomOverlayHeightPx = bottomOverlayHeightPx
             if (bottomOverlayHeightPx > prevHeight && currentUiState.messages.isNotEmpty()) {
-                val layoutInfo = listState.layoutInfo
-                val totalItems = layoutInfo.totalItemsCount
-                val lastVisibleItemIndex = layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: -1
-                val isNearBottom = totalItems == 0 || lastVisibleItemIndex >= totalItems - 2
+                val totalItems = listState.layoutInfo.totalItemsCount
+                val isNearBottom = totalItems == 0 || listState.firstVisibleItemIndex <= 2
                 if (isNearBottom) {
-                    listState.scrollToItem(currentUiState.messages.lastIndex)
+                    listState.scrollToItem(0)
                 }
             }
         }
@@ -462,6 +516,7 @@ fun SmsThreadContent(
                     val zoneId = ZoneId.systemDefault()
                     LazyColumn(
                         state = listState,
+                        reverseLayout = true,
                         modifier = Modifier
                             .fillMaxSize()
                             .testTag("sms_thread_message_list"),
@@ -471,38 +526,39 @@ fun SmsThreadContent(
                             top = topListPadding,
                             bottom = bottomOverlayHeightDp + 8.dp,
                         ),
-                        verticalArrangement = Arrangement.spacedBy(0.dp),
+                        verticalArrangement = Arrangement.spacedBy(0.dp, Alignment.Bottom),
                     ) {
                             itemsIndexed(
-                                items = uiState.messages,
-                                key = { index, message -> "${message.id}_$index" },
+                                items = reversedMessages,
+                                key = { _, message -> "${if (message.isMms) "mms" else "sms"}_${message.id}" },
+                                contentType = { _, message -> if (!message.mediaUri.isNullOrBlank()) "MEDIA" else "TEXT" },
                             ) { index, message ->
                                 val currentDate = if (message.dateEpochMs > 0L) {
                                     Instant.ofEpochMilli(message.dateEpochMs).atZone(zoneId).toLocalDate()
                                 } else {
                                     null
                                 }
-                                val previousMessage = if (index > 0) uiState.messages[index - 1] else null
-                                val previousDate = if (previousMessage != null && previousMessage.dateEpochMs > 0L) {
-                                    Instant.ofEpochMilli(previousMessage.dateEpochMs).atZone(zoneId).toLocalDate()
+                                val prevOlder = reversedMessages.getOrNull(index + 1)
+                                val prevOlderDate = if (prevOlder != null && prevOlder.dateEpochMs > 0L) {
+                                    Instant.ofEpochMilli(prevOlder.dateEpochMs).atZone(zoneId).toLocalDate()
                                 } else {
                                     null
                                 }
-                                val showDateDivider = currentDate != null && (index == 0 || currentDate != previousDate)
+                                val showDateDivider = currentDate != null && (prevOlder == null || currentDate != prevOlderDate)
                                 val isGroupedWithPrevious = !showDateDivider &&
-                                    previousMessage != null &&
-                                    previousMessage.isIncoming == message.isIncoming
+                                    prevOlder != null &&
+                                    prevOlder.isIncoming == message.isIncoming
 
-                                val nextMessage = if (index < uiState.messages.lastIndex) uiState.messages[index + 1] else null
-                                val nextDate = if (nextMessage != null && nextMessage.dateEpochMs > 0L) {
-                                    Instant.ofEpochMilli(nextMessage.dateEpochMs).atZone(zoneId).toLocalDate()
+                                val nextNewer = reversedMessages.getOrNull(index - 1)
+                                val nextNewerDate = if (nextNewer != null && nextNewer.dateEpochMs > 0L) {
+                                    Instant.ofEpochMilli(nextNewer.dateEpochMs).atZone(zoneId).toLocalDate()
                                 } else {
                                     null
                                 }
-                                val nextStartsDateDivider = nextDate != null && nextDate != currentDate
+                                val nextStartsDateDivider = nextNewerDate != null && nextNewerDate != currentDate
                                 val isGroupedWithNext = !nextStartsDateDivider &&
-                                    nextMessage != null &&
-                                    message.isIncoming == nextMessage.isIncoming
+                                    nextNewer != null &&
+                                    message.isIncoming == nextNewer.isIncoming
 
                                 Column(modifier = Modifier.fillMaxWidth()) {
                                     if (showDateDivider) {
@@ -553,9 +609,7 @@ fun SmsThreadContent(
                     Surface(
                         onClick = {
                             coroutineScope.launch {
-                                listState.animateScrollToItem(
-                                    (listState.layoutInfo.totalItemsCount - 1).coerceAtLeast(0),
-                                )
+                                listState.animateScrollToItem(0)
                             }
                         },
                         shape = CircleShape,
@@ -723,7 +777,58 @@ fun SmsThreadContent(
                     onSend = onSend,
                     inputTestTag = "input_sms_composer",
                     sendButtonTestTag = "btn_send_sms",
-                    onAttachClick = onAttachClick,
+                    leadingAction = {
+                        var showAttachMenu by remember { mutableStateOf(false) }
+                        Box {
+                            IconButton(
+                                onClick = { showAttachMenu = true },
+                                modifier = Modifier
+                                    .size(38.dp)
+                                    .testTag("btn_attach_media"),
+                            ) {
+                                Icon(
+                                    imageVector = AttachFileIcon,
+                                    contentDescription = "Attach media",
+                                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.rotate(-45f),
+                                )
+                            }
+                            DropdownMenu(
+                                expanded = showAttachMenu,
+                                onDismissRequest = { showAttachMenu = false },
+                                modifier = Modifier.testTag("attach_menu"),
+                            ) {
+                                DropdownMenuItem(
+                                    text = { Text("Take Photo") },
+                                    leadingIcon = {
+                                        Icon(
+                                            imageVector = CameraAltIcon,
+                                            contentDescription = null,
+                                        )
+                                    },
+                                    onClick = {
+                                        showAttachMenu = false
+                                        onTakePhoto()
+                                    },
+                                    modifier = Modifier.testTag("attach_option_camera"),
+                                )
+                                DropdownMenuItem(
+                                    text = { Text("Photo / Gallery") },
+                                    leadingIcon = {
+                                        Icon(
+                                            imageVector = GalleryPhotoIcon,
+                                            contentDescription = null,
+                                        )
+                                    },
+                                    onClick = {
+                                        showAttachMenu = false
+                                        onAttachClick()
+                                    },
+                                    modifier = Modifier.testTag("attach_menu_photo"),
+                                )
+                            }
+                        }
+                    },
                     onReceiveMediaUri = onReceiveMediaUri,
                     hasStagedMedia = !stagedMediaPath.isNullOrBlank() && !uiState.isSending,
                 )

@@ -78,6 +78,11 @@ class ChatAppearanceTest {
         assertEquals("Dots", ChatBackgroundPattern.SUBTLE_DOTS.displayName)
         assertEquals("Cyber Grid", ChatBackgroundPattern.CYBER_GRID.displayName)
         assertEquals("Doodles", ChatBackgroundPattern.TELEGRAM_DOODLES.displayName)
+        assertEquals("Starfield", ChatBackgroundPattern.STARFIELD.displayName)
+        assertEquals("Hex Mesh", ChatBackgroundPattern.HEX_MESH.displayName)
+        assertEquals("Aurora", ChatBackgroundPattern.AURORA.displayName)
+        assertEquals("Topography", ChatBackgroundPattern.TOPOGRAPHY.displayName)
+        assertEquals("Custom Photo", ChatBackgroundPattern.CUSTOM_PHOTO.displayName)
     }
 
     @Test
@@ -109,6 +114,7 @@ class ChatAppearanceTest {
         assertEquals(DEFAULT_MESSAGE_CORNER_DP, defaults.messageCornerRadiusDp)
         assertEquals(18, defaults.messageCornerRadiusDp)
         assertEquals(ChatBackgroundPattern.NONE, defaults.chatBackgroundPattern)
+        assertEquals("", defaults.customWallpaperPath)
         assertFalse(defaults.gradientBubblesEnabled)
     }
 }

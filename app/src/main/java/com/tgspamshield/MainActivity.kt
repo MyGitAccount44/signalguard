@@ -79,6 +79,7 @@ class MainActivity : ComponentActivity() {
                 messageTextSizeSp = settings.messageTextSizeSp,
                 messageCornerRadiusDp = settings.messageCornerRadiusDp,
                 chatBackgroundPattern = settings.chatBackgroundPattern,
+                customWallpaperPath = settings.customWallpaperPath,
                 gradientBubblesEnabled = settings.gradientBubblesEnabled,
             ) {
                 ShieldApp(
