@@ -3094,7 +3094,8 @@ class TelegramChatScreenTest {
         composeRule.onNodeWithText("History message 60").assertIsDisplayed()
         assertEquals(11L, viewModel.uiState.value.messages.first().id)
 
-        composeRule.onNodeWithTag("tg_chat_message_list").performScrollToIndex(0)
+        // In reverseLayout = true, index 49 is the oldest loaded message (History message 11).
+        composeRule.onNodeWithTag("tg_chat_message_list").performScrollToIndex(49)
 
         composeRule.waitUntil(timeoutMillis = 5_000) {
             viewModel.uiState.value.messages.size == 60
@@ -3104,6 +3105,130 @@ class TelegramChatScreenTest {
         assertEquals((1L..60L).toList(), viewModel.uiState.value.messages.map { it.id })
         composeRule.onNodeWithText("History message 11").assertIsDisplayed()
         assertEquals(0, composeRule.onAllNodesWithText("History message 1").fetchSemanticsNodes().size)
+    }
+
+    @Test
+    fun prependingOlderMessagesKeepsScrollPositionAndBoundsStableWithoutJumping() {
+        val initialMessages = (11L..40L).map { id ->
+            TelegramChatMessage(
+                id = id,
+                chatId = 701L,
+                senderName = "Alice TG",
+                senderUserId = 9001L,
+                text = "Stable scroll msg $id",
+                timestampEpochMs = 1_735_000_000_000L + id * 1_000L,
+                isOutgoing = id % 2L == 0L,
+            )
+        }
+        var uiState by mutableStateOf(
+            TelegramChatUiState(
+                chatId = 701L,
+                title = "Alice TG",
+                kind = TelegramChatKind.PRIVATE,
+                peerUserId = 9001L,
+                messages = initialMessages,
+                hasMoreOlderMessages = true,
+            ),
+        )
+
+        composeRule.setContent {
+            TgSpamShieldTheme {
+                TelegramChatContent(
+                    uiState = uiState,
+                    onBack = {},
+                    onOpenInTelegram = {},
+                    onDraftChange = {},
+                    onSend = {},
+                    onDismissError = {},
+                )
+            }
+        }
+
+        composeRule.waitForIdle()
+        // Scroll mid-chat to message #25 (reversed index = 40 - 25 = 15)
+        composeRule.onNodeWithTag("tg_chat_message_list").performScrollToIndex(15)
+        composeRule.waitForIdle()
+        val boundsBeforePrepend = composeRule.onNodeWithTag("tg_bubble_25").fetchSemanticsNode().boundsInRoot
+
+        // Prepend 10 older messages (1..10) + toggle loading indicator
+        val olderMessages = (1L..10L).map { id ->
+            TelegramChatMessage(
+                id = id,
+                chatId = 701L,
+                senderName = "Alice TG",
+                senderUserId = 9001L,
+                text = "Stable scroll msg $id",
+                timestampEpochMs = 1_735_000_000_000L + id * 1_000L,
+                isOutgoing = id % 2L == 0L,
+            )
+        }
+        uiState = uiState.copy(
+            messages = olderMessages + initialMessages,
+            isLoadingOlder = true,
+        )
+        composeRule.waitForIdle()
+
+        val boundsAfterPrepend = composeRule.onNodeWithTag("tg_bubble_25").fetchSemanticsNode().boundsInRoot
+        assertEquals(boundsBeforePrepend.top, boundsAfterPrepend.top, 2f)
+        assertEquals(boundsBeforePrepend.bottom, boundsAfterPrepend.bottom, 2f)
+    }
+
+    @Test
+    fun reverseLayoutOrdersNewestAtBottomAndTriggersPaginationNearTop() {
+        val chatId = 701L
+        val messages = (1L..30L).map { id ->
+            TelegramChatMessage(
+                id = id,
+                chatId = chatId,
+                senderName = "Alice TG",
+                senderUserId = 9001L,
+                text = "Paged msg $id",
+                timestampEpochMs = 1_735_000_000_000L + id * 1_000L,
+                isOutgoing = false,
+            )
+        }
+        var loadOlderCalls = 0
+        val uiState = TelegramChatUiState(
+            chatId = chatId,
+            title = "Alice TG",
+            kind = TelegramChatKind.PRIVATE,
+            peerUserId = 9001L,
+            messages = messages,
+            hasMoreOlderMessages = true,
+            isLoadingOlder = false,
+        )
+
+        composeRule.setContent {
+            TgSpamShieldTheme {
+                TelegramChatContent(
+                    uiState = uiState,
+                    onBack = {},
+                    onOpenInTelegram = {},
+                    onDraftChange = {},
+                    onSend = {},
+                    onDismissError = {},
+                    onLoadOlderMessages = { loadOlderCalls++ },
+                )
+            }
+        }
+
+        composeRule.waitForIdle()
+        // Opens directly at newest message (index 0 in reversed list) without premature pagination
+        composeRule.onNodeWithTag("tg_bubble_30").assertIsDisplayed()
+        composeRule.onNodeWithTag("tg_bubble_29").assertIsDisplayed()
+        assertEquals(0, loadOlderCalls)
+
+        // Newest message (#30) is visually below older message (#29)
+        val msg29Bounds = composeRule.onNodeWithTag("tg_bubble_29").fetchSemanticsNode().boundsInRoot
+        val msg30Bounds = composeRule.onNodeWithTag("tg_bubble_30").fetchSemanticsNode().boundsInRoot
+        assertTrue(msg30Bounds.top >= msg29Bounds.bottom)
+
+        // Scrolling near the top (within last 6 items of reversed list, e.g. index 25) triggers pagination
+        composeRule.onNodeWithTag("tg_chat_message_list").performScrollToIndex(25)
+        composeRule.waitUntil(timeoutMillis = 5_000) {
+            loadOlderCalls > 0
+        }
+        assertTrue(loadOlderCalls >= 1)
     }
 
     @Test
@@ -3518,8 +3643,8 @@ class TelegramChatScreenTest {
             assertEquals(0, viewModel.uiState.value.scrollToBottomNonce)
             composeRule.onNodeWithText("Scroll history 35").assertIsDisplayed()
 
-            // 1. Scroll to top, send text -> scrollToBottomNonce increments & scrolls to bottom
-            composeRule.onNodeWithTag("tg_chat_message_list").performScrollToIndex(0)
+            // 1. Scroll to top (reversed index 34), send text -> scrollToBottomNonce increments & scrolls to bottom
+            composeRule.onNodeWithTag("tg_chat_message_list").performScrollToIndex(34)
             composeRule.onNodeWithText("Scroll history 1").assertIsDisplayed()
             assertEquals(0, composeRule.onAllNodesWithText("Scroll history 35").fetchSemanticsNodes().size)
 
@@ -3533,8 +3658,8 @@ class TelegramChatScreenTest {
             composeRule.onNodeWithText("Hello from top").assertIsDisplayed()
             assertEquals(0, composeRule.onAllNodesWithText("Scroll history 1").fetchSemanticsNodes().size)
 
-            // 2. Scroll to top, send photo -> scrollToBottomNonce increments & scrolls to bottom
-            composeRule.onNodeWithTag("tg_chat_message_list").performScrollToIndex(0)
+            // 2. Scroll to top (reversed index 35), send photo -> scrollToBottomNonce increments & scrolls to bottom
+            composeRule.onNodeWithTag("tg_chat_message_list").performScrollToIndex(35)
             composeRule.onNodeWithText("Scroll history 1").assertIsDisplayed()
 
             composeRule.runOnUiThread {
@@ -3550,8 +3675,8 @@ class TelegramChatScreenTest {
             composeRule.onNodeWithText("Photo from top").assertIsDisplayed()
             assertEquals(0, composeRule.onAllNodesWithText("Scroll history 1").fetchSemanticsNodes().size)
 
-            // 3. Scroll to top, send inline result -> scrollToBottomNonce increments & scrolls to bottom
-            composeRule.onNodeWithTag("tg_chat_message_list").performScrollToIndex(0)
+            // 3. Scroll to top (reversed index 36), send inline result -> scrollToBottomNonce increments & scrolls to bottom
+            composeRule.onNodeWithTag("tg_chat_message_list").performScrollToIndex(36)
             composeRule.onNodeWithText("Scroll history 1").assertIsDisplayed()
 
             composeRule.onNodeWithTag("input_tg_message").performTextInput("@gif cat")
@@ -3611,8 +3736,8 @@ class TelegramChatScreenTest {
             viewModel.uiState.value.messages.size == 35
         }
 
-        // Scroll up to top -> new incoming message must NOT yank user back to bottom
-        composeRule.onNodeWithTag("tg_chat_message_list").performScrollToIndex(0)
+        // Scroll up to top (reversed index 34) -> new incoming message must NOT yank user back to bottom
+        composeRule.onNodeWithTag("tg_chat_message_list").performScrollToIndex(34)
         composeRule.onNodeWithText("Thread message 1").assertIsDisplayed()
 
         fakeClient.messagesByChat[chatId]?.add(
@@ -3636,8 +3761,8 @@ class TelegramChatScreenTest {
         composeRule.onNodeWithText("Thread message 1").assertIsDisplayed()
         assertEquals(0, composeRule.onAllNodesWithText("Incoming while scrolled up").fetchSemanticsNodes().size)
 
-        // Scroll near bottom -> next incoming message MUST auto-scroll into view
-        composeRule.onNodeWithTag("tg_chat_message_list").performScrollToIndex(35)
+        // Scroll near bottom (reversed index 0) -> next incoming message MUST auto-scroll into view
+        composeRule.onNodeWithTag("tg_chat_message_list").performScrollToIndex(0)
         composeRule.onNodeWithText("Incoming while scrolled up").assertIsDisplayed()
 
         fakeClient.messagesByChat[chatId]?.add(
@@ -3804,7 +3929,7 @@ class TelegramChatScreenTest {
     }
 
     @Test
-    fun computeTelegramMessageLazyIndexAccountsForLoadingOlderHeader() {
+    fun computeTelegramMessageLazyIndexMapsToReversedIndexWithoutHeaderOffset() {
         val messages = (1L..3L).map { id ->
             TelegramChatMessage(
                 id = id,
@@ -3816,9 +3941,11 @@ class TelegramChatScreenTest {
                 isOutgoing = false,
             )
         }
-        assertEquals(1, computeTelegramMessageLazyIndex(messages, targetMessageId = 2L, isLoadingOlder = false))
-        assertEquals(2, computeTelegramMessageLazyIndex(messages, targetMessageId = 2L, isLoadingOlder = true))
-        assertNull(computeTelegramMessageLazyIndex(messages, targetMessageId = 999L, isLoadingOlder = false))
+        // In reverseLayout = true: newest (#3) is at index 0, middle (#2) at 1, oldest (#1) at 2
+        assertEquals(0, computeTelegramMessageLazyIndex(messages, targetMessageId = 3L))
+        assertEquals(1, computeTelegramMessageLazyIndex(messages, targetMessageId = 2L))
+        assertEquals(2, computeTelegramMessageLazyIndex(messages, targetMessageId = 1L))
+        assertNull(computeTelegramMessageLazyIndex(messages, targetMessageId = 999L))
     }
 
     @Test
@@ -4948,15 +5075,18 @@ class TelegramChatScreenTest {
         assertEquals(reply2Bounds.right, body2Bounds.right, 2f)
         assertEquals(reply2Bounds.right, meta2Bounds.right, 2f)
 
+        val matchingBodyNodes = composeRule
+            .onAllNodesWithText("Only one way to find out for sure", useUnmergedTree = true)
+            .fetchSemanticsNodes()
+            .sortedBy { it.boundsInRoot.top }
+        assertEquals(2, matchingBodyNodes.size)
+
         // Message 3: incoming wide quoted reply + body text -> text uses full inner bubble width & meta aligns right
         val reply3Bounds = composeRule
             .onNodeWithTag("reply_preview_3", useUnmergedTree = true)
             .fetchSemanticsNode()
             .boundsInRoot
-        val body3Bounds = composeRule
-            .onAllNodesWithText("Only one way to find out for sure", useUnmergedTree = true)[0]
-            .fetchSemanticsNode()
-            .boundsInRoot
+        val body3Bounds = matchingBodyNodes[0].boundsInRoot
         val meta3Bounds = composeRule
             .onNodeWithTag("tg_message_meta_3", useUnmergedTree = true)
             .fetchSemanticsNode()
@@ -4971,10 +5101,7 @@ class TelegramChatScreenTest {
             .onNodeWithTag("reply_preview_4", useUnmergedTree = true)
             .fetchSemanticsNode()
             .boundsInRoot
-        val body4Bounds = composeRule
-            .onAllNodesWithText("Only one way to find out for sure", useUnmergedTree = true)[1]
-            .fetchSemanticsNode()
-            .boundsInRoot
+        val body4Bounds = matchingBodyNodes[1].boundsInRoot
         val meta4Bounds = composeRule
             .onNodeWithTag("tg_message_meta_4", useUnmergedTree = true)
             .fetchSemanticsNode()
@@ -5362,7 +5489,8 @@ class TelegramChatScreenTest {
             // Scroll through every message to ensure all bubble types measure/draw under IntrinsicSize.Max
             for (index in messages.indices) {
                 val msg = messages[index]
-                composeRule.onNodeWithTag("tg_chat_message_list").performScrollToIndex(index)
+                val reversedIndex = messages.lastIndex - index
+                composeRule.onNodeWithTag("tg_chat_message_list").performScrollToIndex(reversedIndex)
                 composeRule.waitForIdle()
                 composeRule.onNodeWithTag("tg_message_${msg.id}").assertIsDisplayed()
                 composeRule.onNodeWithTag("tg_message_meta_${msg.id}", useUnmergedTree = true).assertIsDisplayed()
@@ -5380,15 +5508,15 @@ class TelegramChatScreenTest {
             }
 
             // Verify photo, GIF, and video did not collapse to tiny widths under IntrinsicSize.Max
-            composeRule.onNodeWithTag("tg_chat_message_list").performScrollToIndex(4)
+            composeRule.onNodeWithTag("tg_chat_message_list").performScrollToIndex(messages.lastIndex - 4)
             val photoBounds = composeRule.onNodeWithTag("media_photo_5", useUnmergedTree = true).fetchSemanticsNode().boundsInRoot
             assertTrue(photoBounds.width > 150f)
 
-            composeRule.onNodeWithTag("tg_chat_message_list").performScrollToIndex(5)
+            composeRule.onNodeWithTag("tg_chat_message_list").performScrollToIndex(messages.lastIndex - 5)
             val gifBounds = composeRule.onNodeWithTag("media_animation_6", useUnmergedTree = true).fetchSemanticsNode().boundsInRoot
             assertTrue(gifBounds.width > 150f)
 
-            composeRule.onNodeWithTag("tg_chat_message_list").performScrollToIndex(6)
+            composeRule.onNodeWithTag("tg_chat_message_list").performScrollToIndex(messages.lastIndex - 6)
             val videoBounds = composeRule.onNodeWithTag("media_video_7", useUnmergedTree = true).fetchSemanticsNode().boundsInRoot
             assertTrue(videoBounds.width > 150f)
         } finally {
@@ -5806,7 +5934,7 @@ class TelegramChatScreenTest {
         composeRule.onNodeWithText("Scrollable telegram msg 40").assertIsDisplayed()
         assertEquals(0, composeRule.onAllNodesWithTag("btn_scroll_to_bottom").fetchSemanticsNodes().size)
 
-        composeRule.onNodeWithTag("tg_chat_message_list").performScrollToIndex(0)
+        composeRule.onNodeWithTag("tg_chat_message_list").performScrollToIndex(39)
         composeRule.waitForIdle()
         composeRule.onNodeWithText("Scrollable telegram msg 1").assertIsDisplayed()
         assertEquals(0, composeRule.onAllNodesWithText("Scrollable telegram msg 40").fetchSemanticsNodes().size)
@@ -6396,8 +6524,9 @@ class TelegramChatScreenTest {
     }
 
     @Test
-    fun attachButtonOpensMenuWithPhotoAndDocumentOptionsAndPhotoDismissesMenu() {
+    fun attachButtonOpensMenuWithTakePhotoPhotoAndDocumentOptionsAndTakePhotoTriggersCallback() {
         var photoPickerCalls = 0
+        var takePhotoCalls = 0
         val fakeClient = FakeTelegramClient()
         val viewModel = TelegramChatViewModel(
             telegramClient = fakeClient,
@@ -6413,6 +6542,7 @@ class TelegramChatScreenTest {
                     viewModel = viewModel,
                     onBack = {},
                     onPickPhotoOverride = { photoPickerCalls++ },
+                    onTakePhotoOverride = { takePhotoCalls++ },
                 )
             }
         }
@@ -6421,11 +6551,19 @@ class TelegramChatScreenTest {
         composeRule.onNodeWithTag("btn_attach_photo").assertIsDisplayed().performClick()
 
         composeRule.onNodeWithTag("attach_menu").assertIsDisplayed()
+        composeRule.onNodeWithTag("attach_option_camera").assertIsDisplayed()
+        composeRule.onNodeWithText("Take Photo").assertIsDisplayed()
         composeRule.onNodeWithTag("attach_menu_photo").assertIsDisplayed()
         composeRule.onNodeWithText("Photo / Video").assertIsDisplayed()
         composeRule.onNodeWithTag("attach_menu_document").assertIsDisplayed()
         composeRule.onNodeWithText("File / Document").assertIsDisplayed()
 
+        composeRule.onNodeWithTag("attach_option_camera").performClick()
+
+        assertEquals(1, takePhotoCalls)
+        assertEquals(0, composeRule.onAllNodesWithTag("attach_menu").fetchSemanticsNodes().size)
+
+        composeRule.onNodeWithTag("btn_attach_photo").performClick()
         composeRule.onNodeWithTag("attach_menu_photo").performClick()
 
         assertEquals(1, photoPickerCalls)
@@ -6769,7 +6907,7 @@ class TelegramChatScreenTest {
             newestBubbleBounds.bottom <= composerBounds.top,
         )
 
-        composeRule.onNodeWithTag("tg_chat_message_list").performScrollToIndex(0)
+        composeRule.onNodeWithTag("tg_chat_message_list").performScrollToIndex(39)
         composeRule.waitForIdle()
 
         val scrollButtonBounds = composeRule.onNodeWithTag("btn_scroll_to_bottom").fetchSemanticsNode().boundsInRoot

@@ -595,4 +595,43 @@ class SettingsStoreTest {
         assertEquals(1_750_000_000_000L, reopened.lastUpdateCheckEpochMs)
         assertEquals("1.8.0", reopened.skippedUpdateVersion)
     }
+
+    @Test
+    fun newWallpapersAndCustomWallpaperPathPersistRoundTrip() = runTest {
+        val prefsFile = newTempPrefsFile()
+        val scope1 = CoroutineScope(
+            backgroundScope.coroutineContext + SupervisorJob(backgroundScope.coroutineContext.job),
+        )
+        val dataStore1 = PreferenceDataStoreFactory.create(scope = scope1) { prefsFile }
+        val store1 = SettingsStore(dataStore = dataStore1, scope = scope1)
+
+        assertEquals("", store1.getSettings().customWallpaperPath)
+
+        for (pattern in listOf(
+            ChatBackgroundPattern.STARFIELD,
+            ChatBackgroundPattern.HEX_MESH,
+            ChatBackgroundPattern.AURORA,
+            ChatBackgroundPattern.TOPOGRAPHY,
+            ChatBackgroundPattern.CUSTOM_PHOTO,
+        )) {
+            store1.setChatBackgroundPattern(pattern)
+            assertEquals(pattern, store1.getSettings().chatBackgroundPattern)
+        }
+
+        val customPath = "/data/user/0/com.tgspamshield/files/wallpapers/custom_wallpaper.jpg"
+        store1.setCustomWallpaperPath("  $customPath  ")
+        assertEquals(customPath, store1.getSettings().customWallpaperPath)
+        assertEquals(customPath, store1.settings.value.customWallpaperPath)
+
+        scope1.coroutineContext.job.cancelAndJoin()
+
+        val scope2 = CoroutineScope(
+            backgroundScope.coroutineContext + SupervisorJob(backgroundScope.coroutineContext.job),
+        )
+        val dataStore2 = PreferenceDataStoreFactory.create(scope = scope2) { prefsFile }
+        val store2 = SettingsStore(dataStore = dataStore2, scope = scope2)
+        val reopened = store2.getSettings()
+        assertEquals(ChatBackgroundPattern.CUSTOM_PHOTO, reopened.chatBackgroundPattern)
+        assertEquals(customPath, reopened.customWallpaperPath)
+    }
 }

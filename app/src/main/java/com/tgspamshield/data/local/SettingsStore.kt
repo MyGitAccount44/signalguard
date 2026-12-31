@@ -214,6 +214,13 @@ class SettingsStore(
         }
     }
 
+    override suspend fun setCustomWallpaperPath(path: String) {
+        dataStore.edit { prefs ->
+            prefs[KEY_CUSTOM_WALLPAPER_PATH] = path.trim()
+            _settings.value = prefs.toShieldSettings()
+        }
+    }
+
     override suspend fun setGradientBubblesEnabled(enabled: Boolean) {
         dataStore.edit { prefs ->
             prefs[KEY_GRADIENT_BUBBLES_ENABLED] = enabled
@@ -287,6 +294,7 @@ class SettingsStore(
                 this[KEY_MESSAGE_CORNER_RADIUS_DP] ?: DEFAULT_MESSAGE_CORNER_DP,
             ),
             chatBackgroundPattern = ChatBackgroundPattern.fromName(this[KEY_CHAT_BACKGROUND_PATTERN]),
+            customWallpaperPath = this[KEY_CUSTOM_WALLPAPER_PATH]?.trim().orEmpty(),
             gradientBubblesEnabled = this[KEY_GRADIENT_BUBBLES_ENABLED] ?: false,
             autoCheckUpdatesEnabled = this[KEY_AUTO_CHECK_UPDATES_ENABLED] ?: true,
             includeBetaUpdates = this[KEY_INCLUDE_BETA_UPDATES] ?: false,
@@ -315,6 +323,7 @@ class SettingsStore(
         this[KEY_MESSAGE_TEXT_SIZE_SP] = clampMessageTextSizeSp(settings.messageTextSizeSp)
         this[KEY_MESSAGE_CORNER_RADIUS_DP] = clampMessageCornerRadiusDp(settings.messageCornerRadiusDp)
         this[KEY_CHAT_BACKGROUND_PATTERN] = settings.chatBackgroundPattern.name
+        this[KEY_CUSTOM_WALLPAPER_PATH] = settings.customWallpaperPath.trim()
         this[KEY_GRADIENT_BUBBLES_ENABLED] = settings.gradientBubblesEnabled
         this[KEY_AUTO_CHECK_UPDATES_ENABLED] = settings.autoCheckUpdatesEnabled
         this[KEY_INCLUDE_BETA_UPDATES] = settings.includeBetaUpdates
@@ -345,6 +354,7 @@ class SettingsStore(
         private val KEY_MESSAGE_TEXT_SIZE_SP = intPreferencesKey("message_text_size_sp")
         private val KEY_MESSAGE_CORNER_RADIUS_DP = intPreferencesKey("message_corner_radius_dp")
         private val KEY_CHAT_BACKGROUND_PATTERN = stringPreferencesKey("chat_background_pattern")
+        private val KEY_CUSTOM_WALLPAPER_PATH = stringPreferencesKey("custom_wallpaper_path")
         private val KEY_GRADIENT_BUBBLES_ENABLED = booleanPreferencesKey("gradient_bubbles_enabled")
         private val KEY_AUTO_CHECK_UPDATES_ENABLED = booleanPreferencesKey("auto_check_updates_enabled")
         private val KEY_INCLUDE_BETA_UPDATES = booleanPreferencesKey("include_beta_updates")
