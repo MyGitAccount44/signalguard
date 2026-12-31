@@ -69,6 +69,7 @@
 | M57: Swipe-to-Reply, Swipe-to-Call, Dial Button & Persistent Unsent Drafts (`SignalGuard v1.13.0`, `versionCode = 42`) | `milestone-57-gestures-and-drafts` | Completed | PASS (`676/676` tests, `0` lint errors) | `PR #385` |
 | M58: Power Messaging — In-Chat Search (Telegram & SMS), Pinned Messages & Scheduled Messages (`SignalGuard v1.14.0`, `versionCode = 43`) | `milestone-58-search-pins-schedule` | Completed | PASS (`689/689` tests, `0` lint errors) | `PR #390` |
 | M59: Voice Note Recording, TDLib `InputMessageVoiceNote`, Inline Audio Player, Scheduled Messages Sheet, Service Pills & DM Pin Confirmation (`SignalGuard v1.15.0`, `versionCode = 44`) | `milestone-59-voice-messages` | Completed | PASS (`705/705` tests, `0` lint errors) | `PR #396`, `PR #398` |
+| M60: Live SMS Rule Tester, Sender Allow/Block Lists & In-Chat Mute Controls (`SignalGuard v1.16.0`, `versionCode = 45`) | `main` | Completed | PASS (`718/718` tests, `0` lint errors) | `PR #403` |
 
 ## Ticket Board
 | ID | GH Issue / PR | Milestone | Tier | Role | Summary | Status |
@@ -244,6 +245,8 @@
 | `T-5901` | `#394` / `PR #396` | M59 | `flash` | `dev_worker` | Voice Note Recording, TDLib `InputMessageVoiceNote`, & Inline Audio Player (`VoiceNoteRecorder`, `VoiceWaveformCodec`, `VoiceNotePlayerCard`, `MessagingModels`, `TelegramClient`, `TdLibClientImpl`, `TdLibMappers`, `NoOpTelegramClient`, `MessagingComponents`, `TelegramChatViewModel`, `TelegramChatScreen`, `AndroidManifest.xml`) & `v1.15.0` (`versionCode = 44`) bump | DONE (Merged `5fdc7df`, `PR #396`) |
 | `T-5901b` | `#397` / `PR #398` | M59 | `flash` | `dev_worker` | Visible Scheduled Messages Indicator & Sheet, Service Message Pills, & DM Pin Confirmation (`MessagingModels`, `TelegramClient`, `TdLibClientImpl`, `TdLibMappers`, `NoOpTelegramClient`, `MessagingComponents`, `TelegramChatViewModel`, `TelegramChatScreen`) | DONE (Merged `c24a26f`, `PR #398`) |
 | `T-5902` | `#395` | M59 | `flash` | `qa_worker` | Milestone 59 Full Verification & Invariant Audit (`705/705` tests passed across 64 suites, `0` failures/errors/skipped; `assembleDebug` PASS; `lintDebug` `0` errors / `61` warnings / `2` info; all invariants PASS; `0` bugs found) | DONE |
+| `T-6001` | `#401` / `PR #403` | M60 | `flash` | `dev_worker` | Live SMS Rule Tester, Sender Allow/Block Lists & In-Chat Mute Controls (`ShieldSettings`, `SettingsRepository`, `SettingsStore`, `InMemoryRepositories`, `SmsAddressNormalizer`, `SmsFilterEngine`, `SmsProcessor`, `MessagingComponents`, `SmsRulesScreen`, `SmsRulesViewModel`, `SmsThreadScreen`, `SmsThreadViewModel`, `TelegramChatScreen`, `TelegramChatViewModel`, `ShieldApp`) & `v1.16.0` (`versionCode = 45`) bump | DONE (Merged `d4892b5`, `PR #403`) |
+| `T-6002` | `#402` | M60 | `flash` | `qa_worker` | Milestone 60 Full Verification & Invariant Audit (`718/718` tests passed across 65 suites, `0` failures/errors/skipped; `assembleDebug` PASS; `lintDebug` `0` errors / `61` warnings / `2` info; all invariants PASS; `0` bugs found) | DONE |
 
 ## Bug Tracker (`BUG-*` synced with GitHub Issues)
 | Bug ID | GH Issue | Milestone | Found By | Summary | Status |
