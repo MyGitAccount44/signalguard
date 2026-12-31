@@ -1,7 +1,13 @@
 package com.tgspamshield.ui.navigation
 
 import android.net.Uri
-import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.consumeWindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
@@ -13,6 +19,7 @@ import androidx.compose.material.icons.filled.Email
 import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
 import androidx.compose.material3.Scaffold
@@ -159,8 +166,6 @@ private val MainTab.navRoute: String
         MainTab.SETTINGS -> "settings"
     }
 
-private val TOP_LEVEL_ROUTES: Set<String> = MainTab.entries.map { it.navRoute }.toSet()
-
 private val MainTab.icon: ImageVector
     get() = when (this) {
         MainTab.DASHBOARD -> Icons.Default.Home
@@ -300,7 +305,6 @@ private fun MainShell(
     val navBackStackEntry by navController.currentBackStackEntryAsState()
     val hasNavGraph = navBackStackEntry != null
     val currentRoute = navBackStackEntry?.destination?.route ?: initialStartTab.navRoute
-    val showBottomBar = currentRoute in TOP_LEVEL_ROUTES
 
     val visibleTabs = if (unifiedInboxEnabled) {
         listOf(
@@ -388,149 +392,140 @@ private fun MainShell(
         ),
     )
 
-    Scaffold(
-        modifier = modifier.fillMaxSize(),
-        contentWindowInsets = if (showBottomBar) {
-            ScaffoldDefaults.contentWindowInsets
-        } else {
-            WindowInsets(0)
-        },
-        bottomBar = {
-            if (showBottomBar) {
-                NavigationBar {
-                    visibleTabs.forEach { tab ->
-                        val selected = currentRoute == tab.navRoute
-                        NavigationBarItem(
-                            selected = selected,
-                            onClick = {
-                                if (currentRoute != tab.navRoute) {
-                                    navController.navigate(tab.navRoute) {
-                                        popUpTo(navController.graph.findStartDestination().id) {
-                                            saveState = true
-                                        }
-                                        launchSingleTop = true
-                                        restoreState = true
-                                    }
-                                }
-                            },
-                            icon = {
-                                when (tab) {
-                                    MainTab.TELEGRAM -> Icon(
-                                        painter = painterResource(R.drawable.ic_channel_telegram),
-                                        contentDescription = tab.label,
-                                        modifier = Modifier.size(24.dp),
-                                    )
-                                    MainTab.SMS -> Icon(
-                                        painter = painterResource(R.drawable.ic_channel_sms),
-                                        contentDescription = tab.label,
-                                        modifier = Modifier.size(24.dp),
-                                    )
-                                    else -> Icon(
-                                        imageVector = tab.icon,
-                                        contentDescription = tab.label,
-                                    )
-                                }
-                            },
-                            label = { Text(text = tab.label, maxLines = 1) },
-                            modifier = Modifier.testTag(tab.testTag),
-                        )
-                    }
+    val onSelectTab: (MainTab) -> Unit = { tab ->
+        if (currentRoute != tab.navRoute) {
+            navController.navigate(tab.navRoute) {
+                popUpTo(navController.graph.findStartDestination().id) {
+                    saveState = true
                 }
+                launchSingleTop = true
+                restoreState = true
             }
-        },
-    ) { innerPadding ->
+        }
+    }
+
+    Box(
+        modifier = modifier
+            .fillMaxSize()
+            .background(MaterialTheme.colorScheme.background),
+    ) {
         NavHost(
             navController = navController,
             startDestination = initialStartTab.navRoute,
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(innerPadding)
-                .consumeWindowInsets(innerPadding),
+            modifier = Modifier.fillMaxSize(),
+            enterTransition = { fadeIn(animationSpec = tween(150)) },
+            exitTransition = { fadeOut(animationSpec = tween(150)) },
+            popEnterTransition = { fadeIn(animationSpec = tween(150)) },
+            popExitTransition = { fadeOut(animationSpec = tween(150)) },
         ) {
             composable(MainTab.DASHBOARD.navRoute) {
-                val dashboardViewModel: DashboardViewModel = viewModel(
-                    key = "dashboard_vm_$shellGeneration",
-                    factory = DashboardViewModel.factory(
-                        telegramClient = container.telegramClient,
-                        settingsRepository = container.settingsRepository,
-                        blockedEventRepository = container.blockedEventRepository,
-                        smsRuleRepository = container.smsRuleRepository,
-                    ),
-                )
-                DashboardRoute(viewModel = dashboardViewModel)
+                TopLevelTabScaffold(
+                    visibleTabs = visibleTabs,
+                    selectedTab = MainTab.DASHBOARD,
+                    onSelectTab = onSelectTab,
+                ) {
+                    val dashboardViewModel: DashboardViewModel = viewModel(
+                        key = "dashboard_vm_$shellGeneration",
+                        factory = DashboardViewModel.factory(
+                            telegramClient = container.telegramClient,
+                            settingsRepository = container.settingsRepository,
+                            blockedEventRepository = container.blockedEventRepository,
+                            smsRuleRepository = container.smsRuleRepository,
+                        ),
+                    )
+                    DashboardRoute(viewModel = dashboardViewModel)
+                }
             }
 
             composable(MainTab.TELEGRAM.navRoute) {
-                val telegramInboxViewModel: TelegramInboxViewModel = viewModel(
-                    key = "tg_inbox_vm_$shellGeneration",
-                    factory = TelegramInboxViewModel.factory(
-                        telegramClient = container.telegramClient,
-                    ),
-                )
-                TelegramInboxRoute(
-                    viewModel = telegramInboxViewModel,
-                    onOpenChat = { chat ->
-                        navController.navigate(
-                            telegramChatRoute(
-                                chatId = chat.chatId,
-                                title = chat.title,
-                                kind = chat.kind,
-                                peerUserId = chat.peerUserId,
-                            ),
-                        ) {
-                            launchSingleTop = true
-                        }
-                    },
-                )
+                TopLevelTabScaffold(
+                    visibleTabs = visibleTabs,
+                    selectedTab = MainTab.TELEGRAM,
+                    onSelectTab = onSelectTab,
+                ) {
+                    val telegramInboxViewModel: TelegramInboxViewModel = viewModel(
+                        key = "tg_inbox_vm_$shellGeneration",
+                        factory = TelegramInboxViewModel.factory(
+                            telegramClient = container.telegramClient,
+                        ),
+                    )
+                    TelegramInboxRoute(
+                        viewModel = telegramInboxViewModel,
+                        onOpenChat = { chat ->
+                            navController.navigate(
+                                telegramChatRoute(
+                                    chatId = chat.chatId,
+                                    title = chat.title,
+                                    kind = chat.kind,
+                                    peerUserId = chat.peerUserId,
+                                ),
+                            ) {
+                                launchSingleTop = true
+                            }
+                        },
+                    )
+                }
             }
 
             composable(MainTab.SMS.navRoute) {
-                val smsInboxViewModel: SmsInboxViewModel = viewModel(
-                    key = "sms_inbox_vm_$shellGeneration",
-                    factory = SmsInboxViewModel.factory(
-                        smsStore = container.smsStore,
-                        settingsRepository = container.settingsRepository,
-                    ),
-                )
-                SmsInboxRoute(
-                    viewModel = smsInboxViewModel,
-                    onOpenThread = { threadId, address ->
-                        navController.navigate(smsThreadRoute(threadId, address)) {
-                            launchSingleTop = true
-                        }
-                    },
-                )
+                TopLevelTabScaffold(
+                    visibleTabs = visibleTabs,
+                    selectedTab = MainTab.SMS,
+                    onSelectTab = onSelectTab,
+                ) {
+                    val smsInboxViewModel: SmsInboxViewModel = viewModel(
+                        key = "sms_inbox_vm_$shellGeneration",
+                        factory = SmsInboxViewModel.factory(
+                            smsStore = container.smsStore,
+                            settingsRepository = container.settingsRepository,
+                        ),
+                    )
+                    SmsInboxRoute(
+                        viewModel = smsInboxViewModel,
+                        onOpenThread = { threadId, address ->
+                            navController.navigate(smsThreadRoute(threadId, address)) {
+                                launchSingleTop = true
+                            }
+                        },
+                    )
+                }
             }
 
             composable(MainTab.MESSAGES.navRoute) {
-                val unifiedInboxViewModel: UnifiedInboxViewModel = viewModel(
-                    key = "unified_inbox_vm_$shellGeneration",
-                    factory = UnifiedInboxViewModel.factory(
-                        telegramClient = container.telegramClient,
-                        smsStore = container.smsStore,
-                        settingsRepository = container.settingsRepository,
-                    ),
-                )
-                UnifiedInboxRoute(
-                    viewModel = unifiedInboxViewModel,
-                    onOpenTelegramChat = { chatId, title, kind, peerUserId ->
-                        navController.navigate(
-                            telegramChatRoute(
-                                chatId = chatId,
-                                title = title,
-                                kind = kind,
-                                peerUserId = peerUserId,
-                            ),
-                        ) {
-                            launchSingleTop = true
-                        }
-                    },
-                    onOpenSmsThread = { threadId, address ->
-                        navController.navigate(smsThreadRoute(threadId, address)) {
-                            launchSingleTop = true
-                        }
-                    },
-                )
+                TopLevelTabScaffold(
+                    visibleTabs = visibleTabs,
+                    selectedTab = MainTab.MESSAGES,
+                    onSelectTab = onSelectTab,
+                ) {
+                    val unifiedInboxViewModel: UnifiedInboxViewModel = viewModel(
+                        key = "unified_inbox_vm_$shellGeneration",
+                        factory = UnifiedInboxViewModel.factory(
+                            telegramClient = container.telegramClient,
+                            smsStore = container.smsStore,
+                            settingsRepository = container.settingsRepository,
+                        ),
+                    )
+                    UnifiedInboxRoute(
+                        viewModel = unifiedInboxViewModel,
+                        onOpenTelegramChat = { chatId, title, kind, peerUserId ->
+                            navController.navigate(
+                                telegramChatRoute(
+                                    chatId = chatId,
+                                    title = title,
+                                    kind = kind,
+                                    peerUserId = peerUserId,
+                                ),
+                            ) {
+                                launchSingleTop = true
+                            }
+                        },
+                        onOpenSmsThread = { threadId, address ->
+                            navController.navigate(smsThreadRoute(threadId, address)) {
+                                launchSingleTop = true
+                            }
+                        },
+                    )
+                }
             }
 
             composable(
@@ -568,6 +563,10 @@ private fun MainShell(
                         defaultValue = 0L
                     },
                 ),
+                enterTransition = { slideInHorizontally(animationSpec = tween(220)) { fullWidth -> fullWidth } },
+                exitTransition = { slideOutHorizontally(animationSpec = tween(220)) { fullWidth -> -fullWidth / 4 } },
+                popEnterTransition = { slideInHorizontally(animationSpec = tween(220)) { fullWidth -> -fullWidth / 4 } },
+                popExitTransition = { slideOutHorizontally(animationSpec = tween(220)) { fullWidth -> fullWidth } },
             ) { backStackEntry ->
                 val chatId = backStackEntry.arguments?.getLong("chatId") ?: 0L
                 val title = backStackEntry.arguments?.getString("title").orEmpty()
@@ -644,22 +643,28 @@ private fun MainShell(
                         }
                     }
                 }
-                TelegramChatRoute(
-                    viewModel = telegramChatViewModel,
-                    onBack = { navController.popBackStack() },
-                    onOpenChat = { summary ->
-                        navController.navigate(
-                            telegramChatRoute(
-                                chatId = summary.chatId,
-                                title = summary.title,
-                                kind = summary.kind,
-                                peerUserId = summary.peerUserId,
-                            ),
-                        ) {
-                            launchSingleTop = true
-                        }
-                    },
-                )
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .background(MaterialTheme.colorScheme.background),
+                ) {
+                    TelegramChatRoute(
+                        viewModel = telegramChatViewModel,
+                        onBack = { navController.popBackStack() },
+                        onOpenChat = { summary ->
+                            navController.navigate(
+                                telegramChatRoute(
+                                    chatId = summary.chatId,
+                                    title = summary.title,
+                                    kind = summary.kind,
+                                    peerUserId = summary.peerUserId,
+                                ),
+                            ) {
+                                launchSingleTop = true
+                            }
+                        },
+                    )
+                }
             }
 
             composable(
@@ -690,6 +695,10 @@ private fun MainShell(
                         defaultValue = 0L
                     },
                 ),
+                enterTransition = { slideInHorizontally(animationSpec = tween(220)) { fullWidth -> fullWidth } },
+                exitTransition = { slideOutHorizontally(animationSpec = tween(220)) { fullWidth -> -fullWidth / 4 } },
+                popEnterTransition = { slideInHorizontally(animationSpec = tween(220)) { fullWidth -> -fullWidth / 4 } },
+                popExitTransition = { slideOutHorizontally(animationSpec = tween(220)) { fullWidth -> fullWidth } },
             ) { backStackEntry ->
                 val threadId = backStackEntry.arguments?.getLong("threadId") ?: 0L
                 val address = backStackEntry.arguments?.getString("address").orEmpty()
@@ -760,85 +769,151 @@ private fun MainShell(
                         }
                     }
                 }
-                SmsThreadRoute(
-                    viewModel = smsThreadViewModel,
-                    onBack = { navController.popBackStack() },
-                )
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .background(MaterialTheme.colorScheme.background),
+                ) {
+                    SmsThreadRoute(
+                        viewModel = smsThreadViewModel,
+                        onBack = { navController.popBackStack() },
+                    )
+                }
             }
 
             composable(MainTab.BLOCKED_LOG.navRoute) {
-                val blockedLogViewModel: BlockedLogViewModel = viewModel(
-                    key = "blocked_log_vm_$shellGeneration",
-                    factory = BlockedLogViewModel.factory(
-                        blockedEventRepository = container.blockedEventRepository,
-                        eventProcessor = container.eventProcessor,
-                        smsProcessor = container.smsProcessor,
-                    ),
-                )
-                BlockedLogRoute(viewModel = blockedLogViewModel)
+                TopLevelTabScaffold(
+                    visibleTabs = visibleTabs,
+                    selectedTab = MainTab.BLOCKED_LOG,
+                    onSelectTab = onSelectTab,
+                ) {
+                    val blockedLogViewModel: BlockedLogViewModel = viewModel(
+                        key = "blocked_log_vm_$shellGeneration",
+                        factory = BlockedLogViewModel.factory(
+                            blockedEventRepository = container.blockedEventRepository,
+                            eventProcessor = container.eventProcessor,
+                            smsProcessor = container.smsProcessor,
+                        ),
+                    )
+                    BlockedLogRoute(viewModel = blockedLogViewModel)
+                }
             }
 
             composable(MainTab.SETTINGS.navRoute) {
-                SettingsRoute(
-                    viewModel = settingsViewModel,
-                    onOpenLocalAllowlist = {
-                        navController.navigate(LOCAL_ALLOWLIST_ROUTE) {
-                            launchSingleTop = true
-                        }
-                    },
-                    onOpenSmsFilterRules = {
-                        navController.navigate(SMS_FILTER_RULES_ROUTE) {
-                            launchSingleTop = true
-                        }
-                    },
-                    onOpenBlockedSmsSenders = {
-                        navController.navigate(BLOCKED_SMS_SENDERS_ROUTE) {
-                            launchSingleTop = true
-                        }
-                    },
-                    onOpenAppearance = {
-                        navController.navigate(APPEARANCE_ROUTE) {
-                            launchSingleTop = true
-                        }
-                    },
-                    updateCheckInProgress = updateCheckInProgress,
-                    updateCheckStatusMessage = updateCheckStatusMessage,
-                    onCheckForUpdates = onCheckForUpdates,
-                )
+                TopLevelTabScaffold(
+                    visibleTabs = visibleTabs,
+                    selectedTab = MainTab.SETTINGS,
+                    onSelectTab = onSelectTab,
+                ) {
+                    SettingsRoute(
+                        viewModel = settingsViewModel,
+                        onOpenLocalAllowlist = {
+                            navController.navigate(LOCAL_ALLOWLIST_ROUTE) {
+                                launchSingleTop = true
+                            }
+                        },
+                        onOpenSmsFilterRules = {
+                            navController.navigate(SMS_FILTER_RULES_ROUTE) {
+                                launchSingleTop = true
+                            }
+                        },
+                        onOpenBlockedSmsSenders = {
+                            navController.navigate(BLOCKED_SMS_SENDERS_ROUTE) {
+                                launchSingleTop = true
+                            }
+                        },
+                        onOpenAppearance = {
+                            navController.navigate(APPEARANCE_ROUTE) {
+                                launchSingleTop = true
+                            }
+                        },
+                        updateCheckInProgress = updateCheckInProgress,
+                        updateCheckStatusMessage = updateCheckStatusMessage,
+                        onCheckForUpdates = onCheckForUpdates,
+                    )
+                }
             }
 
-            composable(APPEARANCE_ROUTE) {
+            composable(
+                route = APPEARANCE_ROUTE,
+                enterTransition = { slideInHorizontally(animationSpec = tween(220)) { fullWidth -> fullWidth } },
+                exitTransition = { slideOutHorizontally(animationSpec = tween(220)) { fullWidth -> -fullWidth / 4 } },
+                popEnterTransition = { slideInHorizontally(animationSpec = tween(220)) { fullWidth -> -fullWidth / 4 } },
+                popExitTransition = { slideOutHorizontally(animationSpec = tween(220)) { fullWidth -> fullWidth } },
+            ) {
                 val appearanceViewModel: AppearanceSettingsViewModel = viewModel(
                     key = "appearance_vm_$shellGeneration",
                     factory = AppearanceSettingsViewModel.factory(
                         settingsRepository = container.settingsRepository,
                     ),
                 )
-                AppearanceSettingsRoute(
-                    viewModel = appearanceViewModel,
-                    onBack = { navController.popBackStack() },
-                )
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .background(MaterialTheme.colorScheme.background),
+                ) {
+                    AppearanceSettingsRoute(
+                        viewModel = appearanceViewModel,
+                        onBack = { navController.popBackStack() },
+                    )
+                }
             }
 
-            composable(LOCAL_ALLOWLIST_ROUTE) {
-                LocalAllowlistRoute(
-                    viewModel = settingsViewModel,
-                    onBack = { navController.popBackStack() },
-                )
+            composable(
+                route = LOCAL_ALLOWLIST_ROUTE,
+                enterTransition = { slideInHorizontally(animationSpec = tween(220)) { fullWidth -> fullWidth } },
+                exitTransition = { slideOutHorizontally(animationSpec = tween(220)) { fullWidth -> -fullWidth / 4 } },
+                popEnterTransition = { slideInHorizontally(animationSpec = tween(220)) { fullWidth -> -fullWidth / 4 } },
+                popExitTransition = { slideOutHorizontally(animationSpec = tween(220)) { fullWidth -> fullWidth } },
+            ) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .background(MaterialTheme.colorScheme.background),
+                ) {
+                    LocalAllowlistRoute(
+                        viewModel = settingsViewModel,
+                        onBack = { navController.popBackStack() },
+                    )
+                }
             }
 
-            composable(SMS_FILTER_RULES_ROUTE) {
-                SmsRulesRoute(
-                    viewModel = smsRulesViewModel,
-                    onBack = { navController.popBackStack() },
-                )
+            composable(
+                route = SMS_FILTER_RULES_ROUTE,
+                enterTransition = { slideInHorizontally(animationSpec = tween(220)) { fullWidth -> fullWidth } },
+                exitTransition = { slideOutHorizontally(animationSpec = tween(220)) { fullWidth -> -fullWidth / 4 } },
+                popEnterTransition = { slideInHorizontally(animationSpec = tween(220)) { fullWidth -> -fullWidth / 4 } },
+                popExitTransition = { slideOutHorizontally(animationSpec = tween(220)) { fullWidth -> fullWidth } },
+            ) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .background(MaterialTheme.colorScheme.background),
+                ) {
+                    SmsRulesRoute(
+                        viewModel = smsRulesViewModel,
+                        onBack = { navController.popBackStack() },
+                    )
+                }
             }
 
-            composable(BLOCKED_SMS_SENDERS_ROUTE) {
-                BlockedSmsSendersRoute(
-                    viewModel = smsRulesViewModel,
-                    onBack = { navController.popBackStack() },
-                )
+            composable(
+                route = BLOCKED_SMS_SENDERS_ROUTE,
+                enterTransition = { slideInHorizontally(animationSpec = tween(220)) { fullWidth -> fullWidth } },
+                exitTransition = { slideOutHorizontally(animationSpec = tween(220)) { fullWidth -> -fullWidth / 4 } },
+                popEnterTransition = { slideInHorizontally(animationSpec = tween(220)) { fullWidth -> -fullWidth / 4 } },
+                popExitTransition = { slideOutHorizontally(animationSpec = tween(220)) { fullWidth -> fullWidth } },
+            ) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .background(MaterialTheme.colorScheme.background),
+                ) {
+                    BlockedSmsSendersRoute(
+                        viewModel = smsRulesViewModel,
+                        onBack = { navController.popBackStack() },
+                    )
+                }
             }
         }
     }
@@ -946,3 +1021,54 @@ private fun MainShell(
     }
 }
 
+@Composable
+private fun TopLevelTabScaffold(
+    visibleTabs: List<MainTab>,
+    selectedTab: MainTab,
+    onSelectTab: (MainTab) -> Unit,
+    content: @Composable () -> Unit,
+) {
+    Scaffold(
+        modifier = Modifier.fillMaxSize(),
+        contentWindowInsets = ScaffoldDefaults.contentWindowInsets,
+        bottomBar = {
+            NavigationBar {
+                visibleTabs.forEach { tab ->
+                    NavigationBarItem(
+                        selected = (tab == selectedTab),
+                        onClick = { onSelectTab(tab) },
+                        icon = {
+                            when (tab) {
+                                MainTab.TELEGRAM -> Icon(
+                                    painter = painterResource(R.drawable.ic_channel_telegram),
+                                    contentDescription = tab.label,
+                                    modifier = Modifier.size(24.dp),
+                                )
+                                MainTab.SMS -> Icon(
+                                    painter = painterResource(R.drawable.ic_channel_sms),
+                                    contentDescription = tab.label,
+                                    modifier = Modifier.size(24.dp),
+                                )
+                                else -> Icon(
+                                    imageVector = tab.icon,
+                                    contentDescription = tab.label,
+                                )
+                            }
+                        },
+                        label = { Text(text = tab.label, maxLines = 1) },
+                        modifier = Modifier.testTag(tab.testTag),
+                    )
+                }
+            }
+        },
+    ) { innerPadding ->
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(innerPadding)
+                .consumeWindowInsets(innerPadding),
+        ) {
+            content()
+        }
+    }
+}
