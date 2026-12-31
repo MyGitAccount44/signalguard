@@ -461,7 +461,7 @@ class EndToEndScenarioTest {
     // -------------------------------------------------------------------------
 
     @Test
-    fun strangerGroupAutoLeaveWithOptionalInviterBlockToggleOffAndOnE2E() = runBlocking {
+    fun strangerGroupAutoLeaveWithOptionalInviterBlockToggleOffAndOnE2E() {
         val t0 = 1_700_000_000L
         val harness = createHarness(
             initialSettings = ShieldSettings(
@@ -502,7 +502,8 @@ class EndToEndScenarioTest {
         awaitCondition(message = "Timed out waiting for Case A stranger group leave") {
             harness.blockedEvents().size == 1 &&
                 harness.fakeRaw.queriesOfType<TdApi.DeleteChatHistory>().size +
-                harness.fakeRaw.queriesOfType<TdApi.DeleteChat>().size >= 1
+                harness.fakeRaw.queriesOfType<TdApi.DeleteChat>().size >= 1 &&
+                harness.settingsRepository.getSettings().lastProcessedMessageEpochSec >= t0 + 10L
         }
 
         val leaveCallsA = harness.fakeRaw.queriesOfType<TdApi.LeaveChat>()
@@ -520,8 +521,10 @@ class EndToEndScenarioTest {
         assertEquals(ActionTaken.LEFT_GROUP, eventA.actionTaken)
 
         // Case B: blockStrangerGroupInviter = true (toggle ON)
-        harness.settingsRepository.setBlockStrangerGroupInviter(true)
-        assertTrue(harness.settingsRepository.getSettings().blockStrangerGroupInviter)
+        runBlocking {
+            harness.settingsRepository.setBlockStrangerGroupInviter(true)
+            assertTrue(harness.settingsRepository.getSettings().blockStrangerGroupInviter)
+        }
 
         harness.pushGroupAdd(
             id = 302L,
@@ -533,7 +536,8 @@ class EndToEndScenarioTest {
 
         awaitCondition(message = "Timed out waiting for Case B stranger group leave + inviter block") {
             harness.blockedEvents().size == 2 &&
-                harness.fakeRaw.queriesOfType<TdApi.SetMessageSenderBlockList>().size == 1
+                harness.fakeRaw.queriesOfType<TdApi.SetMessageSenderBlockList>().size == 1 &&
+                harness.settingsRepository.getSettings().lastProcessedMessageEpochSec >= t0 + 20L
         }
 
         val leaveCallsB = harness.fakeRaw.queriesOfType<TdApi.LeaveChat>()
