@@ -65,6 +65,7 @@
 | M48: Multi-Photo Sending Across Telegram, SMS/MMS & Share Sheet (`SignalGuard v1.8.2`, `versionCode = 31`) | `milestone-48-multi-photo-send` | Completed | PASS (`614/614` tests, `0` lint errors) | `PR #333` |
 | M49: Lightbox Pinch-to-Zoom, Pan & Double-Tap Zoom (`SignalGuard v1.8.3`, `versionCode = 32`) | `milestone-49-lightbox-pinch-zoom` | Completed | PASS (`623/623` tests, `0` lint errors) | `PR #338` |
 | M54: Smooth `reverseLayout = true` Chat Scrolling, Camera Capture, Expanded Wallpapers & Auto-Scroll Inbox (`SignalGuard v1.11.0`, `versionCode = 39`) | `main` | Completed | PASS (`646/646` tests, `0` lint errors) | `PR #369`, `PR #370` |
+| M56: Crisp Slide Transitions, Steady Bottom Bar & Opaque Full-Screen Detail Routes (`SignalGuard v1.12.1`, `versionCode = 41`) | `milestone-56` | Completed | PASS (`654/654` tests, `0` lint errors) | `PR #380` |
 
 ## Ticket Board
 | ID | GH Issue / PR | Milestone | Tier | Role | Summary | Status |
@@ -231,6 +232,8 @@
 | `T-5402` | `#367` | M54 | `flash` | `qa_worker` | Milestone 54 QA verification, invariant audit, and `docs/TICKETS.md` update (`646/646` tests passed, `0` failures/errors/skipped; `assembleDebug` PASS; `lintDebug` `0` errors / `58` pre-existing warnings / `2` info; all invariants PASS) | DONE |
 | `T-5501` | `#373` / `PR #375` | M55 | `flash` | `dev_worker` | TDLib Sticker Packs + Tabbed Emoji/Sticker Picker + Send Sticker (`MessagingModels`, `TelegramClient`, `TdLibClientImpl`, `TdLibMappers`, `TelegramChatViewModel`, `TelegramStickerPickerPanel`, `TelegramChatScreen`, `MessagingComponents`) & `v1.12.0` (`versionCode = 40`) | DONE (Merged `0c4c145`, `PR #375`) |
 | `T-5502` | `#374` | M55 | `flash` | `qa_worker` | Full Verification, Lint & Invariant Audit (`653/653` tests passed, `0` failures/errors/skipped; `assembleDebug` PASS; `lintDebug` `0` errors / `58` pre-existing warnings / `2` info; all invariants PASS) | DONE |
+| `T-5601` | `#378` / `PR #380` | M56 | `flash` | `dev_worker` | Crisp slide transitions (`slideInHorizontally`/`slideOutHorizontally` 220ms) and opaque `MaterialTheme.colorScheme.background` wrappers on detail routes, steady `TopLevelTabScaffold` on top-level tabs (`ShieldApp.kt`, `ShieldAppTest.kt`) & `v1.12.1` (`versionCode = 41`) bump | DONE (Merged `b515c25`, `PR #380`) |
+| `T-5602` | `#379` | M56 | `flash` | `qa_worker` | Full QA Verification, Invariant Audit & `docs/TICKETS.md` Update (`654/654` tests passed, `0` failures/errors/skipped; `assembleDebug` PASS; `lintDebug` `0` errors / `58` pre-existing warnings / `2` info; all invariants PASS) | DONE |
 
 ## Bug Tracker (`BUG-*` synced with GitHub Issues)
 | Bug ID | GH Issue | Milestone | Found By | Summary | Status |
