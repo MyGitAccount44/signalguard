@@ -836,4 +836,68 @@ class TelegramChatViewModelTest {
             fakeClient.scheduledTextMessages,
         )
     }
+
+    @Test
+    fun sendVoiceNoteSendsMessageClearsReplyRefreshesAndTriggersScroll() = runTest {
+        val chatId = 613L
+        val replyTarget = TelegramChatMessage(
+            id = 9L,
+            chatId = chatId,
+            senderName = "Alice",
+            text = "Send me a voice note",
+            timestampEpochMs = 1_735_000_001_000L,
+            isOutgoing = false,
+        )
+        val fakeClient = FakeTelegramClient().apply {
+            messagesByChat[chatId] = mutableListOf(replyTarget)
+        }
+        val viewModel = TelegramChatViewModel(
+            telegramClient = fakeClient,
+            chatId = chatId,
+            title = "Alice",
+            kind = TelegramChatKind.PRIVATE,
+            peerUserId = 613L,
+        )
+        advanceUntilIdle()
+
+        val initialScrollNonce = viewModel.uiState.value.scrollToBottomNonce
+        viewModel.startReply(replyTarget)
+        assertEquals(replyTarget, viewModel.uiState.value.replyingTo)
+
+        val waveform = byteArrayOf(0x10, 0x20, 0x30)
+        viewModel.sendVoiceNote(
+            filePath = "/cache/voice/test.ogg",
+            durationSec = 6,
+            waveform = waveform,
+        )
+        advanceUntilIdle()
+
+        assertNull(viewModel.uiState.value.replyingTo)
+        assertFalse(viewModel.uiState.value.isSending)
+        assertNull(viewModel.uiState.value.errorMessage)
+        assertEquals(initialScrollNonce + 1, viewModel.uiState.value.scrollToBottomNonce)
+        assertEquals(
+            listOf(
+                FakeTelegramClient.SentVoiceNoteRecord(
+                    chatId = chatId,
+                    filePath = "/cache/voice/test.ogg",
+                    durationSec = 6,
+                    waveform = waveform,
+                    replyToMessageId = 9L,
+                ),
+            ),
+            fakeClient.sentVoiceNotes,
+        )
+        assertEquals(2, viewModel.uiState.value.messages.size)
+        assertEquals(6, viewModel.uiState.value.messages.last().media?.durationSec)
+
+        fakeClient.failNextSendVoiceNote = IllegalStateException("Upload failed")
+        viewModel.sendVoiceNote(
+            filePath = "/cache/voice/fail.ogg",
+            durationSec = 3,
+        )
+        advanceUntilIdle()
+        assertEquals("Upload failed", viewModel.uiState.value.errorMessage)
+        assertFalse(viewModel.uiState.value.isSending)
+    }
 }

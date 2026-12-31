@@ -243,13 +243,14 @@ class TelegramChatScreenTest {
             }
         }
 
-        composeRule.onNodeWithTag("btn_tg_send").assertIsNotEnabled()
+        composeRule.onNodeWithTag("btn_voice_record").assertIsDisplayed()
+        assertEquals(0, composeRule.onAllNodesWithTag("btn_tg_send").fetchSemanticsNodes().size)
         composeRule.onNodeWithTag("input_tg_message").performTextInput("Yes, on my way!")
         composeRule.onNodeWithTag("btn_tg_send").assertIsEnabled().performClick()
 
         assertEquals(listOf(701L to "Yes, on my way!"), fakeClient.sentMessages)
         composeRule.onNodeWithText("Yes, on my way!").assertIsDisplayed()
-        composeRule.onNodeWithTag("btn_tg_send").assertIsNotEnabled()
+        composeRule.onNodeWithTag("btn_voice_record").assertIsDisplayed()
     }
 
     @Test
@@ -453,7 +454,10 @@ class TelegramChatScreenTest {
         }
 
         composeRule.onNodeWithTag("media_card_21", useUnmergedTree = true).assertIsDisplayed()
-        composeRule.onNodeWithText("Voice note • 0:12").assertIsDisplayed()
+        composeRule.onNodeWithTag("btn_voice_play_21", useUnmergedTree = true).assertIsDisplayed()
+        composeRule.onNodeWithTag("slider_voice_21", useUnmergedTree = true).assertIsDisplayed()
+        composeRule.onNodeWithTag("text_voice_duration_21", useUnmergedTree = true).assertIsDisplayed()
+        composeRule.onNodeWithText("0:00 / 0:12", useUnmergedTree = true).assertIsDisplayed()
         composeRule.onNodeWithTag("media_card_22", useUnmergedTree = true).assertIsDisplayed()
         composeRule.onNodeWithText("report.pdf", useUnmergedTree = true).assertIsDisplayed()
         composeRule.onNodeWithText("PDF", useUnmergedTree = true).assertIsDisplayed()
@@ -616,7 +620,7 @@ class TelegramChatScreenTest {
                 }
             }
 
-            composeRule.onNodeWithTag("btn_tg_send").assertIsNotEnabled()
+            composeRule.onNodeWithTag("btn_voice_record").assertIsDisplayed()
             composeRule.runOnUiThread {
                 viewModel.attachPhoto(tempFile.absolutePath)
             }
@@ -7688,5 +7692,95 @@ class TelegramChatScreenTest {
         assertEquals("", viewModel.uiState.value.draft)
         assertEquals(1, fakeClient.scheduledTextMessages.size)
         assertEquals("Scheduled check-in", fakeClient.scheduledTextMessages.single().text)
+    }
+
+    @Test
+    fun voiceRecordingBarRendersTimerCancelSendAndVoiceMessageBubbleRendersPlayerControls() {
+        var isRecording by mutableStateOf(false)
+        var startClicks = 0
+        var cancelClicks = 0
+        var sendClicks = 0
+
+        val uiState = TelegramChatUiState(
+            chatId = 960L,
+            title = "Alice",
+            kind = TelegramChatKind.PRIVATE,
+            peerUserId = 960L,
+            messages = listOf(
+                TelegramChatMessage(
+                    id = 301L,
+                    chatId = 960L,
+                    senderName = "Alice",
+                    senderUserId = 960L,
+                    text = "[Voice note]",
+                    timestampEpochMs = 1_735_000_100_000L,
+                    isOutgoing = false,
+                    isMediaPlaceholder = true,
+                    media = TelegramMediaInfo(
+                        kind = TelegramMediaKind.VOICE_NOTE,
+                        fileId = 7001,
+                        localPath = "/tmp/voice_301.ogg",
+                        durationSec = 18,
+                        waveformBars = listOf(0.2f, 0.6f, 0.9f, 0.4f),
+                    ),
+                ),
+            ),
+        )
+
+        composeRule.setContent {
+            TgSpamShieldTheme {
+                TelegramChatContent(
+                    uiState = uiState,
+                    onBack = {},
+                    onOpenInTelegram = {},
+                    onDraftChange = {},
+                    onSend = {},
+                    onDismissError = {},
+                    isRecordingVoice = isRecording,
+                    voiceRecordingElapsedSec = 5,
+                    voiceRecordingAmplitudes = listOf(0.3f, 0.7f, 0.5f),
+                    onStartVoiceRecord = {
+                        startClicks++
+                        isRecording = true
+                    },
+                    onCancelVoiceRecord = {
+                        cancelClicks++
+                        isRecording = false
+                    },
+                    onSendVoiceRecord = {
+                        sendClicks++
+                        isRecording = false
+                    },
+                )
+            }
+        }
+        composeRule.waitForIdle()
+
+        // Voice message bubble renders inline player controls
+        composeRule.onNodeWithTag("btn_voice_play_301", useUnmergedTree = true).assertIsDisplayed()
+        composeRule.onNodeWithTag("slider_voice_301", useUnmergedTree = true).assertIsDisplayed()
+        composeRule.onNodeWithTag("text_voice_duration_301", useUnmergedTree = true).assertIsDisplayed()
+        composeRule.onNodeWithText("0:00 / 0:18", useUnmergedTree = true).assertIsDisplayed()
+
+        // Mic button shown when draft is empty -> clicking starts recording bar
+        composeRule.onNodeWithTag("btn_voice_record").assertIsDisplayed().performClick()
+        composeRule.waitForIdle()
+        assertEquals(1, startClicks)
+
+        composeRule.onNodeWithTag("voice_recording_bar").assertIsDisplayed()
+        composeRule.onNodeWithTag("text_voice_rec_timer", useUnmergedTree = true).assertIsDisplayed()
+        composeRule.onNodeWithText("0:05", useUnmergedTree = true).assertIsDisplayed()
+        composeRule.onNodeWithTag("btn_voice_cancel", useUnmergedTree = true).assertIsDisplayed().performClick()
+        composeRule.waitForIdle()
+        assertEquals(1, cancelClicks)
+        assertEquals(0, composeRule.onAllNodesWithTag("voice_recording_bar").fetchSemanticsNodes().size)
+
+        // Start again and tap Send
+        composeRule.onNodeWithTag("btn_voice_record").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("btn_voice_send", useUnmergedTree = true).assertIsDisplayed().performClick()
+        composeRule.waitForIdle()
+        assertEquals(1, sendClicks)
+        assertEquals(0, composeRule.onAllNodesWithTag("voice_recording_bar").fetchSemanticsNodes().size)
     }
 }

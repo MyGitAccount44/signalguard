@@ -1882,6 +1882,59 @@ class TelegramChatViewModel(
         }
     }
 
+    fun sendVoiceNote(
+        filePath: String,
+        durationSec: Int,
+        waveform: ByteArray = ByteArray(0),
+    ) {
+        val cleanPath = filePath.trim()
+        if (cleanPath.isEmpty()) return
+        val current = _uiState.value
+        if (current.kind == TelegramChatKind.CHANNEL || current.isSending) {
+            return
+        }
+        val replyToId = current.replyingTo?.id
+        _uiState.update { it.copy(isSending = true, errorMessage = null) }
+        viewModelScope.launch {
+            try {
+                val result = telegramClient.sendVoiceNoteMessage(
+                    chatId = chatId,
+                    filePath = cleanPath,
+                    durationSec = durationSec.coerceAtLeast(1),
+                    waveform = waveform,
+                    replyToMessageId = replyToId,
+                )
+                if (result.isSuccess) {
+                    _uiState.update {
+                        it.copy(
+                            replyingTo = null,
+                            isSending = false,
+                            errorMessage = null,
+                            scrollToBottomNonce = it.scrollToBottomNonce + 1,
+                        )
+                    }
+                    refresh()
+                } else {
+                    _uiState.update {
+                        it.copy(
+                            isSending = false,
+                            errorMessage = result.exceptionOrNull()?.message ?: "Failed to send voice note.",
+                        )
+                    }
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                _uiState.update {
+                    it.copy(
+                        isSending = false,
+                        errorMessage = e.message ?: "Failed to send voice note.",
+                    )
+                }
+            }
+        }
+    }
+
     fun onInlineButtonClick(
         messageId: Long,
         rowIndex: Int,
