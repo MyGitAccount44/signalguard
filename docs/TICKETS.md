@@ -229,6 +229,8 @@
 | `T-5401` | `#366` / `PR #370` | M54 | `flash` | `dev_worker` | Smooth `reverseLayout = true` chat scrolling (Telegram + SMS), Take Photo capture, 5 new wallpapers + Custom Photo wallpaper, `v1.11.0` (`versionCode = 39`) | DONE (Merged `c871bdf`, `PR #370`) |
 | `T-5401b` | `#368` / `PR #369` | M54 | `flash` | `dev_worker` | Auto-scroll Unified/Telegram/SMS inbox lists to top on `Lifecycle.Event.ON_START` + UI tests (`InboxAutoScrollTest`) | DONE (Merged `cdac877`, `PR #369`) |
 | `T-5402` | `#367` | M54 | `flash` | `qa_worker` | Milestone 54 QA verification, invariant audit, and `docs/TICKETS.md` update (`646/646` tests passed, `0` failures/errors/skipped; `assembleDebug` PASS; `lintDebug` `0` errors / `58` pre-existing warnings / `2` info; all invariants PASS) | DONE |
+| `T-5501` | `#373` / `PR #375` | M55 | `flash` | `dev_worker` | TDLib Sticker Packs + Tabbed Emoji/Sticker Picker + Send Sticker (`MessagingModels`, `TelegramClient`, `TdLibClientImpl`, `TdLibMappers`, `TelegramChatViewModel`, `TelegramStickerPickerPanel`, `TelegramChatScreen`, `MessagingComponents`) & `v1.12.0` (`versionCode = 40`) | DONE (Merged `0c4c145`, `PR #375`) |
+| `T-5502` | `#374` | M55 | `flash` | `qa_worker` | Full Verification, Lint & Invariant Audit (`653/653` tests passed, `0` failures/errors/skipped; `assembleDebug` PASS; `lintDebug` `0` errors / `58` pre-existing warnings / `2` info; all invariants PASS) | DONE |
 
 ## Bug Tracker (`BUG-*` synced with GitHub Issues)
 | Bug ID | GH Issue | Milestone | Found By | Summary | Status |
