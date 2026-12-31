@@ -1,11 +1,13 @@
 package com.tgspamshield.ui.telegram
 
+import android.content.ActivityNotFoundException
 import android.content.Intent
 import android.net.Uri
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.core.content.FileProvider
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -142,6 +144,7 @@ import com.tgspamshield.domain.messaging.resolveTelegramDeliveryStatus
 import com.tgspamshield.domain.model.TelegramInlineResult
 import com.tgspamshield.domain.model.TelegramMentionSuggestion
 import com.tgspamshield.ui.common.AttachFileIcon
+import com.tgspamshield.ui.common.CameraAltIcon
 import com.tgspamshield.ui.common.ChatBubbleBox
 import com.tgspamshield.ui.common.ChatDateDivider
 import com.tgspamshield.ui.common.ChatWallpaperBackground
@@ -183,6 +186,7 @@ fun TelegramChatRoute(
     modifier: Modifier = Modifier,
     onOpenChat: ((TelegramChatSummary) -> Unit)? = null,
     onPickPhotoOverride: (() -> Unit)? = null,
+    onTakePhotoOverride: (() -> Unit)? = null,
     onPickDocumentOverride: (((Uri?) -> Unit) -> Unit)? = null,
     onOpenUrlOverride: ((String) -> Unit)? = null,
 ) {
@@ -191,6 +195,19 @@ fun TelegramChatRoute(
     val clipboardManager = LocalClipboardManager.current
     val uriHandler = LocalUriHandler.current
     val scope = rememberCoroutineScope()
+    val snackbarHostState = remember { SnackbarHostState() }
+    var pendingCameraFile by remember { mutableStateOf<File?>(null) }
+    val cameraLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.TakePicture(),
+    ) { success ->
+        val file = pendingCameraFile
+        pendingCameraFile = null
+        if (success && file != null && file.exists() && file.length() > 0L) {
+            viewModel.sendPhotoMessages(listOf(file.absolutePath))
+        } else {
+            file?.delete()
+        }
+    }
     val photoPickerLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.PickMultipleVisualMedia(maxItems = 10),
     ) { uris ->
@@ -278,6 +295,35 @@ fun TelegramChatRoute(
                 )
             }
         },
+        onTakePhoto = {
+            if (onTakePhotoOverride != null) {
+                onTakePhotoOverride()
+            } else {
+                try {
+                    val cameraDir = File(context.cacheDir, "camera").apply { mkdirs() }
+                    val photoFile = File(cameraDir, "photo_${System.currentTimeMillis()}.jpg")
+                    val uri = FileProvider.getUriForFile(
+                        context,
+                        "${context.packageName}.fileprovider",
+                        photoFile,
+                    )
+                    pendingCameraFile = photoFile
+                    cameraLauncher.launch(uri)
+                } catch (_: ActivityNotFoundException) {
+                    pendingCameraFile?.delete()
+                    pendingCameraFile = null
+                    scope.launch {
+                        snackbarHostState.showSnackbar("No camera app available on this device.")
+                    }
+                } catch (_: SecurityException) {
+                    pendingCameraFile?.delete()
+                    pendingCameraFile = null
+                    scope.launch {
+                        snackbarHostState.showSnackbar("Camera access was denied.")
+                    }
+                }
+            }
+        },
         onPickDocument = {
             if (onPickDocumentOverride != null) {
                 onPickDocumentOverride(handlePickedDocumentUri)
@@ -318,6 +364,7 @@ fun TelegramChatRoute(
         onDismissCallbackAlert = viewModel::dismissCallbackAlert,
         onReplyKeyboardButtonClick = viewModel::onReplyKeyboardButtonClick,
         onToggleReplyKeyboard = viewModel::toggleReplyKeyboard,
+        snackbarHostState = snackbarHostState,
         modifier = modifier,
     )
 }
@@ -344,6 +391,7 @@ fun TelegramChatContent(
     onCancelReply: () -> Unit = {},
     onToggleReaction: (TelegramChatMessage, String) -> Unit = { _, _ -> },
     onPickPhoto: () -> Unit = {},
+    onTakePhoto: () -> Unit = {},
     onPickDocument: () -> Unit = {},
     onClearPendingPhoto: () -> Unit = {},
     onDoubleTapMessage: (TelegramChatMessage) -> Unit = {},
@@ -370,19 +418,19 @@ fun TelegramChatContent(
     onDismissCallbackAlert: () -> Unit = {},
     onReplyKeyboardButtonClick: (String) -> Unit = {},
     onToggleReplyKeyboard: () -> Unit = {},
+    snackbarHostState: SnackbarHostState = remember { SnackbarHostState() },
     modifier: Modifier = Modifier,
 ) {
     val listState = rememberLazyListState()
-    val snackbarHostState = remember { SnackbarHostState() }
     val clipboardManager = LocalClipboardManager.current
     val context = LocalContext.current
     val appearance = LocalChatAppearance.current
     val coroutineScope = rememberCoroutineScope()
+    val reversedMessages = remember(uiState.messages) { uiState.messages.asReversed() }
     val showScrollToBottom by remember(listState) {
         derivedStateOf {
             listState.layoutInfo.totalItemsCount > 0 &&
-                (listState.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: 0) <
-                listState.layoutInfo.totalItemsCount - 2
+                listState.firstVisibleItemIndex > 2
         }
     }
     val effectiveOnMentionClick: (String) -> Unit = onMentionClick ?: { mention ->
@@ -437,8 +485,6 @@ fun TelegramChatContent(
         }
     }
 
-    var hasInitialScrolled by remember { mutableStateOf(false) }
-    var previousFirstMessageId by remember { mutableStateOf<Long?>(null) }
     var previousLastMessageId by remember { mutableStateOf<Long?>(null) }
     var previousLastTimestampMs by remember { mutableStateOf<Long?>(null) }
     var previousMessageCount by remember { mutableStateOf(0) }
@@ -485,68 +531,35 @@ fun TelegramChatContent(
     LaunchedEffect(uiState.messages) {
         val messages = uiState.messages
         if (messages.isEmpty()) {
-            previousFirstMessageId = null
             previousLastMessageId = null
             previousLastTimestampMs = null
             previousMessageCount = 0
             return@LaunchedEffect
         }
-        val firstId = messages.first().id
         val lastMessage = messages.last()
         val lastId = lastMessage.id
         val count = messages.size
-        val headerOffset = if (currentUiState.isLoadingOlder) 1 else 0
-        val lastItemIndex = (headerOffset + messages.lastIndex).coerceAtLeast(0)
-        if (!hasInitialScrolled) {
-            listState.scrollToItem(lastItemIndex)
-            hasInitialScrolled = true
-        } else {
-            val prevFirstId = previousFirstMessageId
-            val prevLastId = previousLastMessageId
-            val prevLastTimestampMs = previousLastTimestampMs
-            val isNewMessageAppended = prevLastId != null &&
-                lastId != prevLastId &&
-                count >= previousMessageCount &&
-                (prevLastTimestampMs == null || lastMessage.timestampEpochMs >= prevLastTimestampMs)
-            if (prevFirstId != null && firstId != prevFirstId && count > previousMessageCount) {
-                val anchorIndex = messages.indexOfFirst { it.id == prevFirstId }
-                if (anchorIndex > 0) {
-                    val targetIndex = (listState.firstVisibleItemIndex + anchorIndex)
-                        .coerceIn(0, lastItemIndex)
-                    listState.scrollToItem(targetIndex, listState.firstVisibleItemScrollOffset)
-                }
-            } else if (isNewMessageAppended) {
-                val layoutInfo = listState.layoutInfo
-                val totalItems = layoutInfo.totalItemsCount
-                val lastVisibleItemIndex = layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: -1
-                val isNearBottom = totalItems == 0 || lastVisibleItemIndex >= totalItems - 3
-                if (isNearBottom) {
-                    listState.animateScrollToItem(lastItemIndex)
-                }
+        val prevLastId = previousLastMessageId
+        val prevLastTimestampMs = previousLastTimestampMs
+        val isNewMessageAppended = prevLastId != null &&
+            lastId != prevLastId &&
+            count >= previousMessageCount &&
+            (prevLastTimestampMs == null || lastMessage.timestampEpochMs >= prevLastTimestampMs)
+        if (isNewMessageAppended) {
+            val totalItems = listState.layoutInfo.totalItemsCount
+            val isNearBottom = totalItems == 0 || listState.firstVisibleItemIndex <= 2
+            if (isNearBottom) {
+                listState.animateScrollToItem(0)
             }
         }
-        previousFirstMessageId = firstId
         previousLastMessageId = lastId
         previousLastTimestampMs = lastMessage.timestampEpochMs
         previousMessageCount = count
     }
 
     LaunchedEffect(uiState.scrollToBottomNonce) {
-        if (uiState.scrollToBottomNonce > 0) {
-            val messages = currentUiState.messages
-            if (messages.isNotEmpty()) {
-                val headerOffset = if (currentUiState.isLoadingOlder) 1 else 0
-                val targetIndex = (headerOffset + messages.lastIndex).coerceAtLeast(0)
-                listState.animateScrollToItem(targetIndex)
-                val updatedMessages = currentUiState.messages
-                if (updatedMessages.isNotEmpty()) {
-                    val updatedHeaderOffset = if (currentUiState.isLoadingOlder) 1 else 0
-                    val updatedTargetIndex = (updatedHeaderOffset + updatedMessages.lastIndex).coerceAtLeast(0)
-                    if (updatedTargetIndex > targetIndex) {
-                        listState.animateScrollToItem(updatedTargetIndex)
-                    }
-                }
-            }
+        if (uiState.scrollToBottomNonce > 0 && currentUiState.messages.isNotEmpty()) {
+            listState.animateScrollToItem(0)
         }
     }
 
@@ -562,7 +575,6 @@ fun TelegramChatContent(
         val targetIndex = computeTelegramMessageLazyIndex(
             messages = state.messages,
             targetMessageId = targetId,
-            isLoadingOlder = state.isLoadingOlder,
         )
         if (targetIndex != null) {
             pendingJumpMessageId = null
@@ -590,7 +602,6 @@ fun TelegramChatContent(
         val targetIndex = computeTelegramMessageLazyIndex(
             messages = uiState.messages,
             targetMessageId = targetId,
-            isLoadingOlder = uiState.isLoadingOlder,
         )
         if (targetIndex != null) {
             pendingJumpMessageId = null
@@ -639,19 +650,23 @@ fun TelegramChatContent(
         }
     }
 
-    LaunchedEffect(listState, hasInitialScrolled) {
-        if (!hasInitialScrolled) return@LaunchedEffect
-        snapshotFlow { listState.firstVisibleItemIndex }
-            .collect { firstVisibleIndex ->
-                val state = currentUiState
-                if (firstVisibleIndex <= 3 &&
-                    state.messages.isNotEmpty() &&
-                    state.hasMoreOlderMessages &&
-                    !state.isLoadingOlder
-                ) {
-                    currentOnLoadOlderMessages()
-                }
+    LaunchedEffect(listState) {
+        snapshotFlow {
+            val layoutInfo = listState.layoutInfo
+            val totalItemsCount = layoutInfo.totalItemsCount
+            val lastVisibleItemIndex = layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: -1
+            totalItemsCount to lastVisibleItemIndex
+        }.collect { (totalItemsCount, lastVisibleItemIndex) ->
+            val state = currentUiState
+            if (totalItemsCount > 0 &&
+                lastVisibleItemIndex >= totalItemsCount - 6 &&
+                state.messages.isNotEmpty() &&
+                state.hasMoreOlderMessages &&
+                !state.isLoadingOlder
+            ) {
+                currentOnLoadOlderMessages()
             }
+        }
     }
 
     LaunchedEffect(uiState.statusMessage) {
@@ -856,14 +871,10 @@ fun TelegramChatContent(
             val prevHeight = previousBottomOverlayHeightPx
             previousBottomOverlayHeightPx = bottomOverlayHeightPx
             if (bottomOverlayHeightPx > prevHeight && currentUiState.messages.isNotEmpty()) {
-                val layoutInfo = listState.layoutInfo
-                val totalItems = layoutInfo.totalItemsCount
-                val lastVisibleItemIndex = layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: -1
-                val isNearBottom = totalItems == 0 || lastVisibleItemIndex >= totalItems - 2
+                val totalItems = listState.layoutInfo.totalItemsCount
+                val isNearBottom = totalItems == 0 || listState.firstVisibleItemIndex <= 2
                 if (isNearBottom) {
-                    val headerOffset = if (currentUiState.isLoadingOlder) 1 else 0
-                    val lastItemIndex = (headerOffset + currentUiState.messages.lastIndex).coerceAtLeast(0)
-                    listState.scrollToItem(lastItemIndex)
+                    listState.scrollToItem(0)
                 }
             }
         }
@@ -895,6 +906,7 @@ fun TelegramChatContent(
                     val zoneId = ZoneId.systemDefault()
                     LazyColumn(
                         state = listState,
+                        reverseLayout = true,
                         modifier = Modifier
                             .fillMaxSize()
                             .testTag("tg_chat_message_list"),
@@ -904,55 +916,39 @@ fun TelegramChatContent(
                             top = topListPadding,
                             bottom = bottomOverlayHeightDp + 8.dp,
                         ),
-                        verticalArrangement = Arrangement.spacedBy(0.dp),
+                        verticalArrangement = Arrangement.spacedBy(0.dp, Alignment.Bottom),
                     ) {
-                            if (uiState.isLoadingOlder) {
-                                item(key = "loading_older_indicator") {
-                                    Box(
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .padding(vertical = 8.dp),
-                                        contentAlignment = Alignment.Center,
-                                    ) {
-                                        CircularProgressIndicator(
-                                            modifier = Modifier
-                                                .size(20.dp)
-                                                .testTag("loading_older_indicator"),
-                                            strokeWidth = 2.dp,
-                                        )
-                                    }
-                                }
-                            }
                             itemsIndexed(
-                                items = uiState.messages,
-                                key = { index, message -> "${message.id}_$index" },
+                                items = reversedMessages,
+                                key = { _, message -> message.id },
+                                contentType = { _, message -> message.media?.kind?.name ?: "TEXT" },
                             ) { index, message ->
                                 val currentDate = if (message.timestampEpochMs > 0L) {
                                     Instant.ofEpochMilli(message.timestampEpochMs).atZone(zoneId).toLocalDate()
                                 } else {
                                     null
                                 }
-                                val previousMessage = if (index > 0) uiState.messages[index - 1] else null
-                                val previousDate = if (previousMessage != null && previousMessage.timestampEpochMs > 0L) {
-                                    Instant.ofEpochMilli(previousMessage.timestampEpochMs).atZone(zoneId).toLocalDate()
+                                val prevOlder = reversedMessages.getOrNull(index + 1)
+                                val prevOlderDate = if (prevOlder != null && prevOlder.timestampEpochMs > 0L) {
+                                    Instant.ofEpochMilli(prevOlder.timestampEpochMs).atZone(zoneId).toLocalDate()
                                 } else {
                                     null
                                 }
-                                val showDateDivider = currentDate != null && (index == 0 || currentDate != previousDate)
+                                val showDateDivider = currentDate != null && (prevOlder == null || currentDate != prevOlderDate)
                                 val isGroupedWithPrevious = !showDateDivider &&
-                                    previousMessage != null &&
-                                    isSameTelegramSender(previousMessage, message)
+                                    prevOlder != null &&
+                                    isSameTelegramSender(prevOlder, message)
 
-                                val nextMessage = if (index < uiState.messages.lastIndex) uiState.messages[index + 1] else null
-                                val nextDate = if (nextMessage != null && nextMessage.timestampEpochMs > 0L) {
-                                    Instant.ofEpochMilli(nextMessage.timestampEpochMs).atZone(zoneId).toLocalDate()
+                                val nextNewer = reversedMessages.getOrNull(index - 1)
+                                val nextNewerDate = if (nextNewer != null && nextNewer.timestampEpochMs > 0L) {
+                                    Instant.ofEpochMilli(nextNewer.timestampEpochMs).atZone(zoneId).toLocalDate()
                                 } else {
                                     null
                                 }
-                                val nextStartsDateDivider = nextDate != null && nextDate != currentDate
+                                val nextStartsDateDivider = nextNewerDate != null && nextNewerDate != currentDate
                                 val isGroupedWithNext = !nextStartsDateDivider &&
-                                    nextMessage != null &&
-                                    isSameTelegramSender(message, nextMessage)
+                                    nextNewer != null &&
+                                    isSameTelegramSender(message, nextNewer)
 
                                 Column(modifier = Modifier.fillMaxWidth()) {
                                     if (showDateDivider) {
@@ -1029,6 +1025,26 @@ fun TelegramChatContent(
                                     )
                                 }
                             }
+                            if (uiState.isLoadingOlder) {
+                                item(
+                                    key = "loading_older_indicator",
+                                    contentType = "LOADING_OLDER",
+                                ) {
+                                    Box(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .padding(vertical = 8.dp),
+                                        contentAlignment = Alignment.Center,
+                                    ) {
+                                        CircularProgressIndicator(
+                                            modifier = Modifier
+                                                .size(20.dp)
+                                                .testTag("loading_older_indicator"),
+                                            strokeWidth = 2.dp,
+                                        )
+                                    }
+                                }
+                            }
                         }
                     }
                 }
@@ -1044,9 +1060,7 @@ fun TelegramChatContent(
                     Surface(
                         onClick = {
                             coroutineScope.launch {
-                                listState.animateScrollToItem(
-                                    (listState.layoutInfo.totalItemsCount - 1).coerceAtLeast(0),
-                                )
+                                listState.animateScrollToItem(0)
                             }
                         },
                         shape = CircleShape,
@@ -1540,6 +1554,20 @@ fun TelegramChatContent(
                                             onDismissRequest = { showAttachMenu = false },
                                             modifier = Modifier.testTag("attach_menu"),
                                         ) {
+                                            DropdownMenuItem(
+                                                text = { Text("Take Photo") },
+                                                leadingIcon = {
+                                                    Icon(
+                                                        imageVector = CameraAltIcon,
+                                                        contentDescription = null,
+                                                    )
+                                                },
+                                                onClick = {
+                                                    showAttachMenu = false
+                                                    onTakePhoto()
+                                                },
+                                                modifier = Modifier.testTag("attach_option_camera"),
+                                            )
                                             DropdownMenuItem(
                                                 text = { Text("Photo / Video") },
                                                 leadingIcon = {
@@ -3720,12 +3748,10 @@ private fun isSameTelegramSender(
 internal fun computeTelegramMessageLazyIndex(
     messages: List<TelegramChatMessage>,
     targetMessageId: Long,
-    isLoadingOlder: Boolean,
 ): Int? {
     val msgIndex = messages.indexOfFirst { it.id == targetMessageId }
     if (msgIndex < 0) return null
-    val headerCount = if (isLoadingOlder) 1 else 0
-    return headerCount + msgIndex
+    return messages.lastIndex - msgIndex
 }
 
 @Composable

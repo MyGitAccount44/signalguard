@@ -26,6 +26,7 @@ data class ShieldSettings(
     val messageTextSizeSp: Int = DEFAULT_MESSAGE_TEXT_SIZE_SP,
     val messageCornerRadiusDp: Int = DEFAULT_MESSAGE_CORNER_DP,
     val chatBackgroundPattern: ChatBackgroundPattern = ChatBackgroundPattern.NONE,
+    val customWallpaperPath: String = "",
     val gradientBubblesEnabled: Boolean = false,
     val autoCheckUpdatesEnabled: Boolean = true,
     val includeBetaUpdates: Boolean = false,

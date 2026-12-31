@@ -1,13 +1,19 @@
 package com.tgspamshield.ui.settings
 
+import android.content.Context
+import android.net.Uri
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.PickVisualMediaRequest
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -36,6 +42,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedCard
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Slider
@@ -47,6 +54,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -75,9 +83,11 @@ import com.tgspamshield.domain.model.clampMessageCornerRadiusDp
 import com.tgspamshield.domain.model.clampMessageTextSizeSp
 import com.tgspamshield.domain.repository.SettingsRepository
 import com.tgspamshield.ui.common.ChatWallpaperBackground
+import com.tgspamshield.ui.common.GalleryPhotoIcon
 import com.tgspamshield.ui.common.MessageDeliveryStatusIcon
 import com.tgspamshield.ui.common.formatChatTime
 import com.tgspamshield.ui.common.modernBubbleShape
+import com.tgspamshield.ui.telegram.LocalBitmapCache
 import com.tgspamshield.ui.theme.ChatAppearanceConfig
 import com.tgspamshield.ui.theme.ChatBubbleColors
 import com.tgspamshield.ui.theme.LocalChatAppearance
@@ -85,11 +95,15 @@ import com.tgspamshield.ui.theme.bubbleColorsFor
 import com.tgspamshield.ui.theme.effectiveIncomingGradient
 import com.tgspamshield.ui.theme.effectiveOutgoingGradient
 import com.tgspamshield.ui.theme.isDarkThemeFor
+import java.io.File
 import java.time.LocalDate
 import java.time.ZoneId
 import kotlin.math.roundToInt
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 internal val CarouselThemeOrder: List<AppColorTheme> = listOf(
     AppColorTheme.MIDNIGHT_CYBER,
@@ -140,6 +154,13 @@ class AppearanceSettingsViewModel(
         }
     }
 
+    fun setCustomWallpaper(path: String) {
+        viewModelScope.launch {
+            settingsRepository.setCustomWallpaperPath(path)
+            settingsRepository.setChatBackgroundPattern(ChatBackgroundPattern.CUSTOM_PHOTO)
+        }
+    }
+
     fun setGradientBubblesEnabled(enabled: Boolean) {
         viewModelScope.launch {
             settingsRepository.setGradientBubblesEnabled(enabled)
@@ -168,8 +189,25 @@ fun AppearanceSettingsRoute(
     viewModel: AppearanceSettingsViewModel,
     onBack: () -> Unit,
     modifier: Modifier = Modifier,
+    onPickCustomWallpaperOverride: (((Uri?) -> Unit) -> Unit)? = null,
 ) {
     val settings by viewModel.settings.collectAsStateWithLifecycle()
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    val handlePickedWallpaperUri: (Uri?) -> Unit = { uri ->
+        if (uri != null) {
+            scope.launch {
+                val savedPath = copyWallpaperUriToFiles(context, uri)
+                if (savedPath != null) {
+                    viewModel.setCustomWallpaper(savedPath)
+                }
+            }
+        }
+    }
+    val customWallpaperLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.PickVisualMedia(),
+        onResult = handlePickedWallpaperUri,
+    )
 
     AppearanceSettingsScreen(
         settings = settings,
@@ -180,11 +218,47 @@ fun AppearanceSettingsRoute(
         onChatBackgroundPatternChange = viewModel::setChatBackgroundPattern,
         onMessageCornerRadiusChange = viewModel::setMessageCornerRadiusDp,
         onGradientBubblesEnabledChange = viewModel::setGradientBubblesEnabled,
+        onPickCustomWallpaper = {
+            if (onPickCustomWallpaperOverride != null) {
+                onPickCustomWallpaperOverride(handlePickedWallpaperUri)
+            } else {
+                customWallpaperLauncher.launch(
+                    PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly),
+                )
+            }
+        },
         modifier = modifier,
     )
 }
 
-@OptIn(ExperimentalMaterial3Api::class)
+internal suspend fun copyWallpaperUriToFiles(
+    context: Context,
+    uri: Uri,
+): String? = withContext(Dispatchers.IO) {
+    try {
+        val dir = File(context.filesDir, "wallpapers").apply { mkdirs() }
+        if (!dir.isDirectory) return@withContext null
+        val target = File(dir, "custom_wallpaper.jpg")
+        val inputStream = context.contentResolver.openInputStream(uri) ?: return@withContext null
+        inputStream.use { input ->
+            target.outputStream().use { output ->
+                input.copyTo(output)
+            }
+        }
+        if (target.exists() && target.length() > 0L) {
+            LocalBitmapCache.evictPath(target.absolutePath)
+            target.absolutePath
+        } else {
+            null
+        }
+    } catch (ce: CancellationException) {
+        throw ce
+    } catch (_: Throwable) {
+        null
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
 fun AppearanceSettingsScreen(
     settings: ShieldSettings,
@@ -196,6 +270,7 @@ fun AppearanceSettingsScreen(
     onMessageCornerRadiusChange: (Int) -> Unit,
     modifier: Modifier = Modifier,
     onGradientBubblesEnabledChange: (Boolean) -> Unit = {},
+    onPickCustomWallpaper: () -> Unit = {},
 ) {
     val systemDark = isSystemInDarkTheme()
     val clampedTextSize = clampMessageTextSizeSp(settings.messageTextSizeSp)
@@ -212,6 +287,7 @@ fun AppearanceSettingsScreen(
         messageTextSizeSp = clampedTextSize,
         messageCornerRadiusDp = clampedCornerRadius,
         chatBackgroundPattern = settings.chatBackgroundPattern,
+        customWallpaperPath = settings.customWallpaperPath,
         gradientBubblesEnabled = settings.gradientBubblesEnabled,
     )
 
@@ -306,6 +382,7 @@ fun AppearanceSettingsScreen(
             CompositionLocalProvider(LocalChatAppearance provides previewAppearance) {
                 LiveChatPreviewCard(
                     pattern = settings.chatBackgroundPattern,
+                    customWallpaperPath = settings.customWallpaperPath,
                     bubbleColors = previewBubbleColors,
                     textSizeSp = clampedTextSize,
                     cornerRadiusDp = clampedCornerRadius,
@@ -455,21 +532,47 @@ fun AppearanceSettingsScreen(
                         fontWeight = FontWeight.SemiBold,
                     )
                     Spacer(modifier = Modifier.height(10.dp))
-                    Row(
+                    FlowRow(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .horizontalScroll(rememberScrollState())
                             .testTag("wallpaper_pattern_row"),
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(4.dp),
                     ) {
                         ChatBackgroundPattern.entries.forEach { pattern ->
                             FilterChip(
                                 selected = settings.chatBackgroundPattern == pattern,
-                                onClick = { onChatBackgroundPatternChange(pattern) },
+                                onClick = {
+                                    onChatBackgroundPatternChange(pattern)
+                                    if (pattern == ChatBackgroundPattern.CUSTOM_PHOTO &&
+                                        settings.customWallpaperPath.isBlank()
+                                    ) {
+                                        onPickCustomWallpaper()
+                                    }
+                                },
                                 label = { Text(text = pattern.displayName) },
                                 modifier = Modifier.testTag("wallpaper_chip_${pattern.name}"),
                             )
                         }
+                    }
+                    Spacer(modifier = Modifier.height(10.dp))
+                    OutlinedButton(
+                        onClick = onPickCustomWallpaper,
+                        modifier = Modifier.testTag("btn_pick_custom_wallpaper"),
+                    ) {
+                        Icon(
+                            imageVector = GalleryPhotoIcon,
+                            contentDescription = null,
+                            modifier = Modifier.size(18.dp),
+                        )
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Text(
+                            text = if (settings.customWallpaperPath.isNotBlank()) {
+                                "Change Photo"
+                            } else {
+                                "Choose Photo"
+                            },
+                        )
                     }
                 }
             }
@@ -540,6 +643,7 @@ fun AppearanceSettingsScreen(
 @Composable
 private fun LiveChatPreviewCard(
     pattern: ChatBackgroundPattern,
+    customWallpaperPath: String,
     bubbleColors: ChatBubbleColors,
     textSizeSp: Int,
     cornerRadiusDp: Int,
@@ -567,6 +671,7 @@ private fun LiveChatPreviewCard(
     ) {
         ChatWallpaperBackground(
             pattern = pattern,
+            customWallpaperPath = customWallpaperPath,
             modifier = Modifier.fillMaxWidth(),
         ) {
             Column(

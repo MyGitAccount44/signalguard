@@ -64,6 +64,7 @@
 | M47: Fast Non-Starving Inbox Loading & Collapsible Floating Search (`SignalGuard v1.8.1`, `versionCode = 30`) | `milestone-47-fast-inbox-floating-search` | Completed | PASS (`599/599` tests, `0` lint errors) | `PR #328` |
 | M48: Multi-Photo Sending Across Telegram, SMS/MMS & Share Sheet (`SignalGuard v1.8.2`, `versionCode = 31`) | `milestone-48-multi-photo-send` | Completed | PASS (`614/614` tests, `0` lint errors) | `PR #333` |
 | M49: Lightbox Pinch-to-Zoom, Pan & Double-Tap Zoom (`SignalGuard v1.8.3`, `versionCode = 32`) | `milestone-49-lightbox-pinch-zoom` | Completed | PASS (`623/623` tests, `0` lint errors) | `PR #338` |
+| M54: Smooth `reverseLayout = true` Chat Scrolling, Camera Capture, Expanded Wallpapers & Auto-Scroll Inbox (`SignalGuard v1.11.0`, `versionCode = 39`) | `main` | Completed | PASS (`646/646` tests, `0` lint errors) | `PR #369`, `PR #370` |
 
 ## Ticket Board
 | ID | GH Issue / PR | Milestone | Tier | Role | Summary | Status |
@@ -225,6 +226,9 @@
 | `T-4802` | `#332` | M48 | `flash` | `qa_worker` | Full verification, invariant audit & `docs/TICKETS.md` update: invariant audit (all PASS) & Gradle QA (`614/614` tests passed, `0` failures/errors/skipped; `assembleDebug` PASS; `lintDebug` `0` errors / `58` pre-existing warnings / `2` info; 0 bugs found) | DONE |
 | `T-4901` | `#336` / `PR #338` | M49 | `flash` | `dev_worker` | Shared `ZoomableMediaContainer`, pure-Kotlin `ZoomPanMath`, Telegram `PhotoLightboxDialog` & SMS `SmsMediaLightboxDialog` pinch-to-zoom/pan/double-tap integration, version bump to `1.8.3` (`32`), unit & Compose UI tests (`ZoomPanMathTest`, `ZoomableMediaContainerTest`) | DONE (Merged `5a39515`, `PR #338`) |
 | `T-4902` | `#337` | M49 | `flash` | `qa_worker` | Full unit test suite, `assembleDebug`, `lintDebug`, invariant audit, and `docs/TICKETS.md` update (`623/623` tests passed, `0` failures/errors/skipped; `assembleDebug` PASS; `lintDebug` `0` errors / `58` pre-existing warnings / `2` info; all invariants PASS; 0 bugs found) | DONE |
+| `T-5401` | `#366` / `PR #370` | M54 | `flash` | `dev_worker` | Smooth `reverseLayout = true` chat scrolling (Telegram + SMS), Take Photo capture, 5 new wallpapers + Custom Photo wallpaper, `v1.11.0` (`versionCode = 39`) | DONE (Merged `c871bdf`, `PR #370`) |
+| `T-5401b` | `#368` / `PR #369` | M54 | `flash` | `dev_worker` | Auto-scroll Unified/Telegram/SMS inbox lists to top on `Lifecycle.Event.ON_START` + UI tests (`InboxAutoScrollTest`) | DONE (Merged `cdac877`, `PR #369`) |
+| `T-5402` | `#367` | M54 | `flash` | `qa_worker` | Milestone 54 QA verification, invariant audit, and `docs/TICKETS.md` update (`646/646` tests passed, `0` failures/errors/skipped; `assembleDebug` PASS; `lintDebug` `0` errors / `58` pre-existing warnings / `2` info; all invariants PASS) | DONE |
 
 ## Bug Tracker (`BUG-*` synced with GitHub Issues)
 | Bug ID | GH Issue | Milestone | Found By | Summary | Status |

@@ -29,6 +29,7 @@ interface SettingsRepository {
     suspend fun setMessageTextSizeSp(sizeSp: Int)
     suspend fun setMessageCornerRadiusDp(radiusDp: Int)
     suspend fun setChatBackgroundPattern(pattern: ChatBackgroundPattern)
+    suspend fun setCustomWallpaperPath(path: String)
     suspend fun setGradientBubblesEnabled(enabled: Boolean)
     suspend fun setAutoCheckUpdatesEnabled(enabled: Boolean)
     suspend fun setIncludeBetaUpdates(enabled: Boolean)

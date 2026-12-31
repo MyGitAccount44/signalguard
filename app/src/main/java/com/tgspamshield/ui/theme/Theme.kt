@@ -44,6 +44,7 @@ data class ChatAppearanceConfig(
     val messageTextSizeSp: Int,
     val messageCornerRadiusDp: Int,
     val chatBackgroundPattern: ChatBackgroundPattern,
+    val customWallpaperPath: String = "",
     val gradientBubblesEnabled: Boolean = false,
 )
 
@@ -79,6 +80,7 @@ private fun defaultChatAppearanceConfig(): ChatAppearanceConfig = ChatAppearance
     messageTextSizeSp = DEFAULT_MESSAGE_TEXT_SIZE_SP,
     messageCornerRadiusDp = DEFAULT_MESSAGE_CORNER_DP,
     chatBackgroundPattern = ChatBackgroundPattern.NONE,
+    customWallpaperPath = "",
     gradientBubblesEnabled = false,
 )
 
@@ -1051,6 +1053,7 @@ fun TgSpamShieldTheme(
     messageTextSizeSp: Int = DEFAULT_MESSAGE_TEXT_SIZE_SP,
     messageCornerRadiusDp: Int = DEFAULT_MESSAGE_CORNER_DP,
     chatBackgroundPattern: ChatBackgroundPattern = ChatBackgroundPattern.NONE,
+    customWallpaperPath: String = "",
     gradientBubblesEnabled: Boolean = false,
     content: @Composable () -> Unit,
 ) {
@@ -1075,6 +1078,7 @@ fun TgSpamShieldTheme(
         clampedTextSize,
         clampedCornerRadius,
         chatBackgroundPattern,
+        customWallpaperPath,
         gradientBubblesEnabled,
     ) {
         ChatAppearanceConfig(
@@ -1083,6 +1087,7 @@ fun TgSpamShieldTheme(
             messageTextSizeSp = clampedTextSize,
             messageCornerRadiusDp = clampedCornerRadius,
             chatBackgroundPattern = chatBackgroundPattern,
+            customWallpaperPath = customWallpaperPath,
             gradientBubblesEnabled = gradientBubblesEnabled,
         )
     }
