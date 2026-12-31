@@ -30,6 +30,7 @@ import com.tgspamshield.domain.model.UserType
 import com.tgspamshield.domain.model.applyMentionSuggestion
 import com.tgspamshield.domain.model.parseTelegramAtQuery
 import com.tgspamshield.domain.notifier.AllowedMessageNotifier
+import com.tgspamshield.domain.repository.DraftRepository
 import com.tgspamshield.domain.repository.SettingsRepository
 import com.tgspamshield.ui.common.isImageMimeType
 import kotlinx.coroutines.CancellationException
@@ -124,8 +125,10 @@ class TelegramChatViewModel(
     initialDraft: String = "",
     initialPhotoPath: String? = null,
     initialShareNonce: Long = 0L,
+    private val draftRepository: DraftRepository? = null,
 ) : ViewModel() {
 
+    private val draftKey: String = DraftRepository.telegramKey(chatId)
     private val initialCachedSummary: TelegramChatSummary? =
         telegramClient.cachedChats.value.firstOrNull { it.chatId == chatId }
 
@@ -133,6 +136,9 @@ class TelegramChatViewModel(
     private val initialResolvedPeerUserId: Long? = peerUserId ?: initialCachedSummary?.peerUserId
     private val initialResolvedMemberCount: Int? = initialCachedSummary?.memberCount
     private val initialResolvedIsBot: Boolean = initialCachedSummary?.isBot == true
+    private val resolvedInitialDraft: String = initialDraft.ifEmpty {
+        if (chatId != 0L) draftRepository?.drafts?.value?.get(draftKey).orEmpty() else ""
+    }
 
     private val _uiState = MutableStateFlow(
         TelegramChatUiState(
@@ -140,7 +146,7 @@ class TelegramChatViewModel(
             title = title.ifBlank { initialCachedSummary?.title.orEmpty() },
             kind = initialResolvedKind,
             peerUserId = initialResolvedPeerUserId,
-            draft = initialDraft,
+            draft = resolvedInitialDraft,
             pendingPhotoPath = initialPhotoPath?.takeIf { it.isNotBlank() },
             defaultReactionEmoji = settingsRepository?.settings?.value?.defaultReactionEmoji
                 ?.ifBlank { "❤️" } ?: "❤️",
@@ -172,6 +178,7 @@ class TelegramChatViewModel(
     private var reactionInspectorJob: Job? = null
     private var mentionSearchJob: Job? = null
     private var inlineQueryJob: Job? = null
+    private var draftSaveJob: Job? = null
     private var chatAvatarFileId: Int? = null
     private var appliedShareNonce: Long = initialShareNonce
     private val markedReadMessageIds = mutableSetOf<Long>()
@@ -564,6 +571,30 @@ class TelegramChatViewModel(
         onDraftChange(text)
     }
 
+    fun onDraftTextChanged(text: String) {
+        onDraftChange(text)
+    }
+
+    private fun scheduleDraftSave(value: String) {
+        val repo = draftRepository ?: return
+        if (chatId == 0L) return
+        draftSaveJob?.cancel()
+        draftSaveJob = viewModelScope.launch {
+            delay(300L)
+            repo.saveDraft(draftKey, value)
+        }
+    }
+
+    private fun clearSavedDraft() {
+        draftSaveJob?.cancel()
+        draftSaveJob = null
+        val repo = draftRepository ?: return
+        if (chatId == 0L) return
+        viewModelScope.launch {
+            repo.clearDraft(draftKey)
+        }
+    }
+
     fun onDraftChange(value: String) {
         val current = _uiState.value
         if (current.kind == TelegramChatKind.CHANNEL || current.editingMessage != null) {
@@ -582,6 +613,8 @@ class TelegramChatViewModel(
             }
             return
         }
+
+        scheduleDraftSave(value)
 
         when (val parsed = parseTelegramAtQuery(value)) {
             is TelegramMentionQuery.MentionPrefix -> {
@@ -717,6 +750,10 @@ class TelegramChatViewModel(
                 quickBotSuggestions = emptyList(),
             )
         }
+        val current = _uiState.value
+        if (current.editingMessage == null && current.kind != TelegramChatKind.CHANNEL) {
+            scheduleDraftSave(current.draft)
+        }
     }
 
     fun onSelectQuickBot(botUsername: String) {
@@ -741,6 +778,7 @@ class TelegramChatViewModel(
                     replyToMessageId = replyToId,
                 )
                 if (sent) {
+                    clearSavedDraft()
                     _uiState.update {
                         it.copy(
                             draft = "",
@@ -951,10 +989,15 @@ class TelegramChatViewModel(
     fun cancelEdit() {
         mentionSearchJob?.cancel()
         inlineQueryJob?.cancel()
+        val restoredDraft = if (chatId != 0L) {
+            draftRepository?.drafts?.value?.get(draftKey).orEmpty()
+        } else {
+            ""
+        }
         _uiState.update {
             it.copy(
                 editingMessage = null,
-                draft = "",
+                draft = restoredDraft,
                 mentionSuggestions = emptyList(),
                 showQuickBotChips = false,
                 quickBotSuggestions = emptyList(),
@@ -1622,6 +1665,7 @@ class TelegramChatViewModel(
                 )
                 mentionSearchJob?.cancel()
                 inlineQueryJob?.cancel()
+                clearSavedDraft()
                 _uiState.update { state ->
                     val updatedMessages = (state.messages.filterNot { it.id == normalizedSent.id } + normalizedSent)
                         .sortedWith(compareBy<TelegramChatMessage> { it.timestampEpochMs }.thenBy { it.id })
@@ -1681,6 +1725,7 @@ class TelegramChatViewModel(
                     )
                     mentionSearchJob?.cancel()
                     inlineQueryJob?.cancel()
+                    clearSavedDraft()
                     _uiState.update { state ->
                         val updatedMessages = (state.messages.filterNot { it.id == normalizedSent.id } + normalizedSent)
                             .sortedWith(compareBy<TelegramChatMessage> { it.timestampEpochMs }.thenBy { it.id })
@@ -1712,6 +1757,7 @@ class TelegramChatViewModel(
                     if (result.isSuccess) {
                         mentionSearchJob?.cancel()
                         inlineQueryJob?.cancel()
+                        clearSavedDraft()
                         _uiState.update { state ->
                             state.copy(
                                 draft = "",
@@ -2118,6 +2164,18 @@ class TelegramChatViewModel(
     }
 
     override fun onCleared() {
+        val pendingFlush = if (draftRepository != null && chatId != 0L && draftSaveJob?.isActive == true) {
+            val state = _uiState.value
+            if (state.editingMessage == null && state.kind != TelegramChatKind.CHANNEL) state.draft else null
+        } else {
+            null
+        }
+        draftSaveJob?.cancel()
+        if (pendingFlush != null && draftRepository != null) {
+            CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate).launch {
+                draftRepository.saveDraft(draftKey, pendingFlush)
+            }
+        }
         if (chatId != 0L) {
             if (allowedMessageNotifier?.activeChatId == chatId) {
                 allowedMessageNotifier.activeChatId = null
@@ -2150,6 +2208,7 @@ class TelegramChatViewModel(
             initialDraft: String = "",
             initialPhotoPath: String? = null,
             initialShareNonce: Long = 0L,
+            draftRepository: DraftRepository? = null,
         ): ViewModelProvider.Factory = object : ViewModelProvider.Factory {
             @Suppress("UNCHECKED_CAST")
             override fun <T : ViewModel> create(modelClass: Class<T>): T {
@@ -2167,6 +2226,7 @@ class TelegramChatViewModel(
                     initialDraft = initialDraft,
                     initialPhotoPath = initialPhotoPath,
                     initialShareNonce = initialShareNonce,
+                    draftRepository = draftRepository,
                 ) as T
             }
         }

@@ -338,6 +338,7 @@ private fun MainShell(
     var loadedSmsThreads by remember { mutableStateOf<List<SmsThreadSummary>>(emptyList()) }
     val cachedTelegramChats by container.telegramClient.cachedChats.collectAsStateWithLifecycle()
     val cachedSmsThreads by container.smsStore.cachedThreads.collectAsStateWithLifecycle()
+    val drafts by container.draftRepository.drafts.collectAsStateWithLifecycle()
 
     LaunchedEffect(pendingSharePayload) {
         if (pendingSharePayload != null) {
@@ -451,6 +452,7 @@ private fun MainShell(
                     )
                     TelegramInboxRoute(
                         viewModel = telegramInboxViewModel,
+                        drafts = drafts,
                         onOpenChat = { chat ->
                             navController.navigate(
                                 telegramChatRoute(
@@ -482,6 +484,7 @@ private fun MainShell(
                     )
                     SmsInboxRoute(
                         viewModel = smsInboxViewModel,
+                        drafts = drafts,
                         onOpenThread = { threadId, address ->
                             navController.navigate(smsThreadRoute(threadId, address)) {
                                 launchSingleTop = true
@@ -507,6 +510,7 @@ private fun MainShell(
                     )
                     UnifiedInboxRoute(
                         viewModel = unifiedInboxViewModel,
+                        drafts = drafts,
                         onOpenTelegramChat = { chatId, title, kind, peerUserId ->
                             navController.navigate(
                                 telegramChatRoute(
@@ -597,6 +601,7 @@ private fun MainShell(
                         initialDraft = if (isSharedDocument || isMultiShare) "" else draft,
                         initialPhotoPath = if (isSharedDocument || isMultiShare) null else mediaPath.ifBlank { null },
                         initialShareNonce = if (isSharedDocument || isMultiShare) 0L else shareNonce,
+                        draftRepository = container.draftRepository,
                     ),
                 )
                 LaunchedEffect(shareNonce) {
@@ -721,6 +726,7 @@ private fun MainShell(
                         initialMediaPath = if (isMultiShare) null else mediaPath.ifBlank { null },
                         initialMediaMimeType = if (isMultiShare) null else mediaMimeType.ifBlank { null },
                         initialShareNonce = if (isMultiShare) 0L else shareNonce,
+                        draftRepository = container.draftRepository,
                     ),
                 )
                 LaunchedEffect(shareNonce) {

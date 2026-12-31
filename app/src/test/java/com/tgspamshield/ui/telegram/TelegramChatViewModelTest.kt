@@ -13,6 +13,8 @@ import com.tgspamshield.domain.messaging.TelegramStickerItem
 import com.tgspamshield.domain.messaging.TelegramStickerPackSummary
 import com.tgspamshield.domain.model.UserProfile
 import com.tgspamshield.domain.model.UserType
+import com.tgspamshield.domain.repository.DraftRepository
+import com.tgspamshield.domain.repository.InMemoryDraftRepository
 import com.tgspamshield.fakes.FakeTelegramClient
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
@@ -20,6 +22,7 @@ import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.toList
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
+import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.advanceUntilIdle
 import kotlinx.coroutines.test.resetMain
 import kotlinx.coroutines.test.runTest
@@ -583,5 +586,82 @@ class TelegramChatViewModelTest {
         assertNull(viewModel.uiState.value.replyingTo)
         assertFalse(viewModel.uiState.value.isSending)
         assertEquals(1, viewModel.uiState.value.scrollToBottomNonce)
+    }
+
+    @Test
+    fun draftRestoredOnInitSavedDebouncedAndClearedOnSend() = runTest {
+        val chatId = 500L
+        val draftKey = DraftRepository.telegramKey(chatId)
+        val draftRepo = InMemoryDraftRepository(
+            initialDrafts = mapOf(draftKey to "Restored TG draft"),
+        )
+        val fakeClient = FakeTelegramClient()
+        val viewModel = TelegramChatViewModel(
+            telegramClient = fakeClient,
+            chatId = chatId,
+            title = "Alice",
+            kind = TelegramChatKind.PRIVATE,
+            peerUserId = 500L,
+            draftRepository = draftRepo,
+        )
+        advanceUntilIdle()
+
+        assertEquals("Restored TG draft", viewModel.uiState.value.draft)
+
+        viewModel.onDraftTextChanged("Updated unsent message")
+        advanceTimeBy(150L)
+        assertEquals("Restored TG draft", draftRepo.drafts.value[draftKey])
+
+        advanceTimeBy(200L)
+        assertEquals("Updated unsent message", draftRepo.drafts.value[draftKey])
+
+        viewModel.sendMessage()
+        advanceUntilIdle()
+
+        assertEquals("", viewModel.uiState.value.draft)
+        assertNull(draftRepo.drafts.value[draftKey])
+    }
+
+    @Test
+    fun editModeDoesNotOverwriteUnsentDraftAndCancelRestoresIt() = runTest {
+        val chatId = 501L
+        val draftKey = DraftRepository.telegramKey(chatId)
+        val draftRepo = InMemoryDraftRepository(
+            initialDrafts = mapOf(draftKey to "Keep unsent draft"),
+        )
+        val existingMsg = TelegramChatMessage(
+            id = 77L,
+            chatId = chatId,
+            senderName = "Me",
+            text = "Original sent text",
+            timestampEpochMs = 1_735_000_000_000L,
+            isOutgoing = true,
+            canBeEdited = true,
+        )
+        val fakeClient = FakeTelegramClient().apply {
+            messagesByChat[chatId] = mutableListOf(existingMsg)
+        }
+        val viewModel = TelegramChatViewModel(
+            telegramClient = fakeClient,
+            chatId = chatId,
+            title = "Bob",
+            kind = TelegramChatKind.PRIVATE,
+            peerUserId = 501L,
+            draftRepository = draftRepo,
+        )
+        advanceUntilIdle()
+
+        assertEquals("Keep unsent draft", viewModel.uiState.value.draft)
+
+        viewModel.startEdit(existingMsg)
+        assertEquals("Original sent text", viewModel.uiState.value.draft)
+
+        viewModel.onDraftChange("Edited sent text")
+        advanceTimeBy(500L)
+        assertEquals("Keep unsent draft", draftRepo.drafts.value[draftKey])
+
+        viewModel.cancelEdit()
+        assertEquals("Keep unsent draft", viewModel.uiState.value.draft)
+        assertNull(viewModel.uiState.value.editingMessage)
     }
 }

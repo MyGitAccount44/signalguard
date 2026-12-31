@@ -3,6 +3,7 @@ package com.tgspamshield.ui.sms
 import android.Manifest
 import android.content.ContentProvider
 import android.content.ContentValues
+import android.content.Intent
 import android.content.pm.ProviderInfo
 import android.database.Cursor
 import android.graphics.Bitmap
@@ -12,6 +13,8 @@ import android.provider.Telephony
 import androidx.activity.OnBackPressedDispatcher
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.LocalOnBackPressedDispatcherOwner
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsEnabled
@@ -29,6 +32,7 @@ import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollToIndex
 import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.unit.dp
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.ViewModelStore
 import androidx.test.core.app.ApplicationProvider
@@ -37,6 +41,7 @@ import com.tgspamshield.data.repository.InMemorySettingsRepository
 import com.tgspamshield.domain.messaging.MessageDeliveryStatus
 import com.tgspamshield.domain.model.AppColorTheme
 import com.tgspamshield.domain.model.ShieldSettings
+import com.tgspamshield.domain.repository.DraftRepository
 import com.tgspamshield.domain.sms.MmsSendResult
 import com.tgspamshield.domain.sms.SmsMessageRecord
 import com.tgspamshield.domain.sms.SmsThreadSummary
@@ -2060,5 +2065,194 @@ class SmsScreensTest {
             olderBounds.top >= viewportMidY,
         )
         assertTrue(newerBounds.bottom <= composerBounds.top)
+    }
+
+    @Test
+    @Config(qualifiers = "w411dp-h891dp")
+    fun smsThreadTopBarShowsDialButtonForPhoneNumberAndHidesForAlphanumericSender() {
+        var activityHost: android.app.Activity? = null
+        val dialableState = SmsThreadUiState(
+            threadId = 42L,
+            address = "+15550101",
+            displayName = "Alex Neighbor",
+        )
+
+        composeRule.setContent {
+            activityHost = LocalContext.current as? android.app.Activity
+            TgSpamShieldTheme {
+                SmsThreadContent(
+                    uiState = dialableState,
+                    onBack = {},
+                    onDraftChange = {},
+                    onSend = {},
+                    onDeleteThread = {},
+                    onDismissError = {},
+                )
+            }
+        }
+
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("btn_sms_dial").assertIsDisplayed().performClick()
+        composeRule.waitForIdle()
+        val launched = Shadows.shadowOf(activityHost!!).nextStartedActivity
+        assertEquals(Intent.ACTION_DIAL, launched?.action)
+        assertEquals("tel:%2B15550101", launched?.data?.toString())
+    }
+
+    @Test
+    @Config(qualifiers = "w411dp-h891dp")
+    fun smsThreadTopBarHidesDialButtonForAlphanumericSender() {
+        val alphaState = SmsThreadUiState(
+            threadId = 43L,
+            address = "AMEX",
+        )
+
+        composeRule.setContent {
+            TgSpamShieldTheme {
+                SmsThreadContent(
+                    uiState = alphaState,
+                    onBack = {},
+                    onDraftChange = {},
+                    onSend = {},
+                    onDeleteThread = {},
+                    onDismissError = {},
+                )
+            }
+        }
+
+        composeRule.waitForIdle()
+        assertEquals(0, composeRule.onAllNodesWithTag("btn_sms_dial").fetchSemanticsNodes().size)
+    }
+
+    @Test
+    @Config(qualifiers = "w411dp-h891dp")
+    fun smsThreadSwipeToReplyShowsBannerCancelsAndPrependsQuoteOnSend() {
+        val app = ApplicationProvider.getApplicationContext<android.app.Application>()
+        Shadows.shadowOf(app).grantPermissions(
+            Manifest.permission.READ_SMS,
+            Manifest.permission.SEND_SMS,
+            Manifest.permission.RECEIVE_SMS,
+        )
+        val fakeStore = FakeSmsStore(
+            initialThreads = listOf(
+                SmsThreadSummary(
+                    threadId = 42L,
+                    address = "+15550101",
+                    displayName = "Alex Neighbor",
+                    snippet = "Lunch at noon?",
+                    dateEpochMs = 1_735_000_100_000L,
+                    unreadCount = 0,
+                ),
+            ),
+            initialMessages = mapOf(
+                42L to listOf(
+                    SmsMessageRecord(
+                        id = 10L,
+                        threadId = 42L,
+                        address = "+15550101",
+                        body = "Lunch at noon?",
+                        dateEpochMs = 1_735_000_100_000L,
+                        isIncoming = true,
+                        isRead = true,
+                    ),
+                ),
+            ),
+            initialDisplayNames = mapOf("+15550101" to "Alex Neighbor"),
+        )
+        val viewModel = SmsThreadViewModel(
+            smsStore = fakeStore,
+            initialThreadId = 42L,
+            initialAddress = "+15550101",
+        )
+
+        composeRule.setContent {
+            TgSpamShieldTheme {
+                SmsThreadRoute(
+                    viewModel = viewModel,
+                    onBack = {},
+                )
+            }
+        }
+
+        composeRule.waitForIdle()
+
+        // Swipe left on message 10 to start reply
+        composeRule.onNodeWithTag("sms_message_10").performTouchInput {
+            down(centerRight - Offset(12.dp.toPx(), 0f))
+            moveBy(Offset(-80.dp.toPx(), 0f))
+            up()
+        }
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithTag("sms_reply_composer_banner").assertIsDisplayed()
+        composeRule.onNodeWithText("Replying to Alex Neighbor").assertIsDisplayed()
+
+        // Cancel clears banner
+        composeRule.onNodeWithTag("btn_sms_cancel_reply").performClick()
+        composeRule.waitForIdle()
+        assertEquals(0, composeRule.onAllNodesWithTag("sms_reply_composer_banner").fetchSemanticsNodes().size)
+
+        // Swipe again, type text, and send
+        composeRule.onNodeWithTag("sms_message_10").performTouchInput {
+            down(centerRight - Offset(12.dp.toPx(), 0f))
+            moveBy(Offset(-80.dp.toPx(), 0f))
+            up()
+        }
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("sms_reply_composer_banner").assertIsDisplayed()
+        composeRule.onNodeWithTag("input_sms_composer").performTextInput("Sounds great!")
+        composeRule.onNodeWithTag("btn_send_sms").performClick()
+        composeRule.waitForIdle()
+
+        assertEquals(0, composeRule.onAllNodesWithTag("sms_reply_composer_banner").fetchSemanticsNodes().size)
+        assertEquals(
+            listOf("+15550101" to "> Lunch at noon?\nSounds great!"),
+            fakeStore.sentMessages,
+        )
+    }
+
+    @Test
+    @Config(qualifiers = "w411dp-h891dp")
+    fun smsInboxSwipeRightLaunchesDialerAndRendersDraftIndicator() {
+        val fakeStore = FakeSmsStore(
+            initialThreads = listOf(
+                SmsThreadSummary(
+                    threadId = 10L,
+                    address = "+15550101",
+                    displayName = "Alex Neighbor",
+                    snippet = "See you at 5pm",
+                    dateEpochMs = 1_735_000_200_000L,
+                    unreadCount = 0,
+                ),
+            ),
+        )
+        val viewModel = SmsInboxViewModel(smsStore = fakeStore)
+        val drafts = mapOf(DraftRepository.smsKey(10L) to "Draft SMS reply")
+        var activityHost: android.app.Activity? = null
+
+        composeRule.setContent {
+            activityHost = LocalContext.current as? android.app.Activity
+            TgSpamShieldTheme {
+                SmsInboxRoute(
+                    viewModel = viewModel,
+                    drafts = drafts,
+                    onOpenThread = { _, _ -> },
+                )
+            }
+        }
+
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("inbox_draft_sms_10", useUnmergedTree = true).assertIsDisplayed()
+        composeRule.onNodeWithText("Draft: Draft SMS reply", useUnmergedTree = true).assertIsDisplayed()
+
+        composeRule.onNodeWithTag("sms_thread_row_10").performTouchInput {
+            down(centerLeft + Offset(12.dp.toPx(), 0f))
+            moveBy(Offset(90.dp.toPx(), 0f))
+            up()
+        }
+        composeRule.waitForIdle()
+        val launched = Shadows.shadowOf(activityHost!!).nextStartedActivity
+        assertEquals(Intent.ACTION_DIAL, launched?.action)
+        assertEquals("tel:%2B15550101", launched?.data?.toString())
     }
 }
