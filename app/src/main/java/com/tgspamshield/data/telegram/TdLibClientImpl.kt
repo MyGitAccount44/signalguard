@@ -13,6 +13,7 @@ import com.tgspamshield.domain.messaging.TelegramPinnedMessage
 import com.tgspamshield.domain.messaging.TelegramReactionSender
 import com.tgspamshield.domain.messaging.TelegramReactionUpdate
 import com.tgspamshield.domain.messaging.TelegramReplyPreview
+import com.tgspamshield.domain.messaging.TelegramScheduledMessage
 import com.tgspamshield.domain.messaging.TelegramStickerItem
 import com.tgspamshield.domain.messaging.TelegramStickerPackSummary
 import com.tgspamshield.domain.messaging.extractReplyThumbnail
@@ -1542,6 +1543,7 @@ class TdLibClientImpl(
         chatId: Long,
         messageId: Long,
         disableNotification: Boolean,
+        onlyForSelf: Boolean,
     ): Result<Unit> {
         return try {
             sendUnitQuery(
@@ -1549,7 +1551,7 @@ class TdLibClientImpl(
                     /* chatId = */ chatId,
                     /* messageId = */ messageId,
                     /* disableNotification = */ disableNotification,
-                    /* onlyForSelf = */ false,
+                    /* onlyForSelf = */ onlyForSelf,
                 ),
             )
             _chatUpdates.tryEmit(chatId)
@@ -1611,6 +1613,55 @@ class TdLibClientImpl(
                     ),
                 ),
             )
+            _chatUpdates.tryEmit(chatId)
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (t: Throwable) {
+            Result.failure(t)
+        }
+    }
+
+    override suspend fun getScheduledMessages(chatId: Long): List<TelegramScheduledMessage> {
+        val result = try {
+            sendQuery<TdApi.Messages>(TdApi.GetChatScheduledMessages(chatId))
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Throwable) {
+            return emptyList()
+        }
+        return result.messages
+            ?.filterNotNull()
+            ?.map { msg ->
+                val sendDate = (msg.schedulingState as? TdApi.MessageSchedulingStateSendAtDate)?.sendDate
+                    ?: msg.date
+                val text = msg.content.extractReplySnippet()
+                    .ifBlank { msg.content.extractMessageSnippet() }
+                TelegramScheduledMessage(
+                    messageId = msg.id,
+                    text = text,
+                    sendDateEpochSec = sendDate,
+                )
+            }
+            ?.sortedBy { it.sendDateEpochSec }
+            .orEmpty()
+    }
+
+    override suspend fun cancelScheduledMessage(chatId: Long, messageId: Long): Result<Unit> {
+        return try {
+            sendUnitQuery(TdApi.DeleteMessages(chatId, longArrayOf(messageId), true))
+            _chatUpdates.tryEmit(chatId)
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (t: Throwable) {
+            Result.failure(t)
+        }
+    }
+
+    override suspend fun sendScheduledMessageNow(chatId: Long, messageId: Long): Result<Unit> {
+        return try {
+            sendUnitQuery(TdApi.EditMessageSchedulingState(chatId, messageId, null))
             _chatUpdates.tryEmit(chatId)
             Result.success(Unit)
         } catch (e: CancellationException) {
@@ -2509,6 +2560,7 @@ class TdLibClientImpl(
         val media = content.extractMediaInfo()
         val isAnimatedEmoji = content is TdApi.MessageAnimatedEmoji
         val isLargeEmoji = isAnimatedEmoji && (media == null || media.kind == TelegramMediaKind.NONE)
+        val isServiceMessage = content.isServiceMessageContent()
         val cachedMarkup = editedReplyMarkups[message.chatId to message.id]
         val effectiveReplyMarkup = if (cachedMarkup != null && cachedMarkup.editDate >= message.editDate) {
             cachedMarkup.replyMarkup
@@ -2521,10 +2573,13 @@ class TdLibClientImpl(
             chatId = message.chatId,
             senderName = senderName,
             senderUserId = senderUserId,
-            text = content.extractMessageSnippet(),
+            text = content.extractMessageSnippet(
+                isOutgoing = message.isOutgoing,
+                senderName = senderName,
+            ),
             timestampEpochMs = message.date.toLong() * 1000L,
             isOutgoing = message.isOutgoing,
-            isMediaPlaceholder = content !is TdApi.MessageText && !isAnimatedEmoji,
+            isMediaPlaceholder = content !is TdApi.MessageText && !isAnimatedEmoji && !isServiceMessage,
             media = media,
             replyToMessageId = (message.replyTo as? TdApi.MessageReplyToMessage)?.messageId?.takeIf { it > 0L },
             reactions = interactionInfoOverride.extractReactions(
@@ -2533,7 +2588,7 @@ class TdLibClientImpl(
             senderAvatarFileId = senderAvatarFileId,
             senderAvatarLocalPath = senderAvatarLocalPath,
             linkPreview = content.extractLinkPreview(),
-            canBeEdited = message.isOutgoing && !message.isSendingPending() && (
+            canBeEdited = !isServiceMessage && message.isOutgoing && !message.isSendingPending() && (
                 content is TdApi.MessageText ||
                     content is TdApi.MessagePhoto ||
                     content is TdApi.MessageVideo ||
@@ -2549,6 +2604,7 @@ class TdLibClientImpl(
             inlineKeyboard = effectiveReplyMarkup.extractInlineKeyboard(),
             replyKeyboard = effectiveReplyMarkup.extractReplyKeyboard(),
             removesReplyKeyboard = effectiveReplyMarkup.isRemoveReplyKeyboard(),
+            isServiceMessage = isServiceMessage,
         )
     }
 

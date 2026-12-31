@@ -15,6 +15,7 @@ import com.tgspamshield.domain.messaging.TelegramPinnedMessage
 import com.tgspamshield.domain.messaging.TelegramReactionCount
 import com.tgspamshield.domain.messaging.TelegramReactionUpdate
 import com.tgspamshield.domain.messaging.TelegramReplyPreview
+import com.tgspamshield.domain.messaging.TelegramScheduledMessage
 import com.tgspamshield.domain.messaging.TelegramStickerFormat
 import com.tgspamshield.domain.messaging.TelegramStickerItem
 import com.tgspamshield.domain.messaging.TelegramStickerPackSummary
@@ -245,11 +246,18 @@ class FakeTelegramClient(
 
     val pinnedMessageByChat: MutableMap<Long, TelegramPinnedMessage?> = mutableMapOf()
     val pinChatMessageCalls: MutableList<Triple<Long, Long, Boolean>> = mutableListOf()
+    val pinChatMessageOnlyForSelfCalls: MutableList<Boolean> = mutableListOf()
     val unpinChatMessageCalls: MutableList<Pair<Long, Long>> = mutableListOf()
     val scheduledTextMessages: MutableList<ScheduledTextMessageRecord> = mutableListOf()
+    val scheduledMessagesByChat: MutableMap<Long, MutableList<TelegramScheduledMessage>> = mutableMapOf()
+    val cancelledScheduledMessages: MutableList<Pair<Long, Long>> = mutableListOf()
+    val sentScheduledMessagesNow: MutableList<Pair<Long, Long>> = mutableListOf()
     var failNextPinChatMessage: Throwable? = null
     var failNextUnpinChatMessage: Throwable? = null
     var failNextSendScheduledTextMessage: Throwable? = null
+    var failNextCancelScheduledMessage: Throwable? = null
+    var failNextSendScheduledMessageNow: Throwable? = null
+    private var nextScheduledMessageId: Long = 10_000L
 
     var failNextSubmitPhoneNumber: Throwable? = null
     var failNextSubmitAuthCode: Throwable? = null
@@ -1207,6 +1215,7 @@ class FakeTelegramClient(
         chatId: Long,
         messageId: Long,
         disableNotification: Boolean,
+        onlyForSelf: Boolean,
     ): Result<Unit> {
         record("pinChatMessage", chatId)
         failNextPinChatMessage?.let { error ->
@@ -1214,6 +1223,7 @@ class FakeTelegramClient(
             return Result.failure(error)
         }
         pinChatMessageCalls.add(Triple(chatId, messageId, disableNotification))
+        pinChatMessageOnlyForSelfCalls.add(onlyForSelf)
         val chatMessages = messagesByChat[chatId]
         var pinnedTarget: TelegramChatMessage? = null
         if (chatMessages != null) {
@@ -1290,6 +1300,65 @@ class FakeTelegramClient(
                 replyToMessageId = replyToMessageId,
             ),
         )
+        scheduledMessagesByChat.getOrPut(chatId) { mutableListOf() }.add(
+            TelegramScheduledMessage(
+                messageId = nextScheduledMessageId++,
+                text = text,
+                sendDateEpochSec = sendDateEpochSec,
+            ),
+        )
+        return Result.success(Unit)
+    }
+
+    override suspend fun getScheduledMessages(chatId: Long): List<TelegramScheduledMessage> {
+        record("getScheduledMessages", chatId)
+        return scheduledMessagesByChat[chatId].orEmpty().sortedBy { it.sendDateEpochSec }
+    }
+
+    override suspend fun cancelScheduledMessage(chatId: Long, messageId: Long): Result<Unit> {
+        record("cancelScheduledMessage", chatId)
+        failNextCancelScheduledMessage?.let { error ->
+            failNextCancelScheduledMessage = null
+            return Result.failure(error)
+        }
+        cancelledScheduledMessages.add(chatId to messageId)
+        scheduledMessagesByChat[chatId]?.removeAll { it.messageId == messageId }
+        chatUpdatesFlow.tryEmit(chatId)
+        return Result.success(Unit)
+    }
+
+    override suspend fun sendScheduledMessageNow(chatId: Long, messageId: Long): Result<Unit> {
+        record("sendScheduledMessageNow", chatId)
+        failNextSendScheduledMessageNow?.let { error ->
+            failNextSendScheduledMessageNow = null
+            return Result.failure(error)
+        }
+        sentScheduledMessagesNow.add(chatId to messageId)
+        val chatScheduled = scheduledMessagesByChat[chatId]
+        val existing = chatScheduled?.firstOrNull { it.messageId == messageId }
+        chatScheduled?.removeAll { it.messageId == messageId }
+        if (existing != null) {
+            val chatMessages = messagesByChat.getOrPut(chatId) { mutableListOf() }
+            val nextId = (chatMessages.maxOfOrNull { it.id } ?: 0L) + 1L
+            val nextTimestamp = maxOf(
+                System.currentTimeMillis(),
+                (chatMessages.maxOfOrNull { it.timestampEpochMs } ?: 0L) + 1L,
+            )
+            chatMessages.add(
+                TelegramChatMessage(
+                    id = nextId,
+                    chatId = chatId,
+                    senderName = formatCurrentUserName(),
+                    senderUserId = currentUser.id,
+                    text = existing.text,
+                    timestampEpochMs = nextTimestamp,
+                    isOutgoing = true,
+                    canBeEdited = true,
+                    canBeDeletedForAll = true,
+                ),
+            )
+        }
+        chatUpdatesFlow.tryEmit(chatId)
         return Result.success(Unit)
     }
 

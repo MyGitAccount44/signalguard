@@ -548,4 +548,35 @@ class TdLibMappersTest {
         assertEquals(142, mappedAudio.durationSec)
         assertEquals("podcast.mp3", mappedAudio.fileName)
     }
+
+    @Test
+    fun serviceMessagesMapCleanlyWithoutGenericMediaFallback() {
+        val pinMsg = TdApi.MessagePinMessage(42L)
+        assertTrue(pinMsg.isServiceMessageContent())
+        assertEquals("You pinned a message", pinMsg.extractMessageSnippet(isOutgoing = true, senderName = "Me"))
+        assertEquals("Alice pinned a message", pinMsg.extractMessageSnippet(isOutgoing = false, senderName = "Alice"))
+        assertEquals("Someone pinned a message", pinMsg.extractMessageSnippet(isOutgoing = false, senderName = ""))
+        assertEquals("Pinned a message", pinMsg.extractInboxPreviewLabel())
+        assertEquals("📌 Pinned a message", pinMsg.extractNotificationMessageText())
+        assertFalse(pinMsg.isInboxMediaContent())
+
+        val titleMsg = TdApi.MessageChatChangeTitle("Weekend Crew")
+        assertTrue(titleMsg.isServiceMessageContent())
+        assertEquals("Chat title changed to \"Weekend Crew\"", titleMsg.extractMessageSnippet())
+        assertEquals("Chat title changed to \"Weekend Crew\"", titleMsg.extractInboxPreviewLabel())
+        assertFalse(titleMsg.isInboxMediaContent())
+
+        val addMsg = TdApi.MessageChatAddMembers(longArrayOf(101L))
+        assertTrue(addMsg.isServiceMessageContent())
+        assertEquals("Joined the chat", addMsg.extractMessageSnippet())
+        assertFalse(addMsg.isInboxMediaContent())
+
+        val leaveMsg = TdApi.MessageChatDeleteMember(101L)
+        assertTrue(leaveMsg.isServiceMessageContent())
+        assertEquals("Left the chat", leaveMsg.extractMessageSnippet())
+        assertFalse(leaveMsg.isInboxMediaContent())
+
+        val plainText = TdApi.MessageText(TdApi.FormattedText("Hello", null), null, null)
+        assertFalse(plainText.isServiceMessageContent())
+    }
 }

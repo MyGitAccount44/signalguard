@@ -9,6 +9,7 @@ import com.tgspamshield.domain.messaging.TelegramInlineButtonType
 import com.tgspamshield.domain.messaging.TelegramInlineKeyboardButton
 import com.tgspamshield.domain.messaging.TelegramPinnedMessage
 import com.tgspamshield.domain.messaging.TelegramReplyKeyboard
+import com.tgspamshield.domain.messaging.TelegramScheduledMessage
 import com.tgspamshield.domain.messaging.TelegramStickerFormat
 import com.tgspamshield.domain.messaging.TelegramStickerItem
 import com.tgspamshield.domain.messaging.TelegramStickerPackSummary
@@ -899,5 +900,51 @@ class TelegramChatViewModelTest {
         advanceUntilIdle()
         assertEquals("Upload failed", viewModel.uiState.value.errorMessage)
         assertFalse(viewModel.uiState.value.isSending)
+    }
+
+    @Test
+    fun scheduledMessagesRefreshOnSendCancelAndSendNow() = runTest {
+        val chatId = 614L
+        val existingScheduled = TelegramScheduledMessage(
+            messageId = 50L,
+            text = "Morning standup",
+            sendDateEpochSec = 1_800_000_100,
+        )
+        val fakeClient = FakeTelegramClient().apply {
+            scheduledMessagesByChat[chatId] = mutableListOf(existingScheduled)
+        }
+        val viewModel = TelegramChatViewModel(
+            telegramClient = fakeClient,
+            chatId = chatId,
+            title = "Alice",
+            kind = TelegramChatKind.PRIVATE,
+            peerUserId = 614L,
+        )
+        advanceUntilIdle()
+
+        assertEquals(listOf(existingScheduled), viewModel.uiState.value.scheduledMessages)
+
+        // Scheduling a new message immediately refreshes scheduledMessages
+        viewModel.onDraftChange("Afternoon sync")
+        viewModel.sendScheduledMessage(sendDateEpochSec = 1_800_003_600)
+        advanceUntilIdle()
+
+        assertEquals(2, viewModel.uiState.value.scheduledMessages.size)
+        val secondScheduled = viewModel.uiState.value.scheduledMessages.last()
+        assertEquals("Afternoon sync", secondScheduled.text)
+
+        // Cancel first scheduled message
+        viewModel.cancelScheduledMessage(50L)
+        advanceUntilIdle()
+        assertEquals(listOf(chatId to 50L), fakeClient.cancelledScheduledMessages)
+        assertEquals(1, viewModel.uiState.value.scheduledMessages.size)
+        assertEquals("Afternoon sync", viewModel.uiState.value.scheduledMessages.single().text)
+
+        // Send remaining scheduled message now -> clears scheduled list & refreshes chat messages
+        viewModel.sendScheduledMessageNow(secondScheduled.messageId)
+        advanceUntilIdle()
+        assertEquals(listOf(chatId to secondScheduled.messageId), fakeClient.sentScheduledMessagesNow)
+        assertTrue(viewModel.uiState.value.scheduledMessages.isEmpty())
+        assertTrue(viewModel.uiState.value.messages.any { it.text == "Afternoon sync" })
     }
 }
