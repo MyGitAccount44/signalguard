@@ -157,6 +157,7 @@ import com.tgspamshield.ui.common.InlineVideoPlayerView
 import com.tgspamshield.ui.common.LinkifiedMessageText
 import com.tgspamshield.ui.common.LoopingGifVideoView
 import com.tgspamshield.ui.common.MessageDeliveryStatusIcon
+import com.tgspamshield.ui.common.SwipeToReplyBox
 import com.tgspamshield.ui.common.TelegramLinkPreviewCard
 import com.tgspamshield.ui.common.VideoLightboxDialog
 import com.tgspamshield.ui.common.ZoomableMediaContainer
@@ -967,72 +968,78 @@ fun TelegramChatContent(
                                             modifier = Modifier.padding(vertical = 8.dp),
                                         )
                                     }
-                                    TelegramMessageBubble(
-                                        message = message,
-                                        lastReadOutboxMessageId = uiState.lastReadOutboxMessageId,
-                                        showSenderName = showSenderNameInBubbles && !isGroupedWithPrevious,
-                                        showSenderAvatarColumn = showSenderNameInBubbles && !message.isOutgoing,
-                                        showSenderAvatar = showSenderNameInBubbles && !message.isOutgoing && !isGroupedWithNext,
-                                        isGroupedWithNext = isGroupedWithNext,
-                                        downloadedPaths = uiState.downloadedPaths,
-                                        downloadingFileIds = uiState.downloadingFileIds,
-                                        isMultiSelectMode = isMultiSelectMode,
-                                        isSelected = message.id in uiState.selectedMessageIds,
-                                        isHighlighted = highlightedMessageId == message.id,
-                                        onRequestMediaDownload = onRequestMediaDownload,
-                                        onDownloadAndOpenDocument = { fileId, _ ->
-                                            pendingOpenDocumentFileId = fileId
-                                            onRequestMediaDownload(fileId)
-                                        },
-                                        onOpenDocument = { filePath, mimeType ->
-                                            openDownloadedDocument(
-                                                context = context,
-                                                filePath = filePath,
-                                                mimeType = mimeType,
-                                            )
-                                        },
-                                        onOpenLightbox = onOpenLightbox,
-                                        onOpenAnimationLightbox = onOpenAnimationLightbox,
-                                        onPlayVideo = onPlayVideo,
-                                        activeInlineVideoMessageId = activeInlineVideoMessageId,
-                                        inlineVideoMuted = inlineVideoMuted,
-                                        inlineVideoPaused = inlineVideoPaused,
-                                        onStartOrDownloadInlineVideo = { msgId, media, resolvedPath ->
-                                            if (resolvedPath != null) {
-                                                pendingPlayInlineVideoMessageId = null
-                                                activeInlineVideoMessageId = msgId
-                                                inlineVideoPaused = false
-                                            } else if (media.fileId > 0) {
-                                                pendingPlayInlineVideoMessageId = msgId
-                                                onRequestMediaDownload(media.fileId)
-                                            }
-                                        },
-                                        onToggleInlineVideoPlay = {
-                                            inlineVideoPaused = !inlineVideoPaused
-                                        },
-                                        onToggleInlineVideoMute = {
-                                            inlineVideoMuted = !inlineVideoMuted
-                                        },
-                                        onExpandInlineVideoFullscreen = { path ->
-                                            inlineVideoPaused = true
-                                            activeVideoLightbox = path
-                                        },
-                                        onOpenMessageActions = onOpenMessageActions,
-                                        onDoubleTapMessage = onDoubleTapMessage,
-                                        onEnterSelectionMode = onEnterSelectionMode,
-                                        onToggleSelection = onToggleMessageSelection,
-                                        onToggleReaction = onToggleReaction,
-                                        onInspectReaction = { msg, emoji ->
-                                            onInspectMessageReactions(msg.id, emoji)
-                                        },
-                                        onJumpToMessage = onJumpToMessage,
-                                        onMentionClick = effectiveOnMentionClick,
-                                        loadingInlineButtonKey = uiState.loadingInlineButtonKey,
-                                        onInlineButtonClick = onInlineButtonClick,
-                                        modifier = Modifier.padding(
-                                            top = if (isGroupedWithPrevious) 2.dp else 8.dp,
-                                        ),
-                                    )
+                                    SwipeToReplyBox(
+                                        enabled = !isMultiSelectMode && uiState.kind != TelegramChatKind.CHANNEL,
+                                        onReply = { onStartReply(message) },
+                                        modifier = Modifier.fillMaxWidth(),
+                                    ) {
+                                        TelegramMessageBubble(
+                                            message = message,
+                                            lastReadOutboxMessageId = uiState.lastReadOutboxMessageId,
+                                            showSenderName = showSenderNameInBubbles && !isGroupedWithPrevious,
+                                            showSenderAvatarColumn = showSenderNameInBubbles && !message.isOutgoing,
+                                            showSenderAvatar = showSenderNameInBubbles && !message.isOutgoing && !isGroupedWithNext,
+                                            isGroupedWithNext = isGroupedWithNext,
+                                            downloadedPaths = uiState.downloadedPaths,
+                                            downloadingFileIds = uiState.downloadingFileIds,
+                                            isMultiSelectMode = isMultiSelectMode,
+                                            isSelected = message.id in uiState.selectedMessageIds,
+                                            isHighlighted = highlightedMessageId == message.id,
+                                            onRequestMediaDownload = onRequestMediaDownload,
+                                            onDownloadAndOpenDocument = { fileId, _ ->
+                                                pendingOpenDocumentFileId = fileId
+                                                onRequestMediaDownload(fileId)
+                                            },
+                                            onOpenDocument = { filePath, mimeType ->
+                                                openDownloadedDocument(
+                                                    context = context,
+                                                    filePath = filePath,
+                                                    mimeType = mimeType,
+                                                )
+                                            },
+                                            onOpenLightbox = onOpenLightbox,
+                                            onOpenAnimationLightbox = onOpenAnimationLightbox,
+                                            onPlayVideo = onPlayVideo,
+                                            activeInlineVideoMessageId = activeInlineVideoMessageId,
+                                            inlineVideoMuted = inlineVideoMuted,
+                                            inlineVideoPaused = inlineVideoPaused,
+                                            onStartOrDownloadInlineVideo = { msgId, media, resolvedPath ->
+                                                if (resolvedPath != null) {
+                                                    pendingPlayInlineVideoMessageId = null
+                                                    activeInlineVideoMessageId = msgId
+                                                    inlineVideoPaused = false
+                                                } else if (media.fileId > 0) {
+                                                    pendingPlayInlineVideoMessageId = msgId
+                                                    onRequestMediaDownload(media.fileId)
+                                                }
+                                            },
+                                            onToggleInlineVideoPlay = {
+                                                inlineVideoPaused = !inlineVideoPaused
+                                            },
+                                            onToggleInlineVideoMute = {
+                                                inlineVideoMuted = !inlineVideoMuted
+                                            },
+                                            onExpandInlineVideoFullscreen = { path ->
+                                                inlineVideoPaused = true
+                                                activeVideoLightbox = path
+                                            },
+                                            onOpenMessageActions = onOpenMessageActions,
+                                            onDoubleTapMessage = onDoubleTapMessage,
+                                            onEnterSelectionMode = onEnterSelectionMode,
+                                            onToggleSelection = onToggleMessageSelection,
+                                            onToggleReaction = onToggleReaction,
+                                            onInspectReaction = { msg, emoji ->
+                                                onInspectMessageReactions(msg.id, emoji)
+                                            },
+                                            onJumpToMessage = onJumpToMessage,
+                                            onMentionClick = effectiveOnMentionClick,
+                                            loadingInlineButtonKey = uiState.loadingInlineButtonKey,
+                                            onInlineButtonClick = onInlineButtonClick,
+                                            modifier = Modifier.padding(
+                                                top = if (isGroupedWithPrevious) 2.dp else 8.dp,
+                                            ),
+                                        )
+                                    }
                                 }
                             }
                             if (uiState.isLoadingOlder) {

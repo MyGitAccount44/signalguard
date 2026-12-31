@@ -166,3 +166,34 @@ fun InboxMediaPreview(
         )
     }
 }
+
+@Composable
+fun InboxDraftPreview(
+    draftText: String,
+    draftKey: String,
+    modifier: Modifier = Modifier,
+) {
+    val errorColor = MaterialTheme.colorScheme.error
+    val bodyColor = MaterialTheme.colorScheme.onSurfaceVariant
+    val cleanDraft = draftText.trim().replace('\n', ' ')
+    Text(
+        text = buildAnnotatedString {
+            withStyle(
+                SpanStyle(
+                    color = errorColor,
+                    fontWeight = FontWeight.SemiBold,
+                ),
+            ) {
+                append("Draft: ")
+            }
+            withStyle(SpanStyle(color = bodyColor)) {
+                append(cleanDraft)
+            }
+        },
+        style = MaterialTheme.typography.bodyMedium,
+        maxLines = 1,
+        overflow = TextOverflow.Ellipsis,
+        modifier = modifier.testTag("inbox_draft_$draftKey"),
+    )
+}
+

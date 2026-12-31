@@ -6,12 +6,17 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
 import com.tgspamshield.SharedMediaItem
+import com.tgspamshield.domain.repository.DraftRepository
 import com.tgspamshield.domain.repository.SettingsRepository
 import com.tgspamshield.domain.sms.IncomingSmsNotifier
 import com.tgspamshield.domain.sms.SmsMessageRecord
 import com.tgspamshield.domain.sms.SmsStore
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -35,6 +40,7 @@ data class SmsThreadUiState(
     val defaultReactionEmoji: String = "❤️",
     val selectedMessageIds: Set<Long> = emptySet(),
     val actionMenuMessage: SmsMessageRecord? = null,
+    val replyingToMessage: SmsMessageRecord? = null,
     val showForwardDialogForText: String? = null,
     val scrollToBottomNonce: Int = 0,
 )
@@ -50,6 +56,7 @@ class SmsThreadViewModel(
     initialMediaPath: String? = null,
     initialMediaMimeType: String? = null,
     initialShareNonce: Long = 0L,
+    private val draftRepository: DraftRepository? = null,
 ) : ViewModel() {
 
     private val cleanInitialMediaPath = initialMediaPath?.trim()?.takeIf { it.isNotEmpty() }
@@ -59,12 +66,21 @@ class SmsThreadViewModel(
         null
     }
     private var appliedShareNonce: Long = initialShareNonce
+    private var draftSaveJob: Job? = null
+
+    private val resolvedInitialDraft: String = initialDraft.ifEmpty {
+        if (initialThreadId > 0L) {
+            draftRepository?.drafts?.value?.get(DraftRepository.smsKey(initialThreadId)).orEmpty()
+        } else {
+            ""
+        }
+    }
 
     private val _uiState = MutableStateFlow(
         SmsThreadUiState(
             threadId = initialThreadId,
             address = initialAddress,
-            draft = initialDraft,
+            draft = resolvedInitialDraft,
             stagedMediaPath = cleanInitialMediaPath,
             stagedMediaMimeType = cleanInitialMediaMime,
             defaultReactionEmoji = settingsRepository?.settings?.value?.defaultReactionEmoji
@@ -103,8 +119,49 @@ class SmsThreadViewModel(
         loadMessages(markRead = true)
     }
 
+    fun onDraftTextChanged(value: String) {
+        onDraftChange(value)
+    }
+
     fun onDraftChange(value: String) {
         _uiState.update { it.copy(draft = value) }
+        scheduleDraftSave(value)
+    }
+
+    fun startReply(message: SmsMessageRecord) {
+        _uiState.update {
+            it.copy(
+                replyingToMessage = message,
+                actionMenuMessage = null,
+            )
+        }
+    }
+
+    fun cancelReply() {
+        _uiState.update { it.copy(replyingToMessage = null) }
+    }
+
+    private fun scheduleDraftSave(value: String) {
+        val repo = draftRepository ?: return
+        val threadId = _uiState.value.threadId
+        if (threadId <= 0L) return
+        val key = DraftRepository.smsKey(threadId)
+        draftSaveJob?.cancel()
+        draftSaveJob = viewModelScope.launch {
+            delay(300L)
+            repo.saveDraft(key, value)
+        }
+    }
+
+    private fun clearSavedDraft(threadId: Long = _uiState.value.threadId) {
+        draftSaveJob?.cancel()
+        draftSaveJob = null
+        val repo = draftRepository ?: return
+        if (threadId <= 0L) return
+        val key = DraftRepository.smsKey(threadId)
+        viewModelScope.launch {
+            repo.clearDraft(key)
+        }
     }
 
     fun stageMediaFromUri(
@@ -245,16 +302,23 @@ class SmsThreadViewModel(
         if (current.isSending) return
 
         val address = current.address.trim()
-        val body = current.draft.trim()
+        val rawBody = current.draft.trim()
+        val replyTarget = current.replyingToMessage
         val stagedPath = current.stagedMediaPath
         val stagedMime = current.stagedMediaMimeType
-        if (address.isBlank() || (body.isBlank() && stagedPath.isNullOrBlank())) return
+        if (address.isBlank() || (rawBody.isBlank() && stagedPath.isNullOrBlank())) return
 
         if (!hasSendPermission) {
             _uiState.update {
                 it.copy(errorMessage = "Grant SEND_SMS permission to send messages.")
             }
             return
+        }
+
+        val body = if (rawBody.isNotBlank()) {
+            formatSmsReplyBody(replyTarget, rawBody)
+        } else {
+            ""
         }
 
         _uiState.update { it.copy(isSending = true, errorMessage = null) }
@@ -287,10 +351,15 @@ class SmsThreadViewModel(
                             ?: currentThreadId
                     }
 
+                    clearSavedDraft(resolvedThreadId)
+                    if (currentThreadId > 0L && currentThreadId != resolvedThreadId) {
+                        clearSavedDraft(currentThreadId)
+                    }
                     _uiState.update {
                         it.copy(
                             threadId = resolvedThreadId,
                             draft = "",
+                            replyingToMessage = null,
                             stagedMediaPath = null,
                             stagedMediaMimeType = null,
                             isSending = false,
@@ -347,10 +416,15 @@ class SmsThreadViewModel(
                     null
                 }
 
+                clearSavedDraft(updatedThreadId)
+                if (currentThreadId > 0L && currentThreadId != updatedThreadId) {
+                    clearSavedDraft(currentThreadId)
+                }
                 _uiState.update {
                     it.copy(
                         threadId = updatedThreadId,
                         draft = "",
+                        replyingToMessage = null,
                         isSending = false,
                         errorMessage = saveWarning,
                         scrollToBottomNonce = if (updatedThreadId <= 0L) {
@@ -457,10 +531,17 @@ class SmsThreadViewModel(
                         (lastError?.let { " ($it)" } ?: "")
                 }
 
+                if (successCount > 0) {
+                    clearSavedDraft(resolvedThreadId)
+                    if (currentThreadId > 0L && currentThreadId != resolvedThreadId) {
+                        clearSavedDraft(currentThreadId)
+                    }
+                }
                 _uiState.update {
                     it.copy(
                         threadId = resolvedThreadId,
                         draft = if (successCount > 0) "" else it.draft,
+                        replyingToMessage = if (successCount > 0) null else it.replyingToMessage,
                         stagedMediaPath = if (successCount > 0) null else it.stagedMediaPath,
                         stagedMediaMimeType = if (successCount > 0) null else it.stagedMediaMimeType,
                         isSending = false,
@@ -720,6 +801,14 @@ class SmsThreadViewModel(
 
     override fun onCleared() {
         val currentThreadId = _uiState.value.threadId
+        if (draftRepository != null && currentThreadId > 0L && draftSaveJob?.isActive == true) {
+            val textToFlush = _uiState.value.draft
+            val key = DraftRepository.smsKey(currentThreadId)
+            CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate).launch {
+                draftRepository.saveDraft(key, textToFlush)
+            }
+        }
+        draftSaveJob?.cancel()
         if (currentThreadId > 0L && incomingSmsNotifier?.activeThreadId == currentThreadId) {
             incomingSmsNotifier.activeThreadId = null
         }
@@ -737,6 +826,7 @@ class SmsThreadViewModel(
             initialMediaPath: String? = null,
             initialMediaMimeType: String? = null,
             initialShareNonce: Long = 0L,
+            draftRepository: DraftRepository? = null,
         ): ViewModelProvider.Factory = object : ViewModelProvider.Factory {
             @Suppress("UNCHECKED_CAST")
             override fun <T : ViewModel> create(modelClass: Class<T>): T {
@@ -753,9 +843,31 @@ class SmsThreadViewModel(
                     initialMediaPath = initialMediaPath,
                     initialMediaMimeType = initialMediaMimeType,
                     initialShareNonce = initialShareNonce,
+                    draftRepository = draftRepository,
                 ) as T
             }
         }
+    }
+}
+
+internal fun formatSmsReplyBody(replyTarget: SmsMessageRecord?, rawBody: String): String {
+    val trimmedBody = rawBody.trim()
+    if (replyTarget == null) return trimmedBody
+    val snippet = replyTarget.body
+        .replace(Regex("\\s+"), " ")
+        .trim()
+        .let { clean ->
+            when {
+                clean.isNotEmpty() -> clean.take(80)
+                !replyTarget.mediaUri.isNullOrBlank() -> "[Media]"
+                else -> ""
+            }
+        }
+    if (snippet.isEmpty()) return trimmedBody
+    return if (trimmedBody.isEmpty()) {
+        "> $snippet"
+    } else {
+        "> $snippet\n$trimmedBody"
     }
 }
 

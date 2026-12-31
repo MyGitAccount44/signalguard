@@ -88,13 +88,18 @@ import com.tgspamshield.domain.messaging.MessageSource
 import com.tgspamshield.domain.messaging.TelegramChatKind
 import com.tgspamshield.domain.messaging.TelegramChatSummary
 import com.tgspamshield.domain.messaging.UnifiedConversation
+import com.tgspamshield.domain.messaging.isDialablePhoneNumber
 import com.tgspamshield.domain.model.UserProfile
+import com.tgspamshield.domain.repository.DraftRepository
 import com.tgspamshield.sms.DefaultSmsRoleHelper
 import com.tgspamshield.ui.common.ChannelIconBadge
 import com.tgspamshield.ui.common.ConversationAvatar
+import com.tgspamshield.ui.common.InboxDraftPreview
 import com.tgspamshield.ui.common.InboxMediaPreview
 import com.tgspamshield.ui.common.InboxSearchBar
+import com.tgspamshield.ui.common.SwipeToCallRow
 import com.tgspamshield.ui.common.formatRelativeTimestamp
+import com.tgspamshield.ui.common.launchDialer
 import com.tgspamshield.ui.telegram.NewTelegramChatDialog
 import com.tgspamshield.ui.telegram.NewTelegramChatMode
 import kotlinx.coroutines.launch
@@ -106,6 +111,7 @@ fun UnifiedInboxRoute(
     onOpenTelegramChat: (chatId: Long, title: String, kind: TelegramChatKind, peerUserId: Long?) -> Unit,
     onOpenSmsThread: (threadId: Long, address: String) -> Unit,
     modifier: Modifier = Modifier,
+    drafts: Map<String, String> = emptyMap(),
 ) {
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
     val context = LocalContext.current
@@ -161,6 +167,7 @@ fun UnifiedInboxRoute(
         onLoadContacts = viewModel::loadContacts,
         onCreatePrivateChat = viewModel::createPrivateChat,
         onCreateGroupChat = viewModel::createBasicGroupChat,
+        drafts = drafts,
     )
 }
 
@@ -197,12 +204,16 @@ fun UnifiedInboxContent(
             kind = TelegramChatKind.BASIC_GROUP,
         )
     },
+    drafts: Map<String, String> = emptyMap(),
+    onDialNumber: ((String) -> Unit)? = null,
     listState: LazyListState = rememberLazyListState(),
 ) {
     var isSearchExpanded by remember { mutableStateOf(false) }
     var searchQuery by remember { mutableStateOf("") }
     val searchFocusRequester = remember { FocusRequester() }
     val coroutineScope = rememberCoroutineScope()
+    val context = LocalContext.current
+    val effectiveOnDial = onDialNumber ?: { phone -> launchDialer(context, phone) }
     val lifecycleOwner = LocalLifecycleOwner.current
 
     DisposableEffect(lifecycleOwner, listState) {
@@ -521,36 +532,52 @@ fun UnifiedInboxContent(
                             val isOnline = item.source == MessageSource.TELEGRAM &&
                                 item.telegramChatKind == TelegramChatKind.PRIVATE &&
                                 (item.isOnline || (item.peerUserId != null && item.peerUserId in uiState.onlineUserIds))
-                            UnifiedConversationRow(
-                                item = item,
-                                avatarLocalPath = resolvedAvatarPath,
-                                thumbnailLocalPath = resolvedThumbnailPath,
-                                isOnline = isOnline,
-                                isSelected = isSelected,
-                                onClick = {
-                                    if (isSelectionMode) {
-                                        onToggleSelection(item.key)
-                                    } else {
-                                        when (item.source) {
-                                            MessageSource.TELEGRAM -> {
-                                                onOpenTelegramChat(
-                                                    item.id,
-                                                    item.title,
-                                                    item.telegramChatKind ?: TelegramChatKind.PRIVATE,
-                                                    item.peerUserId,
-                                                )
-                                            }
-                                            MessageSource.SMS -> {
-                                                onOpenSmsThread(
-                                                    item.id,
-                                                    item.smsAddress.orEmpty(),
-                                                )
+                            val smsAddress = item.smsAddress.orEmpty()
+                            val canDial = !isSelectionMode &&
+                                item.source == MessageSource.SMS &&
+                                isDialablePhoneNumber(smsAddress)
+                            val draftKey = when (item.source) {
+                                MessageSource.TELEGRAM -> DraftRepository.telegramKey(item.id)
+                                MessageSource.SMS -> if (item.id > 0L) DraftRepository.smsKey(item.id) else null
+                            }
+                            val draftText = draftKey?.let { drafts[it] }?.takeIf { it.isNotBlank() }
+                            SwipeToCallRow(
+                                enabled = canDial,
+                                onDial = { effectiveOnDial(smsAddress) },
+                            ) {
+                                UnifiedConversationRow(
+                                    item = item,
+                                    avatarLocalPath = resolvedAvatarPath,
+                                    thumbnailLocalPath = resolvedThumbnailPath,
+                                    isOnline = isOnline,
+                                    isSelected = isSelected,
+                                    draftKey = draftKey,
+                                    draftText = draftText,
+                                    onClick = {
+                                        if (isSelectionMode) {
+                                            onToggleSelection(item.key)
+                                        } else {
+                                            when (item.source) {
+                                                MessageSource.TELEGRAM -> {
+                                                    onOpenTelegramChat(
+                                                        item.id,
+                                                        item.title,
+                                                        item.telegramChatKind ?: TelegramChatKind.PRIVATE,
+                                                        item.peerUserId,
+                                                    )
+                                                }
+                                                MessageSource.SMS -> {
+                                                    onOpenSmsThread(
+                                                        item.id,
+                                                        item.smsAddress.orEmpty(),
+                                                    )
+                                                }
                                             }
                                         }
-                                    }
-                                },
-                                onLongClick = { onToggleSelection(item.key) },
-                            )
+                                    },
+                                    onLongClick = { onToggleSelection(item.key) },
+                                )
+                            }
                             if (index < displayedItems.lastIndex) {
                                 HorizontalDivider(
                                     modifier = Modifier.padding(start = 74.dp, end = 16.dp),
@@ -752,6 +779,8 @@ private fun UnifiedConversationRow(
     thumbnailLocalPath: String?,
     isOnline: Boolean,
     isSelected: Boolean,
+    draftKey: String?,
+    draftText: String?,
     onClick: () -> Unit,
     onLongClick: () -> Unit,
     modifier: Modifier = Modifier,
@@ -814,14 +843,21 @@ private fun UnifiedConversationRow(
                 }
             }
 
-            InboxMediaPreview(
-                previewText = item.snippet,
-                senderName = item.lastMessageSenderName,
-                thumbnailPath = thumbnailLocalPath,
-                isMediaFlag = item.lastMessageIsMedia,
-                hasUnread = hasUnread,
-                thumbnailTestTag = "unified_media_thumb_${item.key}",
-            )
+            if (draftText != null && draftKey != null) {
+                InboxDraftPreview(
+                    draftText = draftText,
+                    draftKey = draftKey,
+                )
+            } else {
+                InboxMediaPreview(
+                    previewText = item.snippet,
+                    senderName = item.lastMessageSenderName,
+                    thumbnailPath = thumbnailLocalPath,
+                    isMediaFlag = item.lastMessageIsMedia,
+                    hasUnread = hasUnread,
+                    thumbnailTestTag = "unified_media_thumb_${item.key}",
+                )
+            }
         }
 
         if (formattedDate.isNotEmpty() || hasUnread) {

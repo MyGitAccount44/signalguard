@@ -1,6 +1,7 @@
 package com.tgspamshield.di
 
 import android.content.Context
+import com.tgspamshield.data.local.DraftStore
 import com.tgspamshield.data.local.SettingsStore
 import com.tgspamshield.data.local.ShieldDatabase
 import com.tgspamshield.data.repository.RoomAllowlistRepository
@@ -18,6 +19,7 @@ import com.tgspamshield.domain.processor.ActionThrottler
 import com.tgspamshield.domain.processor.EventProcessor
 import com.tgspamshield.domain.repository.AllowlistRepository
 import com.tgspamshield.domain.repository.BlockedEventRepository
+import com.tgspamshield.domain.repository.DraftRepository
 import com.tgspamshield.domain.repository.SettingsRepository
 import com.tgspamshield.domain.sms.IncomingSmsNotifier
 import com.tgspamshield.domain.sms.SmsProcessor
@@ -57,6 +59,7 @@ interface AppContainer {
     val smsProcessor: SmsProcessor
     val updateRepository: UpdateRepository
     val apkInstaller: ApkInstaller
+    val draftRepository: DraftRepository
     fun close()
 }
 
@@ -79,6 +82,7 @@ class DefaultAppContainer(
     smsProcessorOverride: SmsProcessor? = null,
     updateRepositoryOverride: UpdateRepository? = null,
     apkInstallerOverride: ApkInstaller? = null,
+    draftRepositoryOverride: DraftRepository? = null,
 ) : AppContainer {
     override val appContext: Context = context.applicationContext
     override val applicationScope: CoroutineScope = CoroutineScope(SupervisorJob() + mainDispatcher)
@@ -143,6 +147,9 @@ class DefaultAppContainer(
 
     override val apkInstaller: ApkInstaller =
         apkInstallerOverride ?: AndroidApkInstaller(appContext)
+
+    override val draftRepository: DraftRepository =
+        draftRepositoryOverride ?: DraftStore.getOrCreateDefault(appContext, applicationScope)
 
     init {
         applicationScope.launch {
