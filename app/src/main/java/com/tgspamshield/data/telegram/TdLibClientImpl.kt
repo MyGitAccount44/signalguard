@@ -9,6 +9,7 @@ import com.tgspamshield.domain.messaging.TelegramChatMessage
 import com.tgspamshield.domain.messaging.TelegramChatSummary
 import com.tgspamshield.domain.messaging.TelegramMediaKind
 import com.tgspamshield.domain.messaging.TelegramMessageReactor
+import com.tgspamshield.domain.messaging.TelegramPinnedMessage
 import com.tgspamshield.domain.messaging.TelegramReactionSender
 import com.tgspamshield.domain.messaging.TelegramReactionUpdate
 import com.tgspamshield.domain.messaging.TelegramReplyPreview
@@ -1474,6 +1475,111 @@ class TdLibClientImpl(
         }
     }
 
+    override suspend fun getPinnedMessage(chatId: Long): TelegramPinnedMessage? {
+        val pinned = try {
+            sendQuery<TdApi.Message>(TdApi.GetChatPinnedMessage(chatId))
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Throwable) {
+            null
+        } ?: return null
+        val fallbackChatTitle = chatCache[chatId]?.title.orEmpty()
+        val senderName = resolveSenderName(
+            senderId = pinned.senderId,
+            fallbackChatTitle = fallbackChatTitle,
+        )
+        val snippet = pinned.content.extractReplySnippet()
+            .ifBlank { pinned.content.extractMessageSnippet() }
+            .ifBlank { "Pinned message" }
+        return TelegramPinnedMessage(
+            messageId = pinned.id,
+            senderName = senderName,
+            snippet = snippet,
+        )
+    }
+
+    override suspend fun pinChatMessage(
+        chatId: Long,
+        messageId: Long,
+        disableNotification: Boolean,
+    ): Result<Unit> {
+        return try {
+            sendUnitQuery(
+                TdApi.PinChatMessage(
+                    /* chatId = */ chatId,
+                    /* messageId = */ messageId,
+                    /* disableNotification = */ disableNotification,
+                    /* onlyForSelf = */ false,
+                ),
+            )
+            _chatUpdates.tryEmit(chatId)
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (t: Throwable) {
+            Result.failure(t)
+        }
+    }
+
+    override suspend fun unpinChatMessage(
+        chatId: Long,
+        messageId: Long,
+    ): Result<Unit> {
+        return try {
+            sendUnitQuery(
+                TdApi.UnpinChatMessage(
+                    /* chatId = */ chatId,
+                    /* messageId = */ messageId,
+                ),
+            )
+            _chatUpdates.tryEmit(chatId)
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (t: Throwable) {
+            Result.failure(t)
+        }
+    }
+
+    override suspend fun sendScheduledTextMessage(
+        chatId: Long,
+        text: String,
+        sendDateEpochSec: Int,
+        replyToMessageId: Long?,
+    ): Result<Unit> {
+        if (text.isBlank()) {
+            return Result.failure(IllegalArgumentException("Message text is blank"))
+        }
+        val replyTo = replyToMessageId?.takeIf { it > 0L }?.let {
+            TdApi.InputMessageReplyToMessage(it, null, 0)
+        }
+        val options = TdApi.MessageSendOptions().apply {
+            schedulingState = TdApi.MessageSchedulingStateSendAtDate(sendDateEpochSec)
+        }
+        return try {
+            sendQuery<TdApi.Message>(
+                TdApi.SendMessage(
+                    /* chatId = */ chatId,
+                    /* topicId = */ null,
+                    /* replyTo = */ replyTo,
+                    /* options = */ options,
+                    /* replyMarkup = */ null,
+                    /* inputMessageContent = */ TdApi.InputMessageText(
+                        /* text = */ TdApi.FormattedText(text, null),
+                        /* linkPreviewOptions = */ null,
+                        /* clearDraft = */ true,
+                    ),
+                ),
+            )
+            _chatUpdates.tryEmit(chatId)
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (t: Throwable) {
+            Result.failure(t)
+        }
+    }
+
     override suspend fun blockSender(userId: Long) {
         sendUnitQuery(
             TdApi.SetMessageSenderBlockList(
@@ -1659,6 +1765,14 @@ class TdLibClientImpl(
             is TdApi.UpdateMessageInteractionInfo -> {
                 _chatUpdates.tryEmit(update.chatId)
                 handleUpdateMessageInteractionInfo(update)
+            }
+            is TdApi.UpdateMessageIsPinned -> {
+                chatCache[update.chatId]?.lastMessage?.let { lastMsg ->
+                    if (lastMsg.id == update.messageId) {
+                        lastMsg.isPinned = update.isPinned
+                    }
+                }
+                _chatUpdates.tryEmit(update.chatId)
             }
             is TdApi.UpdateChatNotificationSettings -> {
                 chatCache.computeIfPresent(update.chatId) { _, existing ->
@@ -2389,6 +2503,7 @@ class TdLibClientImpl(
             canBeDeletedForAll = message.isOutgoing,
             isPending = message.isSendingPending(),
             isEdited = message.isEditedMessage() || (editedMessageDates[message.chatId to message.id] ?: 0) > 0,
+            isPinned = message.isPinned,
             isAnimatedEmoji = isAnimatedEmoji,
             isLargeEmoji = isLargeEmoji,
             inlineKeyboard = effectiveReplyMarkup.extractInlineKeyboard(),

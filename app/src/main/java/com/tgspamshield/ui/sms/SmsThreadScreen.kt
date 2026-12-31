@@ -11,6 +11,7 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.core.content.FileProvider
+import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
@@ -55,6 +56,7 @@ import androidx.compose.material.icons.filled.Call
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.rounded.KeyboardArrowDown
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
@@ -127,6 +129,7 @@ import com.tgspamshield.ui.common.CompactMessageTextWithMeta
 import com.tgspamshield.ui.common.FloatingChatTopBar
 import com.tgspamshield.ui.common.FloatingComposerBar
 import com.tgspamshield.ui.common.GalleryPhotoIcon
+import com.tgspamshield.ui.common.InChatSearchBar
 import com.tgspamshield.ui.common.MessageDeliveryStatusIcon
 import com.tgspamshield.ui.common.SwipeToReplyBox
 import com.tgspamshield.ui.common.ZoomableMediaContainer
@@ -141,6 +144,7 @@ import com.tgspamshield.ui.theme.effectiveIncomingGradient
 import com.tgspamshield.ui.theme.effectiveOutgoingGradient
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.ByteArrayInputStream
@@ -293,6 +297,11 @@ fun SmsThreadRoute(
         onDeleteSelectedMessages = viewModel::deleteSelectedMessages,
         onStartReply = viewModel::startReply,
         onCancelReply = viewModel::cancelReply,
+        onOpenSearch = viewModel::openSearch,
+        onCloseSearch = viewModel::closeSearch,
+        onSearchQueryChange = viewModel::onSearchQueryChange,
+        onSearchPrevMatch = viewModel::prevSearchMatch,
+        onSearchNextMatch = viewModel::nextSearchMatch,
         onDialNumber = { phone -> launchDialer(context, phone) },
         snackbarHostState = snackbarHostState,
     )
@@ -326,6 +335,11 @@ fun SmsThreadContent(
     onDeleteSelectedMessages: () -> Unit = {},
     onStartReply: (SmsMessageRecord) -> Unit = {},
     onCancelReply: () -> Unit = {},
+    onOpenSearch: () -> Unit = {},
+    onCloseSearch: () -> Unit = {},
+    onSearchQueryChange: (String) -> Unit = {},
+    onSearchPrevMatch: () -> Unit = {},
+    onSearchNextMatch: () -> Unit = {},
     onDialNumber: ((String) -> Unit)? = null,
     snackbarHostState: SnackbarHostState = remember { SnackbarHostState() },
 ) {
@@ -348,7 +362,27 @@ fun SmsThreadContent(
     var previousLastMessageId by remember { mutableStateOf<Long?>(null) }
     var previousLastTimestampMs by remember { mutableStateOf<Long?>(null) }
     var previousMessageCount by remember { mutableStateOf(0) }
+    var highlightedMessageId by remember { mutableStateOf<Long?>(null) }
     val currentUiState by rememberUpdatedState(uiState)
+
+    LaunchedEffect(highlightedMessageId) {
+        if (highlightedMessageId != null) {
+            delay(1500L)
+            highlightedMessageId = null
+        }
+    }
+
+    val activeSearchMatchId = uiState.searchMatchIds.getOrNull(uiState.activeSearchMatchIndex)
+    LaunchedEffect(uiState.isSearchOpen, activeSearchMatchId, uiState.searchJumpNonce) {
+        if (uiState.isSearchOpen && activeSearchMatchId != null) {
+            val msgIndex = currentUiState.messages.indexOfFirst { it.id == activeSearchMatchId }
+            if (msgIndex >= 0) {
+                val lazyIndex = currentUiState.messages.lastIndex - msgIndex
+                listState.animateScrollToItem(lazyIndex)
+                highlightedMessageId = activeSearchMatchId
+            }
+        }
+    }
 
     LaunchedEffect(uiState.messages) {
         val messages = uiState.messages
@@ -393,7 +427,8 @@ fun SmsThreadContent(
         showDeleteConfirmDialog ||
         uiState.actionMenuMessage != null ||
         isMultiSelectMode ||
-        uiState.replyingToMessage != null
+        uiState.replyingToMessage != null ||
+        uiState.isSearchOpen
 
     BackHandler(enabled = hasActiveOverlayOrMode) {
         when {
@@ -403,6 +438,7 @@ fun SmsThreadContent(
             uiState.actionMenuMessage != null -> onCloseMessageActions()
             isMultiSelectMode -> onClearSelection()
             uiState.replyingToMessage != null -> onCancelReply()
+            uiState.isSearchOpen -> onCloseSearch()
         }
     }
 
@@ -591,6 +627,7 @@ fun SmsThreadContent(
                                             message = message,
                                             isMultiSelectMode = isMultiSelectMode,
                                             isSelected = message.id in uiState.selectedMessageIds,
+                                            isHighlighted = highlightedMessageId == message.id,
                                             isGroupedWithNext = isGroupedWithNext,
                                             onToggleSelection = { onToggleMessageSelection(message.id) },
                                             onOpenMediaLightbox = { mediaUri, isGif ->
@@ -658,61 +695,90 @@ fun SmsThreadContent(
                         .fillMaxWidth(),
                 ) {
                     if (!isMultiSelectMode) {
-                        FloatingChatTopBar(
-                            title = headerTitle,
-                            subtitle = if (hasDisplayName && uiState.address.isNotBlank()) {
-                                uiState.address
-                            } else {
-                                null
-                            },
-                            avatarTestTag = "sms_topbar_avatar",
-                            onBack = onBack,
-                            backButtonTestTag = "btn_sms_thread_back",
-                            barTestTag = "floating_sms_top_bar",
-                            trailingAction = { pillColor, borderColor ->
-                                Row(
-                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                ) {
-                                    if (isDialablePhoneNumber(uiState.address)) {
+                        if (uiState.isSearchOpen) {
+                            InChatSearchBar(
+                                query = uiState.searchQuery,
+                                onQueryChange = onSearchQueryChange,
+                                activeMatchIndex = uiState.activeSearchMatchIndex,
+                                totalMatches = uiState.searchMatchIds.size,
+                                onPrevMatch = onSearchPrevMatch,
+                                onNextMatch = onSearchNextMatch,
+                                onClose = onCloseSearch,
+                            )
+                        } else {
+                            FloatingChatTopBar(
+                                title = headerTitle,
+                                subtitle = if (hasDisplayName && uiState.address.isNotBlank()) {
+                                    uiState.address
+                                } else {
+                                    null
+                                },
+                                avatarTestTag = "sms_topbar_avatar",
+                                onBack = onBack,
+                                backButtonTestTag = "btn_sms_thread_back",
+                                barTestTag = "floating_sms_top_bar",
+                                trailingAction = { pillColor, borderColor ->
+                                    Row(
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                    ) {
                                         Surface(
-                                            onClick = { effectiveOnDial(uiState.address) },
+                                            onClick = onOpenSearch,
                                             shape = CircleShape,
                                             color = pillColor,
                                             contentColor = MaterialTheme.colorScheme.onSurface,
                                             border = BorderStroke(0.5.dp, borderColor),
                                             modifier = Modifier
                                                 .size(42.dp)
-                                                .testTag("btn_sms_dial"),
+                                                .testTag("btn_sms_chat_search"),
                                         ) {
                                             Box(contentAlignment = Alignment.Center) {
                                                 Icon(
-                                                    imageVector = Icons.Default.Call,
-                                                    contentDescription = "Dial",
+                                                    imageVector = Icons.Default.Search,
+                                                    contentDescription = "Search in chat",
+                                                )
+                                            }
+                                        }
+                                        if (isDialablePhoneNumber(uiState.address)) {
+                                            Surface(
+                                                onClick = { effectiveOnDial(uiState.address) },
+                                                shape = CircleShape,
+                                                color = pillColor,
+                                                contentColor = MaterialTheme.colorScheme.onSurface,
+                                                border = BorderStroke(0.5.dp, borderColor),
+                                                modifier = Modifier
+                                                    .size(42.dp)
+                                                    .testTag("btn_sms_dial"),
+                                            ) {
+                                                Box(contentAlignment = Alignment.Center) {
+                                                    Icon(
+                                                        imageVector = Icons.Default.Call,
+                                                        contentDescription = "Dial",
+                                                    )
+                                                }
+                                            }
+                                        }
+                                        Surface(
+                                            onClick = { showDeleteConfirmDialog = true },
+                                            shape = CircleShape,
+                                            color = pillColor,
+                                            contentColor = MaterialTheme.colorScheme.onSurface,
+                                            border = BorderStroke(0.5.dp, borderColor),
+                                            modifier = Modifier
+                                                .size(42.dp)
+                                                .testTag("btn_delete_sms_thread"),
+                                        ) {
+                                            Box(contentAlignment = Alignment.Center) {
+                                                Icon(
+                                                    imageVector = Icons.Default.Delete,
+                                                    contentDescription = "Delete thread",
                                                 )
                                             }
                                         }
                                     }
-                                    Surface(
-                                        onClick = { showDeleteConfirmDialog = true },
-                                        shape = CircleShape,
-                                        color = pillColor,
-                                        contentColor = MaterialTheme.colorScheme.onSurface,
-                                        border = BorderStroke(0.5.dp, borderColor),
-                                        modifier = Modifier
-                                            .size(42.dp)
-                                            .testTag("btn_delete_sms_thread"),
-                                    ) {
-                                        Box(contentAlignment = Alignment.Center) {
-                                            Icon(
-                                                imageVector = Icons.Default.Delete,
-                                                contentDescription = "Delete thread",
-                                            )
-                                        }
-                                    }
-                                }
-                            },
-                        )
+                                },
+                            )
+                        }
                     }
 
                     if (uiState.errorMessage != null) {
@@ -1065,6 +1131,7 @@ private fun SmsMessageBubble(
     message: SmsMessageRecord,
     isMultiSelectMode: Boolean,
     isSelected: Boolean,
+    isHighlighted: Boolean = false,
     isGroupedWithNext: Boolean = false,
     onToggleSelection: () -> Unit,
     onOpenMediaLightbox: (String, Boolean) -> Unit = { _, _ -> },
@@ -1074,6 +1141,14 @@ private fun SmsMessageBubble(
 ) {
     val context = LocalContext.current
     val appearance = LocalChatAppearance.current
+    val highlightColor by animateColorAsState(
+        targetValue = if (isHighlighted) {
+            MaterialTheme.colorScheme.primary.copy(alpha = 0.25f)
+        } else {
+            Color.Transparent
+        },
+        label = "smsJumpHighlightColor",
+    )
     val alignment = if (message.isIncoming) Alignment.Start else Alignment.End
     val bubbleShape = modernBubbleShape(
         isOutgoing = !message.isIncoming,
@@ -1100,20 +1175,19 @@ private fun SmsMessageBubble(
         lineHeight = (appearance.messageTextSizeSp * 1.35f).sp,
     )
 
+    val rowBackground = when {
+        isMultiSelectMode && isSelected -> MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.25f)
+        highlightColor != Color.Transparent -> highlightColor.copy(alpha = highlightColor.alpha * 0.45f)
+        else -> Color.Transparent
+    }
     Row(
         modifier = modifier
             .fillMaxWidth()
+            .clip(RoundedCornerShape(12.dp))
+            .background(rowBackground)
             .then(
                 if (isMultiSelectMode) {
-                    Modifier
-                        .background(
-                            if (isSelected) {
-                                MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.25f)
-                            } else {
-                                Color.Transparent
-                            },
-                        )
-                        .clickable { onToggleSelection() }
+                    Modifier.clickable { onToggleSelection() }
                 } else {
                     Modifier
                 },

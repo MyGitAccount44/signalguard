@@ -11,12 +11,14 @@ import com.tgspamshield.domain.messaging.TelegramChatSummary
 import com.tgspamshield.domain.messaging.TelegramMediaInfo
 import com.tgspamshield.domain.messaging.TelegramMediaKind
 import com.tgspamshield.domain.messaging.TelegramMessageReactor
+import com.tgspamshield.domain.messaging.TelegramPinnedMessage
 import com.tgspamshield.domain.messaging.TelegramReactionCount
 import com.tgspamshield.domain.messaging.TelegramReactionUpdate
 import com.tgspamshield.domain.messaging.TelegramReplyPreview
 import com.tgspamshield.domain.messaging.TelegramStickerFormat
 import com.tgspamshield.domain.messaging.TelegramStickerItem
 import com.tgspamshield.domain.messaging.TelegramStickerPackSummary
+import com.tgspamshield.domain.messaging.formatReplyMediaSnippet
 import com.tgspamshield.domain.messaging.toReplyPreview
 import com.tgspamshield.domain.model.IncomingEvent
 import com.tgspamshield.domain.model.TelegramInlineResult
@@ -203,6 +205,21 @@ class FakeTelegramClient(
     var defaultAvailableReactions: List<String> = TelegramClient.DEFAULT_TELEGRAM_REACTIONS
     val addedReactionsByMessage: MutableMap<Pair<Long, Long>, List<TelegramMessageReactor>> = mutableMapOf()
     val getMessageAddedReactionsCalls: MutableList<Triple<Long, Long, String?>> = mutableListOf()
+
+    data class ScheduledTextMessageRecord(
+        val chatId: Long,
+        val text: String,
+        val sendDateEpochSec: Int,
+        val replyToMessageId: Long?,
+    )
+
+    val pinnedMessageByChat: MutableMap<Long, TelegramPinnedMessage?> = mutableMapOf()
+    val pinChatMessageCalls: MutableList<Triple<Long, Long, Boolean>> = mutableListOf()
+    val unpinChatMessageCalls: MutableList<Pair<Long, Long>> = mutableListOf()
+    val scheduledTextMessages: MutableList<ScheduledTextMessageRecord> = mutableListOf()
+    var failNextPinChatMessage: Throwable? = null
+    var failNextUnpinChatMessage: Throwable? = null
+    var failNextSendScheduledTextMessage: Throwable? = null
 
     var failNextSubmitPhoneNumber: Throwable? = null
     var failNextSubmitAuthCode: Throwable? = null
@@ -1078,6 +1095,110 @@ class FakeTelegramClient(
             ),
         )
         chatUpdatesFlow.tryEmit(chatId)
+        return Result.success(Unit)
+    }
+
+    override suspend fun getPinnedMessage(chatId: Long): TelegramPinnedMessage? {
+        record("getPinnedMessage", chatId)
+        if (pinnedMessageByChat.containsKey(chatId)) {
+            return pinnedMessageByChat[chatId]
+        }
+        val pinnedMsg = messagesByChat[chatId]?.lastOrNull { it.isPinned } ?: return null
+        val snippet = formatReplyMediaSnippet(pinnedMsg.text, pinnedMsg.media).ifBlank { "Pinned message" }
+        return TelegramPinnedMessage(
+            messageId = pinnedMsg.id,
+            senderName = pinnedMsg.senderName,
+            snippet = snippet,
+        )
+    }
+
+    override suspend fun pinChatMessage(
+        chatId: Long,
+        messageId: Long,
+        disableNotification: Boolean,
+    ): Result<Unit> {
+        record("pinChatMessage", chatId)
+        failNextPinChatMessage?.let { error ->
+            failNextPinChatMessage = null
+            return Result.failure(error)
+        }
+        pinChatMessageCalls.add(Triple(chatId, messageId, disableNotification))
+        val chatMessages = messagesByChat[chatId]
+        var pinnedTarget: TelegramChatMessage? = null
+        if (chatMessages != null) {
+            for (i in chatMessages.indices) {
+                val msg = chatMessages[i]
+                if (msg.id == messageId) {
+                    val updated = msg.copy(isPinned = true)
+                    chatMessages[i] = updated
+                    pinnedTarget = updated
+                } else if (msg.isPinned) {
+                    chatMessages[i] = msg.copy(isPinned = false)
+                }
+            }
+        }
+        val snippet = if (pinnedTarget != null) {
+            formatReplyMediaSnippet(pinnedTarget.text, pinnedTarget.media).ifBlank { "Pinned message" }
+        } else {
+            "Pinned message"
+        }
+        pinnedMessageByChat[chatId] = TelegramPinnedMessage(
+            messageId = messageId,
+            senderName = pinnedTarget?.senderName.orEmpty(),
+            snippet = snippet,
+        )
+        chatUpdatesFlow.tryEmit(chatId)
+        return Result.success(Unit)
+    }
+
+    override suspend fun unpinChatMessage(
+        chatId: Long,
+        messageId: Long,
+    ): Result<Unit> {
+        record("unpinChatMessage", chatId)
+        failNextUnpinChatMessage?.let { error ->
+            failNextUnpinChatMessage = null
+            return Result.failure(error)
+        }
+        unpinChatMessageCalls.add(chatId to messageId)
+        val chatMessages = messagesByChat[chatId]
+        if (chatMessages != null) {
+            for (i in chatMessages.indices) {
+                val msg = chatMessages[i]
+                if (msg.id == messageId && msg.isPinned) {
+                    chatMessages[i] = msg.copy(isPinned = false)
+                }
+            }
+        }
+        if (pinnedMessageByChat[chatId]?.messageId == messageId || messageId == 0L) {
+            pinnedMessageByChat[chatId] = null
+        }
+        chatUpdatesFlow.tryEmit(chatId)
+        return Result.success(Unit)
+    }
+
+    override suspend fun sendScheduledTextMessage(
+        chatId: Long,
+        text: String,
+        sendDateEpochSec: Int,
+        replyToMessageId: Long?,
+    ): Result<Unit> {
+        record("sendScheduledTextMessage", chatId)
+        failNextSendScheduledTextMessage?.let { error ->
+            failNextSendScheduledTextMessage = null
+            return Result.failure(error)
+        }
+        if (text.isBlank()) {
+            return Result.failure(IllegalArgumentException("Message text is blank"))
+        }
+        scheduledTextMessages.add(
+            ScheduledTextMessageRecord(
+                chatId = chatId,
+                text = text,
+                sendDateEpochSec = sendDateEpochSec,
+                replyToMessageId = replyToMessageId,
+            ),
+        )
         return Result.success(Unit)
     }
 

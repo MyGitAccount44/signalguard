@@ -5,6 +5,7 @@ import com.tgspamshield.domain.messaging.TelegramChatKind
 import com.tgspamshield.domain.messaging.TelegramChatMessage
 import com.tgspamshield.domain.messaging.TelegramChatSummary
 import com.tgspamshield.domain.messaging.TelegramMessageReactor
+import com.tgspamshield.domain.messaging.TelegramPinnedMessage
 import com.tgspamshield.domain.messaging.TelegramReactionUpdate
 import com.tgspamshield.domain.messaging.TelegramStickerItem
 import com.tgspamshield.domain.messaging.TelegramStickerPackSummary
@@ -219,6 +220,28 @@ class NoOpTelegramClient : TelegramClient {
         replyToMessageId: Long?,
     ): Result<Unit> = if (stickerFileId <= 0) {
         Result.failure(IllegalArgumentException("Invalid sticker file ID"))
+    } else {
+        Result.success(Unit)
+    }
+
+    override suspend fun getPinnedMessage(chatId: Long): TelegramPinnedMessage? = null
+
+    override suspend fun pinChatMessage(
+        chatId: Long,
+        messageId: Long,
+        disableNotification: Boolean,
+    ): Result<Unit> = Result.success(Unit)
+
+    override suspend fun unpinChatMessage(chatId: Long, messageId: Long): Result<Unit> =
+        Result.success(Unit)
+
+    override suspend fun sendScheduledTextMessage(
+        chatId: Long,
+        text: String,
+        sendDateEpochSec: Int,
+        replyToMessageId: Long?,
+    ): Result<Unit> = if (text.isBlank()) {
+        Result.failure(IllegalArgumentException("Message text is blank"))
     } else {
         Result.success(Unit)
     }

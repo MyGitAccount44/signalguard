@@ -6,6 +6,7 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
 import com.tgspamshield.SharedMediaItem
+import com.tgspamshield.domain.messaging.ChatSearchMatcher
 import com.tgspamshield.domain.repository.DraftRepository
 import com.tgspamshield.domain.repository.SettingsRepository
 import com.tgspamshield.domain.sms.IncomingSmsNotifier
@@ -43,6 +44,11 @@ data class SmsThreadUiState(
     val replyingToMessage: SmsMessageRecord? = null,
     val showForwardDialogForText: String? = null,
     val scrollToBottomNonce: Int = 0,
+    val isSearchOpen: Boolean = false,
+    val searchQuery: String = "",
+    val searchMatchIds: List<Long> = emptyList(),
+    val activeSearchMatchIndex: Int = -1,
+    val searchJumpNonce: Int = 0,
 )
 
 class SmsThreadViewModel(
@@ -274,9 +280,17 @@ class SmsThreadViewModel(
                 }
                 val messages = smsStore.getMessagesForThread(threadId)
                     .sortedWith(compareBy<SmsMessageRecord> { it.dateEpochMs }.thenBy { it.id })
-                _uiState.update {
-                    it.copy(
+                _uiState.update { state ->
+                    val (matches, index) = recomputeSmsSearchMatches(
                         messages = messages,
+                        isSearchOpen = state.isSearchOpen,
+                        query = state.searchQuery,
+                        previousMatchId = state.searchMatchIds.getOrNull(state.activeSearchMatchIndex),
+                    )
+                    state.copy(
+                        messages = messages,
+                        searchMatchIds = matches,
+                        activeSearchMatchIndex = index,
                         isLoading = false,
                         errorMessage = null,
                     )
@@ -377,10 +391,18 @@ class SmsThreadViewModel(
                         incomingSmsNotifier?.cancelThreadNotification(resolvedThreadId)
                         val refreshed = smsStore.getMessagesForThread(resolvedThreadId)
                             .sortedWith(compareBy<SmsMessageRecord> { it.dateEpochMs }.thenBy { it.id })
-                        _uiState.update {
-                            it.copy(
+                        _uiState.update { state ->
+                            val (matches, index) = recomputeSmsSearchMatches(
                                 messages = refreshed,
-                                scrollToBottomNonce = it.scrollToBottomNonce + 1,
+                                isSearchOpen = state.isSearchOpen,
+                                query = state.searchQuery,
+                                previousMatchId = state.searchMatchIds.getOrNull(state.activeSearchMatchIndex),
+                            )
+                            state.copy(
+                                messages = refreshed,
+                                searchMatchIds = matches,
+                                activeSearchMatchIndex = index,
+                                scrollToBottomNonce = state.scrollToBottomNonce + 1,
                             )
                         }
                     }
@@ -440,10 +462,18 @@ class SmsThreadViewModel(
                     incomingSmsNotifier?.cancelThreadNotification(updatedThreadId)
                     val refreshed = smsStore.getMessagesForThread(updatedThreadId)
                         .sortedWith(compareBy<SmsMessageRecord> { it.dateEpochMs }.thenBy { it.id })
-                    _uiState.update {
-                        it.copy(
+                    _uiState.update { state ->
+                        val (matches, index) = recomputeSmsSearchMatches(
                             messages = refreshed,
-                            scrollToBottomNonce = it.scrollToBottomNonce + 1,
+                            isSearchOpen = state.isSearchOpen,
+                            query = state.searchQuery,
+                            previousMatchId = state.searchMatchIds.getOrNull(state.activeSearchMatchIndex),
+                        )
+                        state.copy(
+                            messages = refreshed,
+                            searchMatchIds = matches,
+                            activeSearchMatchIndex = index,
+                            scrollToBottomNonce = state.scrollToBottomNonce + 1,
                         )
                     }
                 }
@@ -795,6 +825,80 @@ class SmsThreadViewModel(
         }
     }
 
+    fun openSearch() {
+        _uiState.update { state ->
+            val (matches, index) = recomputeSmsSearchMatches(
+                messages = state.messages,
+                isSearchOpen = true,
+                query = state.searchQuery,
+                previousMatchId = null,
+            )
+            state.copy(
+                isSearchOpen = true,
+                searchMatchIds = matches,
+                activeSearchMatchIndex = index,
+                searchJumpNonce = if (matches.isNotEmpty()) state.searchJumpNonce + 1 else state.searchJumpNonce,
+            )
+        }
+    }
+
+    fun closeSearch() {
+        _uiState.update {
+            it.copy(
+                isSearchOpen = false,
+                searchQuery = "",
+                searchMatchIds = emptyList(),
+                activeSearchMatchIndex = -1,
+            )
+        }
+    }
+
+    fun onSearchQueryChange(query: String) {
+        _uiState.update { state ->
+            val (matches, index) = recomputeSmsSearchMatches(
+                messages = state.messages,
+                isSearchOpen = true,
+                query = query,
+                previousMatchId = null,
+            )
+            state.copy(
+                isSearchOpen = true,
+                searchQuery = query,
+                searchMatchIds = matches,
+                activeSearchMatchIndex = index,
+                searchJumpNonce = if (matches.isNotEmpty()) state.searchJumpNonce + 1 else state.searchJumpNonce,
+            )
+        }
+    }
+
+    fun nextSearchMatch() {
+        _uiState.update { state ->
+            val count = state.searchMatchIds.size
+            if (count == 0) return@update state
+            val nextIndex = if (state.activeSearchMatchIndex < 0) 0 else (state.activeSearchMatchIndex + 1) % count
+            state.copy(
+                activeSearchMatchIndex = nextIndex,
+                searchJumpNonce = state.searchJumpNonce + 1,
+            )
+        }
+    }
+
+    fun prevSearchMatch() {
+        _uiState.update { state ->
+            val count = state.searchMatchIds.size
+            if (count == 0) return@update state
+            val prevIndex = if (state.activeSearchMatchIndex <= 0) {
+                count - 1
+            } else {
+                (state.activeSearchMatchIndex - 1 + count) % count
+            }
+            state.copy(
+                activeSearchMatchIndex = prevIndex,
+                searchJumpNonce = state.searchJumpNonce + 1,
+            )
+        }
+    }
+
     fun dismissError() {
         _uiState.update { it.copy(errorMessage = null) }
     }
@@ -869,6 +973,24 @@ internal fun formatSmsReplyBody(replyTarget: SmsMessageRecord?, rawBody: String)
     } else {
         "> $snippet\n$trimmedBody"
     }
+}
+
+private fun recomputeSmsSearchMatches(
+    messages: List<SmsMessageRecord>,
+    isSearchOpen: Boolean,
+    query: String,
+    previousMatchId: Long?,
+): Pair<List<Long>, Int> {
+    if (!isSearchOpen || query.isBlank()) {
+        return emptyList<Long>() to -1
+    }
+    val matches = ChatSearchMatcher.findMatchingMessageIds(
+        messages = messages.map { it.id to it.body },
+        query = query,
+    )
+    if (matches.isEmpty()) return emptyList<Long>() to -1
+    val preservedIdx = previousMatchId?.let { matches.indexOf(it) }?.takeIf { it >= 0 } ?: 0
+    return matches to preservedIdx
 }
 
 private val mmsStagedSeq = AtomicInteger(0)

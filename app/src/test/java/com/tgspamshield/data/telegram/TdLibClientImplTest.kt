@@ -12,6 +12,7 @@ import com.tgspamshield.domain.messaging.TelegramInlineButtonType
 import com.tgspamshield.domain.messaging.TelegramInlineKeyboardButton
 import com.tgspamshield.domain.messaging.TelegramMediaKind
 import com.tgspamshield.domain.messaging.TelegramMessageReactor
+import com.tgspamshield.domain.messaging.TelegramPinnedMessage
 import com.tgspamshield.domain.messaging.TelegramReactionCount
 import com.tgspamshield.domain.messaging.TelegramReactionSender
 import com.tgspamshield.domain.messaging.TelegramReactionUpdate
@@ -6182,5 +6183,100 @@ class TdLibClientImplTest {
         )
         assertTrue(sendResult.isSuccess)
         assertEquals(1, fakeRaw.queriesOfType<TdApi.SendMessage>().size)
+    }
+
+    @Test
+    fun pinnedMessageGetPinUnpinAndUpdateMessageIsPinnedWorkCorrectly() = runTest {
+        val fakeRaw = FakeTdRawClient()
+        val client = createClient(fakeRaw = fakeRaw)
+        val alice = tdUser(id = 2002L, firstName = "Alice", lastName = "Smith")
+        bringClientToReady(client = client, fakeRaw = fakeRaw, contacts = listOf(alice))
+
+        fakeRaw.registerHandler<TdApi.GetChat> { query ->
+            tdChat(id = query.chatId, type = TdApi.ChatTypePrivate(2002L), title = "Alice Smith")
+        }
+        fakeRaw.registerHandler<TdApi.GetChatPinnedMessage> { query ->
+            if (query.chatId == 555L) {
+                tdMessage(
+                    id = 44L,
+                    chatId = 555L,
+                    senderUserId = 2002L,
+                    content = TdApi.MessageText(TdApi.FormattedText("Pinned announcement", emptyArray()), null, null),
+                ).apply { isPinned = true }
+            } else {
+                TdApi.Error(404, "Not found")
+            }
+        }
+        fakeRaw.registerHandler<TdApi.PinChatMessage> { TdApi.Ok() }
+        fakeRaw.registerHandler<TdApi.UnpinChatMessage> { TdApi.Ok() }
+
+        val pinned = client.getPinnedMessage(555L)
+        assertEquals(
+            TelegramPinnedMessage(
+                messageId = 44L,
+                senderName = "Alice Smith",
+                snippet = "Pinned announcement",
+            ),
+            pinned,
+        )
+        assertNull(client.getPinnedMessage(999L))
+
+        val chatUpdates = mutableListOf<Long>()
+        val collectJob = backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) {
+            client.chatUpdates.toList(chatUpdates)
+        }
+
+        val pinResult = client.pinChatMessage(chatId = 555L, messageId = 44L, disableNotification = true)
+        assertTrue(pinResult.isSuccess)
+        val pinQuery = fakeRaw.queriesOfType<TdApi.PinChatMessage>().single()
+        assertEquals(555L, pinQuery.chatId)
+        assertEquals(44L, pinQuery.messageId)
+        assertTrue(pinQuery.disableNotification)
+        assertFalse(pinQuery.onlyForSelf)
+
+        val unpinResult = client.unpinChatMessage(chatId = 555L, messageId = 44L)
+        assertTrue(unpinResult.isSuccess)
+        val unpinQuery = fakeRaw.queriesOfType<TdApi.UnpinChatMessage>().single()
+        assertEquals(555L, unpinQuery.chatId)
+        assertEquals(44L, unpinQuery.messageId)
+
+        fakeRaw.pushUpdate(TdApi.UpdateMessageIsPinned(555L, 44L, true))
+        advanceUntilIdle()
+        assertEquals(listOf(555L, 555L, 555L), chatUpdates)
+        collectJob.cancel()
+    }
+
+    @Test
+    fun sendScheduledTextMessageSendsMessageSchedulingStateSendAtDate() = runTest {
+        val fakeRaw = FakeTdRawClient()
+        val client = createClient(fakeRaw = fakeRaw)
+        bringClientToReady(client = client, fakeRaw = fakeRaw)
+
+        fakeRaw.registerHandler<TdApi.SendMessage> { query ->
+            tdMessage(
+                id = 700L,
+                chatId = query.chatId,
+                senderUserId = 1001L,
+                isOutgoing = true,
+            )
+        }
+
+        val scheduledEpoch = 1_800_000_000
+        val result = client.sendScheduledTextMessage(
+            chatId = 555L,
+            text = "Scheduled hello",
+            sendDateEpochSec = scheduledEpoch,
+            replyToMessageId = 12L,
+        )
+        assertTrue(result.isSuccess)
+
+        val sentQuery = fakeRaw.queriesOfType<TdApi.SendMessage>().single()
+        assertEquals(555L, sentQuery.chatId)
+        val reply = sentQuery.replyTo as TdApi.InputMessageReplyToMessage
+        assertEquals(12L, reply.messageId)
+        val scheduling = sentQuery.options.schedulingState as TdApi.MessageSchedulingStateSendAtDate
+        assertEquals(scheduledEpoch, scheduling.sendDate)
+        val content = sentQuery.inputMessageContent as TdApi.InputMessageText
+        assertEquals("Scheduled hello", content.text.text)
     }
 }

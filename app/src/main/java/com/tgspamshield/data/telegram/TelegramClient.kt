@@ -4,6 +4,7 @@ import com.tgspamshield.domain.messaging.TelegramCallbackAnswer
 import com.tgspamshield.domain.messaging.TelegramChatMessage
 import com.tgspamshield.domain.messaging.TelegramChatSummary
 import com.tgspamshield.domain.messaging.TelegramMessageReactor
+import com.tgspamshield.domain.messaging.TelegramPinnedMessage
 import com.tgspamshield.domain.messaging.TelegramReactionUpdate
 import com.tgspamshield.domain.messaging.TelegramStickerItem
 import com.tgspamshield.domain.messaging.TelegramStickerPackSummary
@@ -121,6 +122,23 @@ interface TelegramClient {
         emoji: String = "",
         replyToMessageId: Long? = null,
     ): Result<Unit> = Result.failure(UnsupportedOperationException("Stickers are not supported"))
+
+    suspend fun getPinnedMessage(chatId: Long): TelegramPinnedMessage? = null
+    suspend fun pinChatMessage(
+        chatId: Long,
+        messageId: Long,
+        disableNotification: Boolean = false,
+    ): Result<Unit> = Result.failure(UnsupportedOperationException("Pinning is not supported"))
+    suspend fun unpinChatMessage(
+        chatId: Long,
+        messageId: Long,
+    ): Result<Unit> = Result.failure(UnsupportedOperationException("Unpinning is not supported"))
+    suspend fun sendScheduledTextMessage(
+        chatId: Long,
+        text: String,
+        sendDateEpochSec: Int,
+        replyToMessageId: Long? = null,
+    ): Result<Unit> = Result.failure(UnsupportedOperationException("Scheduled messages are not supported"))
 
     suspend fun blockSender(userId: Long)
     suspend fun unblockSender(userId: Long)
