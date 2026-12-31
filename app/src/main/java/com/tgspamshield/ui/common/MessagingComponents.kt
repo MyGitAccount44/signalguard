@@ -2125,7 +2125,7 @@ private val ReceiptDoneAllIcon: ImageVector by lazy {
     }.build()
 }
 
-private val ReceiptScheduleIcon: ImageVector by lazy {
+internal val ReceiptScheduleIcon: ImageVector by lazy {
     ImageVector.Builder(
         name = "ReceiptSchedule",
         defaultWidth = 24.dp,

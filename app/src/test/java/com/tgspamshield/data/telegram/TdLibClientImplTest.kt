@@ -18,6 +18,7 @@ import com.tgspamshield.domain.messaging.TelegramReactionSender
 import com.tgspamshield.domain.messaging.TelegramReactionUpdate
 import com.tgspamshield.domain.messaging.TelegramReplyKeyboard
 import com.tgspamshield.domain.messaging.TelegramReplyPreview
+import com.tgspamshield.domain.messaging.TelegramScheduledMessage
 import com.tgspamshield.domain.messaging.TelegramStickerFormat
 import com.tgspamshield.domain.messaging.TelegramStickerItem
 import com.tgspamshield.domain.messaging.TelegramStickerPackSummary
@@ -6226,13 +6227,18 @@ class TdLibClientImplTest {
             client.chatUpdates.toList(chatUpdates)
         }
 
-        val pinResult = client.pinChatMessage(chatId = 555L, messageId = 44L, disableNotification = true)
+        val pinResult = client.pinChatMessage(
+            chatId = 555L,
+            messageId = 44L,
+            disableNotification = true,
+            onlyForSelf = true,
+        )
         assertTrue(pinResult.isSuccess)
         val pinQuery = fakeRaw.queriesOfType<TdApi.PinChatMessage>().single()
         assertEquals(555L, pinQuery.chatId)
         assertEquals(44L, pinQuery.messageId)
         assertTrue(pinQuery.disableNotification)
-        assertFalse(pinQuery.onlyForSelf)
+        assertTrue(pinQuery.onlyForSelf)
 
         val unpinResult = client.unpinChatMessage(chatId = 555L, messageId = 44L)
         assertTrue(unpinResult.isSuccess)
@@ -6321,5 +6327,72 @@ class TdLibClientImplTest {
         assertEquals("/cache/voice/voice_1.ogg", localFile.path)
         assertEquals(7, content.duration)
         assertTrue(content.waveform.contentEquals(waveformBytes))
+    }
+
+    @Test
+    fun scheduledMessagesGetCancelAndSendNowDispatchCorrectTdLibQueries() = runTest {
+        val fakeRaw = FakeTdRawClient()
+        val client = createClient(fakeRaw = fakeRaw)
+        bringClientToReady(client = client, fakeRaw = fakeRaw)
+
+        fakeRaw.registerHandler<TdApi.GetChatScheduledMessages> { query ->
+            val msgLater = tdMessage(
+                id = 902L,
+                chatId = query.chatId,
+                senderUserId = 1001L,
+                date = 1_700_000_000,
+                isOutgoing = true,
+                content = TdApi.MessageText(TdApi.FormattedText("Later note", emptyArray()), null, null),
+            ).apply {
+                schedulingState = TdApi.MessageSchedulingStateSendAtDate(1_800_007_200)
+            }
+            val msgEarlier = tdMessage(
+                id = 901L,
+                chatId = query.chatId,
+                senderUserId = 1001L,
+                date = 1_700_000_000,
+                isOutgoing = true,
+                content = TdApi.MessageText(TdApi.FormattedText("Earlier note", emptyArray()), null, null),
+            ).apply {
+                schedulingState = TdApi.MessageSchedulingStateSendAtDate(1_800_003_600)
+            }
+            TdApi.Messages(2, arrayOf(msgLater, msgEarlier))
+        }
+        fakeRaw.registerHandler<TdApi.DeleteMessages> { TdApi.Ok() }
+        fakeRaw.registerHandler<TdApi.EditMessageSchedulingState> { TdApi.Ok() }
+
+        val scheduled = client.getScheduledMessages(555L)
+        assertEquals(
+            listOf(
+                TelegramScheduledMessage(901L, "Earlier note", 1_800_003_600),
+                TelegramScheduledMessage(902L, "Later note", 1_800_007_200),
+            ),
+            scheduled,
+        )
+        val getQuery = fakeRaw.queriesOfType<TdApi.GetChatScheduledMessages>().single()
+        assertEquals(555L, getQuery.chatId)
+
+        val chatUpdates = mutableListOf<Long>()
+        val collectJob = backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) {
+            client.chatUpdates.toList(chatUpdates)
+        }
+
+        val cancelResult = client.cancelScheduledMessage(chatId = 555L, messageId = 901L)
+        assertTrue(cancelResult.isSuccess)
+        val deleteQuery = fakeRaw.queriesOfType<TdApi.DeleteMessages>().single()
+        assertEquals(555L, deleteQuery.chatId)
+        assertTrue(deleteQuery.messageIds.contentEquals(longArrayOf(901L)))
+        assertTrue(deleteQuery.revoke)
+
+        val sendNowResult = client.sendScheduledMessageNow(chatId = 555L, messageId = 902L)
+        assertTrue(sendNowResult.isSuccess)
+        val editQuery = fakeRaw.queriesOfType<TdApi.EditMessageSchedulingState>().single()
+        assertEquals(555L, editQuery.chatId)
+        assertEquals(902L, editQuery.messageId)
+        assertNull(editQuery.schedulingState)
+
+        advanceUntilIdle()
+        assertEquals(listOf(555L, 555L), chatUpdates)
+        collectJob.cancel()
     }
 }

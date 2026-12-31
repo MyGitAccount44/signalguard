@@ -153,6 +153,7 @@ import com.tgspamshield.domain.messaging.TelegramMessageReactor
 import com.tgspamshield.domain.messaging.TelegramPinnedMessage
 import com.tgspamshield.domain.messaging.TelegramReactionCount
 import com.tgspamshield.domain.messaging.TelegramReplyKeyboard
+import com.tgspamshield.domain.messaging.TelegramScheduledMessage
 import com.tgspamshield.domain.messaging.TelegramStickerFormat
 import com.tgspamshield.domain.messaging.TelegramStickerItem
 import com.tgspamshield.domain.messaging.VoiceWaveformCodec
@@ -177,6 +178,7 @@ import com.tgspamshield.ui.common.InlineVideoPlayerView
 import com.tgspamshield.ui.common.LinkifiedMessageText
 import com.tgspamshield.ui.common.LoopingGifVideoView
 import com.tgspamshield.ui.common.MessageDeliveryStatusIcon
+import com.tgspamshield.ui.common.ReceiptScheduleIcon
 import com.tgspamshield.ui.common.SwipeToReplyBox
 import com.tgspamshield.ui.common.TelegramLinkPreviewCard
 import com.tgspamshield.ui.common.VideoLightboxDialog
@@ -452,6 +454,8 @@ fun TelegramChatRoute(
         onPinMessage = viewModel::pinMessage,
         onUnpinMessage = viewModel::unpinMessage,
         onSendScheduledMessage = viewModel::sendScheduledMessage,
+        onCancelScheduledMessage = viewModel::cancelScheduledMessage,
+        onSendScheduledMessageNow = viewModel::sendScheduledMessageNow,
         isRecordingVoice = isRecordingVoice,
         voiceRecordingElapsedSec = voiceRecordingElapsedSec,
         voiceRecordingAmplitudes = voiceRecordingAmplitudes,
@@ -548,9 +552,11 @@ fun TelegramChatContent(
     onSearchQueryChange: (String) -> Unit = {},
     onSearchPrevMatch: () -> Unit = {},
     onSearchNextMatch: () -> Unit = {},
-    onPinMessage: (Long) -> Unit = {},
+    onPinMessage: (Long, Boolean) -> Unit = { _, _ -> },
     onUnpinMessage: (Long) -> Unit = {},
     onSendScheduledMessage: (Int) -> Unit = {},
+    onCancelScheduledMessage: (Long) -> Unit = {},
+    onSendScheduledMessageNow: (Long) -> Unit = {},
     isRecordingVoice: Boolean = false,
     voiceRecordingElapsedSec: Int = 0,
     voiceRecordingAmplitudes: List<Float> = emptyList(),
@@ -597,10 +603,20 @@ fun TelegramChatContent(
     var activeVideoLightbox by remember(uiState.chatId) { mutableStateOf<String?>(null) }
     var showEmojiPicker by remember(uiState.chatId) { mutableStateOf(false) }
     var showScheduleDialog by remember(uiState.chatId) { mutableStateOf(false) }
+    var showScheduledMessagesSheet by remember(uiState.chatId) { mutableStateOf(false) }
+    var pendingPinMessageId by remember(uiState.chatId) { mutableStateOf<Long?>(null) }
+
+    LaunchedEffect(uiState.scheduledMessages.isEmpty()) {
+        if (uiState.scheduledMessages.isEmpty()) {
+            showScheduledMessagesSheet = false
+        }
+    }
 
     val hasActiveOverlayOrMode = isRecordingVoice ||
         uiState.showForwardPickerForIds.isNotEmpty() ||
         uiState.pendingDeleteMessageIds.isNotEmpty() ||
+        pendingPinMessageId != null ||
+        showScheduledMessagesSheet ||
         showScheduleDialog ||
         activeVideoLightbox != null ||
         uiState.lightboxVideoPath != null ||
@@ -618,6 +634,8 @@ fun TelegramChatContent(
             isRecordingVoice -> onCancelVoiceRecord()
             uiState.showForwardPickerForIds.isNotEmpty() -> onDismissForwardPicker()
             uiState.pendingDeleteMessageIds.isNotEmpty() -> onDismissDeleteDialog()
+            pendingPinMessageId != null -> pendingPinMessageId = null
+            showScheduledMessagesSheet -> showScheduledMessagesSheet = false
             showScheduleDialog -> showScheduleDialog = false
             activeVideoLightbox != null || uiState.lightboxVideoPath != null -> {
                 activeVideoLightbox = null
@@ -886,14 +904,33 @@ fun TelegramChatContent(
             onTogglePin = { msg ->
                 if (isActionMessagePinned) {
                     onUnpinMessage(msg.id)
+                } else if (uiState.kind == TelegramChatKind.PRIVATE) {
+                    onCloseMessageActions()
+                    pendingPinMessageId = msg.id
                 } else {
-                    onPinMessage(msg.id)
+                    onPinMessage(msg.id, false)
                 }
             },
             onDelete = { msg -> onRequestDelete(listOf(msg.id)) },
             onSelect = { msg -> onEnterSelectionMode(msg.id) },
             onInspectReactions = { msg -> onInspectMessageReactions(msg.id, null) },
             onDismiss = onCloseMessageActions,
+        )
+    }
+
+    val pinTargetId = pendingPinMessageId
+    if (pinTargetId != null) {
+        PinConfirmDialog(
+            peerName = uiState.title,
+            onPinForBoth = {
+                pendingPinMessageId = null
+                onPinMessage(pinTargetId, false)
+            },
+            onPinForSelf = {
+                pendingPinMessageId = null
+                onPinMessage(pinTargetId, true)
+            },
+            onDismiss = { pendingPinMessageId = null },
         )
     }
 
@@ -904,6 +941,15 @@ fun TelegramChatContent(
                 onSendScheduledMessage(sendDateEpochSec)
             },
             onDismiss = { showScheduleDialog = false },
+        )
+    }
+
+    if (showScheduledMessagesSheet && uiState.scheduledMessages.isNotEmpty()) {
+        ScheduledMessagesDialog(
+            scheduledMessages = uiState.scheduledMessages,
+            onSendNow = onSendScheduledMessageNow,
+            onCancel = onCancelScheduledMessage,
+            onDismiss = { showScheduledMessagesSheet = false },
         )
     }
 
@@ -1144,77 +1190,85 @@ fun TelegramChatContent(
                                             modifier = Modifier.padding(vertical = 8.dp),
                                         )
                                     }
-                                    SwipeToReplyBox(
-                                        enabled = !isMultiSelectMode && uiState.kind != TelegramChatKind.CHANNEL,
-                                        onReply = { onStartReply(message) },
-                                        modifier = Modifier.fillMaxWidth(),
-                                    ) {
-                                        TelegramMessageBubble(
-                                            message = message,
-                                            lastReadOutboxMessageId = uiState.lastReadOutboxMessageId,
-                                            showSenderName = showSenderNameInBubbles && !isGroupedWithPrevious,
-                                            showSenderAvatarColumn = showSenderNameInBubbles && !message.isOutgoing,
-                                            showSenderAvatar = showSenderNameInBubbles && !message.isOutgoing && !isGroupedWithNext,
-                                            isGroupedWithNext = isGroupedWithNext,
-                                            downloadedPaths = uiState.downloadedPaths,
-                                            downloadingFileIds = uiState.downloadingFileIds,
-                                            isMultiSelectMode = isMultiSelectMode,
-                                            isSelected = message.id in uiState.selectedMessageIds,
-                                            isHighlighted = highlightedMessageId == message.id,
-                                            onRequestMediaDownload = onRequestMediaDownload,
-                                            onDownloadAndOpenDocument = { fileId, _ ->
-                                                pendingOpenDocumentFileId = fileId
-                                                onRequestMediaDownload(fileId)
-                                            },
-                                            onOpenDocument = { filePath, mimeType ->
-                                                openDownloadedDocument(
-                                                    context = context,
-                                                    filePath = filePath,
-                                                    mimeType = mimeType,
-                                                )
-                                            },
-                                            onOpenLightbox = onOpenLightbox,
-                                            onOpenAnimationLightbox = onOpenAnimationLightbox,
-                                            onPlayVideo = onPlayVideo,
-                                            activeInlineVideoMessageId = activeInlineVideoMessageId,
-                                            inlineVideoMuted = inlineVideoMuted,
-                                            inlineVideoPaused = inlineVideoPaused,
-                                            onStartOrDownloadInlineVideo = { msgId, media, resolvedPath ->
-                                                if (resolvedPath != null) {
-                                                    pendingPlayInlineVideoMessageId = null
-                                                    activeInlineVideoMessageId = msgId
-                                                    inlineVideoPaused = false
-                                                } else if (media.fileId > 0) {
-                                                    pendingPlayInlineVideoMessageId = msgId
-                                                    onRequestMediaDownload(media.fileId)
-                                                }
-                                            },
-                                            onToggleInlineVideoPlay = {
-                                                inlineVideoPaused = !inlineVideoPaused
-                                            },
-                                            onToggleInlineVideoMute = {
-                                                inlineVideoMuted = !inlineVideoMuted
-                                            },
-                                            onExpandInlineVideoFullscreen = { path ->
-                                                inlineVideoPaused = true
-                                                activeVideoLightbox = path
-                                            },
-                                            onOpenMessageActions = onOpenMessageActions,
-                                            onDoubleTapMessage = onDoubleTapMessage,
-                                            onEnterSelectionMode = onEnterSelectionMode,
-                                            onToggleSelection = onToggleMessageSelection,
-                                            onToggleReaction = onToggleReaction,
-                                            onInspectReaction = { msg, emoji ->
-                                                onInspectMessageReactions(msg.id, emoji)
-                                            },
-                                            onJumpToMessage = onJumpToMessage,
-                                            onMentionClick = effectiveOnMentionClick,
-                                            loadingInlineButtonKey = uiState.loadingInlineButtonKey,
-                                            onInlineButtonClick = onInlineButtonClick,
-                                            modifier = Modifier.padding(
-                                                top = if (isGroupedWithPrevious) 2.dp else 8.dp,
-                                            ),
+                                    if (message.isServiceMessage) {
+                                        ServiceMessagePill(
+                                            messageId = message.id,
+                                            text = message.text.ifBlank { "Service message" },
+                                            modifier = Modifier.padding(vertical = 6.dp),
                                         )
+                                    } else {
+                                        SwipeToReplyBox(
+                                            enabled = !isMultiSelectMode && uiState.kind != TelegramChatKind.CHANNEL,
+                                            onReply = { onStartReply(message) },
+                                            modifier = Modifier.fillMaxWidth(),
+                                        ) {
+                                            TelegramMessageBubble(
+                                                message = message,
+                                                lastReadOutboxMessageId = uiState.lastReadOutboxMessageId,
+                                                showSenderName = showSenderNameInBubbles && !isGroupedWithPrevious,
+                                                showSenderAvatarColumn = showSenderNameInBubbles && !message.isOutgoing,
+                                                showSenderAvatar = showSenderNameInBubbles && !message.isOutgoing && !isGroupedWithNext,
+                                                isGroupedWithNext = isGroupedWithNext,
+                                                downloadedPaths = uiState.downloadedPaths,
+                                                downloadingFileIds = uiState.downloadingFileIds,
+                                                isMultiSelectMode = isMultiSelectMode,
+                                                isSelected = message.id in uiState.selectedMessageIds,
+                                                isHighlighted = highlightedMessageId == message.id,
+                                                onRequestMediaDownload = onRequestMediaDownload,
+                                                onDownloadAndOpenDocument = { fileId, _ ->
+                                                    pendingOpenDocumentFileId = fileId
+                                                    onRequestMediaDownload(fileId)
+                                                },
+                                                onOpenDocument = { filePath, mimeType ->
+                                                    openDownloadedDocument(
+                                                        context = context,
+                                                        filePath = filePath,
+                                                        mimeType = mimeType,
+                                                    )
+                                                },
+                                                onOpenLightbox = onOpenLightbox,
+                                                onOpenAnimationLightbox = onOpenAnimationLightbox,
+                                                onPlayVideo = onPlayVideo,
+                                                activeInlineVideoMessageId = activeInlineVideoMessageId,
+                                                inlineVideoMuted = inlineVideoMuted,
+                                                inlineVideoPaused = inlineVideoPaused,
+                                                onStartOrDownloadInlineVideo = { msgId, media, resolvedPath ->
+                                                    if (resolvedPath != null) {
+                                                        pendingPlayInlineVideoMessageId = null
+                                                        activeInlineVideoMessageId = msgId
+                                                        inlineVideoPaused = false
+                                                    } else if (media.fileId > 0) {
+                                                        pendingPlayInlineVideoMessageId = msgId
+                                                        onRequestMediaDownload(media.fileId)
+                                                    }
+                                                },
+                                                onToggleInlineVideoPlay = {
+                                                    inlineVideoPaused = !inlineVideoPaused
+                                                },
+                                                onToggleInlineVideoMute = {
+                                                    inlineVideoMuted = !inlineVideoMuted
+                                                },
+                                                onExpandInlineVideoFullscreen = { path ->
+                                                    inlineVideoPaused = true
+                                                    activeVideoLightbox = path
+                                                },
+                                                onOpenMessageActions = onOpenMessageActions,
+                                                onDoubleTapMessage = onDoubleTapMessage,
+                                                onEnterSelectionMode = onEnterSelectionMode,
+                                                onToggleSelection = onToggleMessageSelection,
+                                                onToggleReaction = onToggleReaction,
+                                                onInspectReaction = { msg, emoji ->
+                                                    onInspectMessageReactions(msg.id, emoji)
+                                                },
+                                                onJumpToMessage = onJumpToMessage,
+                                                onMentionClick = effectiveOnMentionClick,
+                                                loadingInlineButtonKey = uiState.loadingInlineButtonKey,
+                                                onInlineButtonClick = onInlineButtonClick,
+                                                modifier = Modifier.padding(
+                                                    top = if (isGroupedWithPrevious) 2.dp else 8.dp,
+                                                ),
+                                            )
+                                        }
                                     }
                                 }
                             }
@@ -1471,6 +1525,15 @@ fun TelegramChatContent(
                         )
                     }
                 } else {
+                    if (uiState.scheduledMessages.isNotEmpty()) {
+                        ScheduledMessagesBanner(
+                            scheduledMessages = uiState.scheduledMessages,
+                            pillColor = bottomPillColor,
+                            pillBorder = bottomPillBorder,
+                            onClick = { showScheduledMessagesSheet = true },
+                        )
+                    }
+
                     val editingMessage = uiState.editingMessage
                     if (editingMessage != null) {
                         Surface(
@@ -4051,6 +4114,7 @@ private fun isSameTelegramSender(
     previous: TelegramChatMessage,
     current: TelegramChatMessage,
 ): Boolean {
+    if (previous.isServiceMessage || current.isServiceMessage) return false
     if (previous.isOutgoing != current.isOutgoing) return false
     if (current.isOutgoing) return true
     val prevId = previous.senderUserId
@@ -4059,6 +4123,31 @@ private fun isSameTelegramSender(
         return prevId == currId
     }
     return previous.senderName == current.senderName
+}
+
+@Composable
+private fun ServiceMessagePill(
+    messageId: Long,
+    text: String,
+    modifier: Modifier = Modifier,
+) {
+    Box(
+        modifier = modifier.fillMaxWidth(),
+        contentAlignment = Alignment.Center,
+    ) {
+        Surface(
+            color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.7f),
+            shape = RoundedCornerShape(12.dp),
+            modifier = Modifier.testTag("service_message_$messageId"),
+        ) {
+            Text(
+                text = text,
+                style = MaterialTheme.typography.labelMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp),
+            )
+        }
+    }
 }
 
 internal fun computeTelegramMessageLazyIndex(
@@ -4928,6 +5017,225 @@ private fun ScheduleMessageDialog(
         dismissButton = {
             TextButton(onClick = onDismiss) {
                 Text("Cancel")
+            }
+        },
+    )
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun PinConfirmDialog(
+    peerName: String,
+    onPinForBoth: () -> Unit,
+    onPinForSelf: () -> Unit,
+    onDismiss: () -> Unit,
+) {
+    val displayName = peerName.ifBlank { "this user" }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        properties = DialogProperties(usePlatformDefaultWidth = false),
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 24.dp)
+            .testTag("pin_confirm_dialog"),
+        title = { Text("Pin message") },
+        text = {
+            Text(
+                text = "Do you want to pin this message for yourself only or for $displayName too?",
+                style = MaterialTheme.typography.bodyMedium,
+            )
+        },
+        confirmButton = {
+            FlowRow(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End),
+                verticalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                TextButton(
+                    onClick = onDismiss,
+                    modifier = Modifier.testTag("btn_pin_cancel"),
+                ) {
+                    Text("Cancel")
+                }
+                TextButton(
+                    onClick = onPinForSelf,
+                    modifier = Modifier.testTag("btn_pin_for_self"),
+                ) {
+                    Text("Pin for me only")
+                }
+                Button(
+                    onClick = onPinForBoth,
+                    modifier = Modifier.testTag("btn_pin_for_both"),
+                ) {
+                    Text("Pin for both")
+                }
+            }
+        },
+    )
+}
+
+private val ScheduledBannerDateTimeFormatter: DateTimeFormatter =
+    DateTimeFormatter.ofPattern("MMM d, h:mm a", Locale.getDefault())
+
+private fun formatScheduledBannerDateTime(sendDateEpochSec: Int): String =
+    ScheduledBannerDateTimeFormatter
+        .withZone(ZoneId.systemDefault())
+        .format(Instant.ofEpochSecond(sendDateEpochSec.toLong()))
+
+@Composable
+private fun ScheduledMessagesBanner(
+    scheduledMessages: List<TelegramScheduledMessage>,
+    pillColor: Color,
+    pillBorder: BorderStroke,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val bannerText = if (scheduledMessages.size == 1) {
+        val single = scheduledMessages.first()
+        val timeLabel = formatScheduledBannerDateTime(single.sendDateEpochSec)
+        val snippet = single.text.ifBlank { "Message" }
+        "Scheduled for $timeLabel · $snippet"
+    } else {
+        "${scheduledMessages.size} scheduled messages — Tap to view"
+    }
+
+    Surface(
+        onClick = onClick,
+        shape = RoundedCornerShape(18.dp),
+        color = pillColor,
+        border = pillBorder,
+        shadowElevation = 4.dp,
+        modifier = modifier
+            .fillMaxWidth()
+            .padding(horizontal = 12.dp, vertical = 2.dp)
+            .testTag("scheduled_messages_banner"),
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 14.dp, vertical = 8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            Icon(
+                imageVector = ReceiptScheduleIcon,
+                contentDescription = "Scheduled messages",
+                tint = MaterialTheme.colorScheme.primary,
+                modifier = Modifier.size(18.dp),
+            )
+            Text(
+                text = bannerText,
+                style = MaterialTheme.typography.bodySmall,
+                fontWeight = FontWeight.Medium,
+                color = MaterialTheme.colorScheme.onSurface,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f),
+            )
+        }
+    }
+}
+
+@Composable
+private fun ScheduledMessagesDialog(
+    scheduledMessages: List<TelegramScheduledMessage>,
+    onSendNow: (Long) -> Unit,
+    onCancel: (Long) -> Unit,
+    onDismiss: () -> Unit,
+) {
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        properties = DialogProperties(usePlatformDefaultWidth = false),
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 20.dp)
+            .testTag("scheduled_messages_sheet"),
+        title = { Text("Scheduled Messages") },
+        text = {
+            LazyColumn(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(max = 360.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                items(
+                    items = scheduledMessages,
+                    key = { it.messageId },
+                ) { msg ->
+                    Surface(
+                        shape = RoundedCornerShape(14.dp),
+                        color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                        border = BorderStroke(
+                            width = 0.75.dp,
+                            color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f),
+                        ),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("scheduled_message_item_${msg.messageId}"),
+                    ) {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(12.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            ) {
+                                Icon(
+                                    imageVector = ReceiptScheduleIcon,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.primary,
+                                    modifier = Modifier.size(16.dp),
+                                )
+                                Text(
+                                    text = "Scheduled for ${formatScheduledBannerDateTime(msg.sendDateEpochSec)}",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = MaterialTheme.colorScheme.primary,
+                                )
+                            }
+                            Text(
+                                text = msg.text.ifBlank { "Message" },
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = MaterialTheme.colorScheme.onSurface,
+                                maxLines = 4,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.End,
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                TextButton(
+                                    onClick = { onCancel(msg.messageId) },
+                                    modifier = Modifier.testTag("btn_scheduled_cancel_${msg.messageId}"),
+                                ) {
+                                    Text(
+                                        text = "Cancel",
+                                        color = MaterialTheme.colorScheme.error,
+                                    )
+                                }
+                                Spacer(modifier = Modifier.width(8.dp))
+                                Button(
+                                    onClick = { onSendNow(msg.messageId) },
+                                    modifier = Modifier.testTag("btn_scheduled_send_now_${msg.messageId}"),
+                                ) {
+                                    Text("Send Now")
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(
+                onClick = onDismiss,
+                modifier = Modifier.testTag("btn_close_scheduled_sheet"),
+            ) {
+                Text("Close")
             }
         },
     )

@@ -7,6 +7,7 @@ import com.tgspamshield.domain.messaging.TelegramChatSummary
 import com.tgspamshield.domain.messaging.TelegramMessageReactor
 import com.tgspamshield.domain.messaging.TelegramPinnedMessage
 import com.tgspamshield.domain.messaging.TelegramReactionUpdate
+import com.tgspamshield.domain.messaging.TelegramScheduledMessage
 import com.tgspamshield.domain.messaging.TelegramStickerItem
 import com.tgspamshield.domain.messaging.TelegramStickerPackSummary
 import com.tgspamshield.domain.model.IncomingEvent
@@ -242,6 +243,7 @@ class NoOpTelegramClient : TelegramClient {
         chatId: Long,
         messageId: Long,
         disableNotification: Boolean,
+        onlyForSelf: Boolean,
     ): Result<Unit> = Result.success(Unit)
 
     override suspend fun unpinChatMessage(chatId: Long, messageId: Long): Result<Unit> =
@@ -257,6 +259,14 @@ class NoOpTelegramClient : TelegramClient {
     } else {
         Result.success(Unit)
     }
+
+    override suspend fun getScheduledMessages(chatId: Long): List<TelegramScheduledMessage> = emptyList()
+
+    override suspend fun cancelScheduledMessage(chatId: Long, messageId: Long): Result<Unit> =
+        Result.success(Unit)
+
+    override suspend fun sendScheduledMessageNow(chatId: Long, messageId: Long): Result<Unit> =
+        Result.success(Unit)
 
     override suspend fun blockSender(userId: Long) {}
     override suspend fun unblockSender(userId: Long) {}
