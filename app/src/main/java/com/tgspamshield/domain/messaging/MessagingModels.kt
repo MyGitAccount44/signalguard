@@ -18,6 +18,30 @@ enum class InboxSourceFilter {
     SMS
 }
 
+sealed interface TelegramUserPresence {
+    data object Online : TelegramUserPresence
+    data class Offline(val wasOnlineEpochSec: Int) : TelegramUserPresence
+    data object Recently : TelegramUserPresence
+    data object LastWeek : TelegramUserPresence
+    data object LastMonth : TelegramUserPresence
+    data object Unknown : TelegramUserPresence
+}
+
+enum class TelegramChatActionType {
+    TYPING,
+    RECORDING_VOICE,
+    UPLOADING_PHOTO,
+    UPLOADING_VIDEO,
+    CHOOSING_STICKER,
+}
+
+data class TelegramActiveChatAction(
+    val chatId: Long,
+    val senderUserId: Long,
+    val senderName: String,
+    val action: TelegramChatActionType,
+)
+
 data class TelegramLinkPreview(
     val url: String,
     val siteName: String = "",

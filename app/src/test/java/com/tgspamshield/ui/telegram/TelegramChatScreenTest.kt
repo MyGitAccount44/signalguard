@@ -51,6 +51,7 @@ import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.ViewModelStore
 import com.tgspamshield.data.repository.InMemorySettingsRepository
 import com.tgspamshield.domain.messaging.TelegramCallbackAnswer
+import com.tgspamshield.domain.messaging.TelegramChatActionType
 import com.tgspamshield.domain.messaging.TelegramChatKind
 import com.tgspamshield.domain.messaging.TelegramChatMessage
 import com.tgspamshield.domain.messaging.TelegramChatSummary
@@ -59,6 +60,7 @@ import com.tgspamshield.domain.messaging.TelegramInlineKeyboardButton
 import com.tgspamshield.domain.messaging.TelegramLinkPreview
 import com.tgspamshield.domain.messaging.TelegramMediaInfo
 import com.tgspamshield.domain.messaging.TelegramMediaKind
+import com.tgspamshield.domain.messaging.TelegramUserPresence
 import com.tgspamshield.domain.messaging.TelegramMessageReactor
 import com.tgspamshield.domain.messaging.TelegramPinnedMessage
 import com.tgspamshield.domain.messaging.TelegramReactionCount
@@ -195,7 +197,7 @@ class TelegramChatScreenTest {
         }
 
         composeRule.onNodeWithText("Alice TG").assertIsDisplayed()
-        composeRule.onNodeWithText("Direct Message").assertIsDisplayed()
+        composeRule.onAllNodesWithText("Direct Message").assertCountEquals(0)
         composeRule.onNodeWithTag("tg_message_1").assertIsDisplayed()
         composeRule.onNodeWithTag("tg_message_2").assertIsDisplayed()
         composeRule.onNodeWithTag("tg_message_3").assertIsDisplayed()
@@ -3577,8 +3579,8 @@ class TelegramChatScreenTest {
             }
         }
 
-        // Initially offline: "Direct Message" subtitle and no online_indicator
-        composeRule.onNodeWithText("Direct Message").assertIsDisplayed()
+        // Initially offline with unknown presence: no "Online", no "Direct Message", no online_indicator
+        composeRule.onAllNodesWithText("Direct Message").assertCountEquals(0)
         composeRule.onAllNodesWithText("Online").assertCountEquals(0)
         composeRule.onAllNodesWithTag("online_indicator", useUnmergedTree = true).assertCountEquals(0)
 
@@ -3588,16 +3590,16 @@ class TelegramChatScreenTest {
             viewModel.uiState.value.isPeerOnline
         }
         composeRule.onNodeWithTag("online_indicator", useUnmergedTree = true).assertIsDisplayed()
+        composeRule.onNodeWithTag("text_chat_subtitle", useUnmergedTree = true).assertIsDisplayed()
         composeRule.onNodeWithText("Online").assertIsDisplayed()
-        composeRule.onAllNodesWithText("Direct Message").assertCountEquals(0)
 
-        // Peer goes offline -> reverts to "Direct Message" and hides dot
-        fakeClient.setUserOnline(peerUserId, false)
+        // Peer goes offline -> hides dot and shows last seen status
+        fakeClient.setUserPresence(peerUserId, TelegramUserPresence.Recently)
         composeRule.waitUntil(timeoutMillis = 5_000) {
             !viewModel.uiState.value.isPeerOnline
         }
         composeRule.onAllNodesWithTag("online_indicator", useUnmergedTree = true).assertCountEquals(0)
-        composeRule.onNodeWithText("Direct Message").assertIsDisplayed()
+        composeRule.onNodeWithText("last seen recently").assertIsDisplayed()
         composeRule.onAllNodesWithText("Online").assertCountEquals(0)
     }
 
@@ -6458,7 +6460,7 @@ class TelegramChatScreenTest {
         composeRule.onNodeWithTag("floating_chat_top_bar").assertIsDisplayed()
         composeRule.onNodeWithTag("btn_tg_chat_back").assertIsDisplayed()
         composeRule.onNodeWithTag("chat_topbar_avatar", useUnmergedTree = true).assertIsDisplayed()
-        composeRule.onNodeWithTag("btn_open_in_telegram").assertIsDisplayed()
+        composeRule.onNodeWithTag("btn_tg_chat_more").assertIsDisplayed()
         assertEquals(0, composeRule.onAllNodesWithTag("tg_chat_multiselect_bar").fetchSemanticsNodes().size)
 
         val floatingBarBounds = composeRule.onNodeWithTag("floating_chat_top_bar").fetchSemanticsNode().boundsInRoot
@@ -6469,7 +6471,9 @@ class TelegramChatScreenTest {
         )
 
         composeRule.onNodeWithTag("btn_tg_chat_back").performClick()
-        composeRule.onNodeWithTag("btn_open_in_telegram").performClick()
+        composeRule.onNodeWithTag("btn_tg_chat_more").performClick()
+        composeRule.onNodeWithTag("menu_tg_chat_overflow").assertIsDisplayed()
+        composeRule.onNodeWithTag("menu_tg_open_telegram").assertIsDisplayed().performClick()
         assertEquals(1, backClicks)
         assertEquals(1, openInTelegramClicks)
 
@@ -7545,7 +7549,8 @@ class TelegramChatScreenTest {
         }
         composeRule.waitForIdle()
 
-        composeRule.onNodeWithTag("btn_tg_chat_search").assertIsDisplayed().performClick()
+        composeRule.onNodeWithTag("btn_tg_chat_more").assertIsDisplayed().performClick()
+        composeRule.onNodeWithTag("menu_tg_chat_search").assertIsDisplayed().performClick()
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("in_chat_search_bar").assertIsDisplayed()
 
@@ -7568,7 +7573,8 @@ class TelegramChatScreenTest {
         composeRule.onNodeWithTag("floating_chat_top_bar").assertIsDisplayed()
 
         // Re-open search and verify BackHandler closes search without exiting chat
-        composeRule.onNodeWithTag("btn_tg_chat_search").performClick()
+        composeRule.onNodeWithTag("btn_tg_chat_more").performClick()
+        composeRule.onNodeWithTag("menu_tg_chat_search").performClick()
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("in_chat_search_bar").assertIsDisplayed()
 
@@ -8051,19 +8057,64 @@ class TelegramChatScreenTest {
         }
         composeRule.waitForIdle()
 
-        composeRule.onNodeWithTag("btn_tg_toggle_mute").assertIsDisplayed().performClick()
+        composeRule.onNodeWithTag("btn_tg_chat_more").assertIsDisplayed().performClick()
+        composeRule.onNodeWithTag("menu_tg_toggle_mute").assertIsDisplayed().performClick()
         composeRule.waitForIdle()
 
         assertTrue(viewModel.uiState.value.isMuted)
         assertEquals(listOf(chatId to true), fakeClient.chatMutedCalls)
         composeRule.onNodeWithText("Notifications muted").assertIsDisplayed()
 
-        composeRule.onNodeWithTag("btn_tg_toggle_mute").performClick()
+        composeRule.onNodeWithTag("btn_tg_chat_more").performClick()
+        composeRule.onNodeWithTag("menu_tg_toggle_mute").performClick()
         composeRule.waitForIdle()
 
         assertFalse(viewModel.uiState.value.isMuted)
         assertEquals(listOf(chatId to true, chatId to false), fakeClient.chatMutedCalls)
         composeRule.onNodeWithText("Notifications unmuted").assertIsDisplayed()
+    }
+
+    @Test
+    fun topBarRendersTypingAndLastSeenSubtitlesLive() {
+        val chatId = 980L
+        val peerUserId = 980L
+        val nowSec = (System.currentTimeMillis() / 1000L).toInt()
+        val fakeClient = FakeTelegramClient().apply {
+            setUserPresence(peerUserId, TelegramUserPresence.Offline(nowSec - 300))
+        }
+        val viewModel = TelegramChatViewModel(
+            telegramClient = fakeClient,
+            chatId = chatId,
+            title = "Remy",
+            kind = TelegramChatKind.PRIVATE,
+            peerUserId = peerUserId,
+        )
+
+        composeRule.setContent {
+            TgSpamShieldTheme {
+                TelegramChatRoute(
+                    viewModel = viewModel,
+                    onBack = {},
+                )
+            }
+        }
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithTag("text_chat_subtitle", useUnmergedTree = true).assertIsDisplayed()
+        composeRule.onNodeWithText("last seen 5m ago").assertIsDisplayed()
+
+        fakeClient.setActiveChatAction(
+            chatId = chatId,
+            senderUserId = peerUserId,
+            senderName = "Remy",
+            action = TelegramChatActionType.TYPING,
+        )
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText("typing…").assertIsDisplayed()
+
+        fakeClient.clearActiveChatAction(chatId)
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText("last seen 5m ago").assertIsDisplayed()
     }
 }
 

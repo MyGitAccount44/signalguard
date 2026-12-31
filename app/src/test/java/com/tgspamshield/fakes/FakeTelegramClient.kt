@@ -4,7 +4,9 @@ import com.tgspamshield.data.telegram.AuthState
 import com.tgspamshield.data.telegram.ConnectionState
 import com.tgspamshield.data.telegram.TelegramClient
 import com.tgspamshield.data.telegram.normalizeTelegramReactionEmoji
+import com.tgspamshield.domain.messaging.TelegramActiveChatAction
 import com.tgspamshield.domain.messaging.TelegramCallbackAnswer
+import com.tgspamshield.domain.messaging.TelegramChatActionType
 import com.tgspamshield.domain.messaging.TelegramChatKind
 import com.tgspamshield.domain.messaging.TelegramChatMessage
 import com.tgspamshield.domain.messaging.TelegramChatSummary
@@ -19,6 +21,7 @@ import com.tgspamshield.domain.messaging.TelegramScheduledMessage
 import com.tgspamshield.domain.messaging.TelegramStickerFormat
 import com.tgspamshield.domain.messaging.TelegramStickerItem
 import com.tgspamshield.domain.messaging.TelegramStickerPackSummary
+import com.tgspamshield.domain.messaging.TelegramUserPresence
 import com.tgspamshield.domain.messaging.VoiceWaveformCodec
 import com.tgspamshield.domain.messaging.formatReplyMediaSnippet
 import com.tgspamshield.domain.messaging.toReplyPreview
@@ -58,6 +61,8 @@ class FakeTelegramClient(
     val chatReadOutboxUpdatesFlow = MutableSharedFlow<Pair<Long, Long>>(extraBufferCapacity = 64)
     val reactionUpdatesFlow = MutableSharedFlow<TelegramReactionUpdate>(extraBufferCapacity = 64)
     val onlineUserIdsFlow = MutableStateFlow<Set<Long>>(emptySet())
+    val userPresencesFlow = MutableStateFlow<Map<Long, TelegramUserPresence>>(emptyMap())
+    val activeChatActionsFlow = MutableStateFlow<Map<Long, TelegramActiveChatAction>>(emptyMap())
     val cachedChatsFlow = MutableStateFlow<List<TelegramChatSummary>>(emptyList())
 
     override val authState: StateFlow<AuthState> get() = authStateFlow
@@ -67,6 +72,8 @@ class FakeTelegramClient(
     override val chatReadOutboxUpdates: Flow<Pair<Long, Long>> get() = chatReadOutboxUpdatesFlow
     override val reactionUpdates: Flow<TelegramReactionUpdate> get() = reactionUpdatesFlow
     override val onlineUserIds: StateFlow<Set<Long>> get() = onlineUserIdsFlow
+    override val userPresences: StateFlow<Map<Long, TelegramUserPresence>> get() = userPresencesFlow
+    override val activeChatActions: StateFlow<Map<Long, TelegramActiveChatAction>> get() = activeChatActionsFlow
     override val cachedChats: StateFlow<List<TelegramChatSummary>> get() = cachedChatsFlow
 
     val callRecords: MutableList<CallRecord> = mutableListOf()
@@ -162,6 +169,7 @@ class FakeTelegramClient(
     val toggledReactions: MutableList<ToggledReactionRecord> = mutableListOf()
     val openedChatIds: MutableList<Long> = mutableListOf()
     val closedChatIds: MutableList<Long> = mutableListOf()
+    val sentTypingActions: MutableList<Long> = mutableListOf()
     val viewedMessages: MutableList<Pair<Long, List<Long>>> = mutableListOf()
     val markedReadCalls: MutableList<Pair<Long, List<Long>>> = mutableListOf()
     val deletedMessages: MutableList<DeletedMessagesRecord> = mutableListOf()
@@ -416,6 +424,11 @@ class FakeTelegramClient(
         } else {
             onlineUserIdsFlow.value - userId
         }
+        if (online) {
+            userPresencesFlow.value = userPresencesFlow.value + (userId to TelegramUserPresence.Online)
+        } else if (userPresencesFlow.value[userId] is TelegramUserPresence.Online) {
+            userPresencesFlow.value = userPresencesFlow.value - userId
+        }
         var changed = false
         for (i in chats.indices) {
             val chat = chats[i]
@@ -428,6 +441,48 @@ class FakeTelegramClient(
         if (changed) {
             syncCachedChats()
         }
+    }
+
+    fun setUserPresence(userId: Long, presence: TelegramUserPresence) {
+        userPresencesFlow.value = userPresencesFlow.value + (userId to presence)
+        val online = presence is TelegramUserPresence.Online
+        onlineUserIdsFlow.value = if (online) {
+            onlineUserIdsFlow.value + userId
+        } else {
+            onlineUserIdsFlow.value - userId
+        }
+        var changed = false
+        for (i in chats.indices) {
+            val chat = chats[i]
+            val targetOnline = online && !chat.isBot
+            if (chat.kind == TelegramChatKind.PRIVATE && chat.peerUserId == userId && chat.isOnline != targetOnline) {
+                chats[i] = chat.copy(isOnline = targetOnline)
+                changed = true
+            }
+        }
+        if (changed) {
+            syncCachedChats()
+        }
+    }
+
+    fun setActiveChatAction(
+        chatId: Long,
+        senderUserId: Long,
+        senderName: String,
+        action: TelegramChatActionType = TelegramChatActionType.TYPING,
+    ) {
+        activeChatActionsFlow.value = activeChatActionsFlow.value + (
+            chatId to TelegramActiveChatAction(
+                chatId = chatId,
+                senderUserId = senderUserId,
+                senderName = senderName,
+                action = action,
+            )
+            )
+    }
+
+    fun clearActiveChatAction(chatId: Long) {
+        activeChatActionsFlow.value = activeChatActionsFlow.value - chatId
     }
 
     override suspend fun getChatSummary(chatId: Long): TelegramChatSummary? {
@@ -860,6 +915,11 @@ class FakeTelegramClient(
     override suspend fun closeChat(chatId: Long) {
         record("closeChat", chatId)
         closedChatIds.add(chatId)
+    }
+
+    override suspend fun sendTypingAction(chatId: Long) {
+        record("sendTypingAction", chatId)
+        sentTypingActions.add(chatId)
     }
 
     override suspend fun viewMessages(chatId: Long, messageIds: List<Long>) {

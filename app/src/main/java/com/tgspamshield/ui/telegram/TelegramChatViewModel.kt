@@ -7,6 +7,7 @@ import com.tgspamshield.SharedMediaItem
 import com.tgspamshield.data.telegram.TelegramClient
 import com.tgspamshield.data.telegram.normalizeTelegramReactionEmoji
 import com.tgspamshield.domain.messaging.ChatSearchMatcher
+import com.tgspamshield.domain.messaging.TelegramActiveChatAction
 import com.tgspamshield.domain.messaging.TelegramChatKind
 import com.tgspamshield.domain.messaging.TelegramChatMessage
 import com.tgspamshield.domain.messaging.TelegramChatSummary
@@ -23,6 +24,8 @@ import com.tgspamshield.domain.messaging.TelegramScheduledMessage
 import com.tgspamshield.domain.messaging.TelegramStickerFormat
 import com.tgspamshield.domain.messaging.TelegramStickerItem
 import com.tgspamshield.domain.messaging.TelegramStickerPackSummary
+import com.tgspamshield.domain.messaging.TelegramUserPresence
+import com.tgspamshield.domain.messaging.UserPresenceFormatter
 import com.tgspamshield.domain.messaging.extractReplyThumbnail
 import com.tgspamshield.domain.messaging.formatGroupMemberCount
 import com.tgspamshield.domain.messaging.toReplyPreview
@@ -105,6 +108,8 @@ data class TelegramChatUiState(
     val chatSubtitle: String? = null,
     val memberCount: Int? = null,
     val isPeerOnline: Boolean = false,
+    val peerPresence: TelegramUserPresence? = null,
+    val activeChatAction: TelegramActiveChatAction? = null,
     val inspectingReactionMessageId: Long? = null,
     val inspectingReactionFilterEmoji: String? = null,
     val reactors: List<TelegramMessageReactor> = emptyList(),
@@ -141,6 +146,9 @@ class TelegramChatViewModel(
     initialPhotoPath: String? = null,
     initialShareNonce: Long = 0L,
     private val draftRepository: DraftRepository? = null,
+    private val nowEpochMs: () -> Long = { System.currentTimeMillis() },
+    private val is24HourFormat: () -> Boolean = { false },
+    private val zoneId: ZoneId = ZoneId.systemDefault(),
 ) : ViewModel() {
 
     private val draftKey: String = DraftRepository.telegramKey(chatId)
@@ -151,6 +159,23 @@ class TelegramChatViewModel(
     private val initialResolvedPeerUserId: Long? = peerUserId ?: initialCachedSummary?.peerUserId
     private val initialResolvedMemberCount: Int? = initialCachedSummary?.memberCount
     private val initialResolvedIsBot: Boolean = initialCachedSummary?.isBot == true
+    private val initialPeerPresence: TelegramUserPresence? =
+        initialResolvedPeerUserId?.let { telegramClient.userPresences.value[it] }
+    private val initialActiveChatAction: TelegramActiveChatAction? =
+        telegramClient.activeChatActions.value[chatId]
+    private val initialIsPeerOnline: Boolean = !initialResolvedIsBot &&
+        initialResolvedKind == TelegramChatKind.PRIVATE &&
+        initialResolvedPeerUserId != null &&
+        (
+            initialPeerPresence is TelegramUserPresence.Online ||
+                (
+                    initialPeerPresence == null &&
+                        (
+                            initialResolvedPeerUserId in telegramClient.onlineUserIds.value ||
+                                initialCachedSummary?.isOnline == true
+                            )
+                    )
+            )
     private val resolvedInitialDraft: String = initialDraft.ifEmpty {
         if (chatId != 0L) draftRepository?.drafts?.value?.get(draftKey).orEmpty() else ""
     }
@@ -166,20 +191,19 @@ class TelegramChatViewModel(
             defaultReactionEmoji = settingsRepository?.settings?.value?.defaultReactionEmoji
                 ?.ifBlank { "❤️" } ?: "❤️",
             chatAvatarLocalPath = initialCachedSummary?.avatarLocalPath?.takeIf { it.isNotBlank() },
-            chatSubtitle = defaultSubtitleForKind(
+            chatSubtitle = resolveHeaderSubtitle(
                 kind = initialResolvedKind,
                 memberCount = initialResolvedMemberCount,
                 isBot = initialResolvedIsBot,
+                peerPresence = initialPeerPresence,
+                isPeerOnline = initialIsPeerOnline,
+                activeChatAction = initialActiveChatAction,
             ),
             memberCount = initialResolvedMemberCount,
             isBot = initialResolvedIsBot,
-            isPeerOnline = !initialResolvedIsBot &&
-                initialResolvedKind == TelegramChatKind.PRIVATE &&
-                initialResolvedPeerUserId != null &&
-                (
-                    initialResolvedPeerUserId in telegramClient.onlineUserIds.value ||
-                        initialCachedSummary?.isOnline == true
-                    ),
+            isPeerOnline = initialIsPeerOnline,
+            peerPresence = initialPeerPresence,
+            activeChatAction = initialActiveChatAction,
             isMuted = initialCachedSummary?.isMuted == true,
         ),
     )
@@ -204,6 +228,7 @@ class TelegramChatViewModel(
     private val liveReactionsByMessageId = mutableMapOf<Long, Pair<Long, List<TelegramReactionCount>>>()
     private var lastReplyKeyboardMessageId: Long? = null
     private val loadingStickerSetIds = mutableSetOf<Long>()
+    private var lastTypingSentAtMs: Long? = null
 
     init {
         if (chatId != 0L) {
@@ -275,15 +300,45 @@ class TelegramChatViewModel(
         viewModelScope.launch {
             telegramClient.onlineUserIds.collect { onlineIds ->
                 _uiState.update { state ->
+                    val presence = state.peerUserId?.let { telegramClient.userPresences.value[it] }
                     val isOnline = !state.isBot &&
                         state.kind == TelegramChatKind.PRIVATE &&
                         state.peerUserId != null &&
-                        state.peerUserId in onlineIds
-                    if (state.isPeerOnline != isOnline) {
-                        state.copy(isPeerOnline = isOnline)
-                    } else {
-                        state
-                    }
+                        (
+                            presence is TelegramUserPresence.Online ||
+                                (presence == null && state.peerUserId in onlineIds)
+                            )
+                    state.withResolvedHeaderState(
+                        presenceOverride = presence,
+                        isOnlineOverride = isOnline,
+                    )
+                }
+            }
+        }
+        viewModelScope.launch {
+            telegramClient.userPresences.collect { presences ->
+                _uiState.update { state ->
+                    val presence = state.peerUserId?.let { presences[it] }
+                    val isOnline = !state.isBot &&
+                        state.kind == TelegramChatKind.PRIVATE &&
+                        state.peerUserId != null &&
+                        (
+                            presence is TelegramUserPresence.Online ||
+                                (presence == null && state.peerUserId in telegramClient.onlineUserIds.value)
+                            )
+                    state.withResolvedHeaderState(
+                        presenceOverride = presence,
+                        isOnlineOverride = isOnline,
+                    )
+                }
+            }
+        }
+        viewModelScope.launch {
+            telegramClient.activeChatActions.collect { actions ->
+                _uiState.update { state ->
+                    state.withResolvedHeaderState(
+                        actionOverride = actions[chatId],
+                    )
                 }
             }
         }
@@ -355,14 +410,24 @@ class TelegramChatViewModel(
                                 state.copy(
                                     isBot = true,
                                     isPeerOnline = false,
-                                    chatSubtitle = defaultSubtitleForKind(
-                                        kind = state.kind,
-                                        memberCount = state.memberCount,
-                                        isBot = true,
-                                    ),
-                                )
+                                ).withResolvedHeaderState(isOnlineOverride = false)
                             }
                         }
+                    }
+                }
+                val latestState = _uiState.value
+                val peerIdForPresence = latestState.peerUserId?.takeIf { it > 0L }
+                if (latestState.kind == TelegramChatKind.PRIVATE &&
+                    !latestState.isBot &&
+                    peerIdForPresence != null &&
+                    peerIdForPresence !in telegramClient.userPresences.value
+                ) {
+                    try {
+                        telegramClient.getUser(peerIdForPresence)
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (_: Exception) {
+                        // Best-effort presence hydration
                     }
                 }
                 val seqBeforeLoad = reactionUpdateSeq
@@ -675,6 +740,9 @@ class TelegramChatViewModel(
         }
 
         scheduleDraftSave(value)
+        if (value.isNotBlank()) {
+            maybeSendTypingAction()
+        }
 
         when (val parsed = parseTelegramAtQuery(value)) {
             is TelegramMentionQuery.MentionPrefix -> {
@@ -886,21 +954,33 @@ class TelegramChatViewModel(
                 ?: state.chatAvatarLocalPath
             val resolvedPeerUserId = state.peerUserId ?: summary.peerUserId
             val isBot = summary.isBot || state.isBot
+            val peerPresence = resolvedPeerUserId?.let { telegramClient.userPresences.value[it] }
             val isPeerOnline = !isBot &&
                 summary.kind == TelegramChatKind.PRIVATE &&
                 resolvedPeerUserId != null &&
-                (resolvedPeerUserId in telegramClient.onlineUserIds.value || summary.isOnline)
+                (
+                    peerPresence is TelegramUserPresence.Online ||
+                        (
+                            peerPresence == null &&
+                                (
+                                    resolvedPeerUserId in telegramClient.onlineUserIds.value ||
+                                        summary.isOnline
+                                    )
+                            )
+                    )
             val resolvedMemberCount = summary.memberCount ?: state.memberCount
             state.copy(
                 title = state.title.ifBlank { summary.title },
                 kind = summary.kind,
                 peerUserId = resolvedPeerUserId,
                 chatAvatarLocalPath = resolvedAvatar,
-                chatSubtitle = defaultSubtitleForKind(summary.kind, resolvedMemberCount, isBot),
                 memberCount = resolvedMemberCount,
                 isBot = isBot,
-                isPeerOnline = isPeerOnline,
                 isMuted = summary.isMuted,
+            ).withResolvedHeaderState(
+                presenceOverride = peerPresence,
+                isOnlineOverride = isPeerOnline,
+                actionOverride = telegramClient.activeChatActions.value[chatId],
             )
         }
         val currentState = _uiState.value
@@ -1726,6 +1806,7 @@ class TelegramChatViewModel(
                 )
                 mentionSearchJob?.cancel()
                 inlineQueryJob?.cancel()
+                lastTypingSentAtMs = null
                 clearSavedDraft()
                 _uiState.update { state ->
                     val updatedMessages = (state.messages.filterNot { it.id == normalizedSent.id } + normalizedSent)
@@ -2620,7 +2701,82 @@ class TelegramChatViewModel(
         super.onCleared()
     }
 
+    private fun maybeSendTypingAction() {
+        if (chatId == 0L) return
+        val now = nowEpochMs()
+        val last = lastTypingSentAtMs
+        if (last == null || now - last >= TYPING_THROTTLE_MS) {
+            lastTypingSentAtMs = now
+            viewModelScope.launch {
+                try {
+                    telegramClient.sendTypingAction(chatId)
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (_: Throwable) {
+                    // Best-effort typing indicator
+                }
+            }
+        }
+    }
+
+    private fun TelegramChatUiState.withResolvedHeaderState(
+        presenceOverride: TelegramUserPresence? = this.peerPresence,
+        isOnlineOverride: Boolean = this.isPeerOnline,
+        actionOverride: TelegramActiveChatAction? = this.activeChatAction,
+    ): TelegramChatUiState {
+        val effectiveOnline = !isBot &&
+            kind == TelegramChatKind.PRIVATE &&
+            (
+                presenceOverride is TelegramUserPresence.Online ||
+                    (presenceOverride == null && isOnlineOverride)
+                )
+        val subtitle = resolveHeaderSubtitle(
+            kind = kind,
+            memberCount = memberCount,
+            isBot = isBot,
+            peerPresence = presenceOverride,
+            isPeerOnline = effectiveOnline,
+            activeChatAction = actionOverride,
+        )
+        return copy(
+            peerPresence = presenceOverride,
+            isPeerOnline = effectiveOnline,
+            activeChatAction = actionOverride,
+            chatSubtitle = subtitle,
+        )
+    }
+
+    private fun resolveHeaderSubtitle(
+        kind: TelegramChatKind,
+        memberCount: Int?,
+        isBot: Boolean,
+        peerPresence: TelegramUserPresence?,
+        isPeerOnline: Boolean,
+        activeChatAction: TelegramActiveChatAction?,
+    ): String? {
+        if (activeChatAction != null) {
+            val isGroup = kind == TelegramChatKind.BASIC_GROUP || kind == TelegramChatKind.SUPERGROUP
+            return UserPresenceFormatter.formatChatActionSubtitle(activeChatAction, isGroup = isGroup)
+        }
+        if (isBot) return "bot"
+        return when (kind) {
+            TelegramChatKind.PRIVATE -> when {
+                peerPresence != null -> UserPresenceFormatter.formatPresenceSubtitle(
+                    presence = peerPresence,
+                    nowEpochSec = nowEpochMs() / 1000L,
+                    is24Hour = is24HourFormat(),
+                    zoneId = zoneId,
+                )
+                isPeerOnline -> "Online"
+                else -> null
+            }
+            TelegramChatKind.BASIC_GROUP, TelegramChatKind.SUPERGROUP -> formatGroupMemberCount(memberCount)
+            TelegramChatKind.CHANNEL -> "Channel"
+        }
+    }
+
     companion object {
+        private const val TYPING_THROTTLE_MS = 4_000L
         val DEFAULT_TELEGRAM_REACTIONS: List<String> = TelegramClient.DEFAULT_TELEGRAM_REACTIONS
         val QUICK_INLINE_BOTS: List<String> = listOf("gif", "pic", "vid")
 
@@ -2636,6 +2792,9 @@ class TelegramChatViewModel(
             initialPhotoPath: String? = null,
             initialShareNonce: Long = 0L,
             draftRepository: DraftRepository? = null,
+            nowEpochMs: () -> Long = { System.currentTimeMillis() },
+            is24HourFormat: () -> Boolean = { false },
+            zoneId: ZoneId = ZoneId.systemDefault(),
         ): ViewModelProvider.Factory = object : ViewModelProvider.Factory {
             @Suppress("UNCHECKED_CAST")
             override fun <T : ViewModel> create(modelClass: Class<T>): T {
@@ -2654,20 +2813,13 @@ class TelegramChatViewModel(
                     initialPhotoPath = initialPhotoPath,
                     initialShareNonce = initialShareNonce,
                     draftRepository = draftRepository,
+                    nowEpochMs = nowEpochMs,
+                    is24HourFormat = is24HourFormat,
+                    zoneId = zoneId,
                 ) as T
             }
         }
     }
-}
-
-private fun defaultSubtitleForKind(
-    kind: TelegramChatKind,
-    memberCount: Int? = null,
-    isBot: Boolean = false,
-): String = when (kind) {
-    TelegramChatKind.PRIVATE -> if (isBot) "bot" else "Direct Message"
-    TelegramChatKind.BASIC_GROUP, TelegramChatKind.SUPERGROUP -> formatGroupMemberCount(memberCount)
-    TelegramChatKind.CHANNEL -> "Channel"
 }
 
 private fun deriveActiveReplyKeyboard(

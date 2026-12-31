@@ -508,6 +508,7 @@ fun FloatingChatTopBar(
     barTestTag: String,
     modifier: Modifier = Modifier,
     subtitleColor: Color = MaterialTheme.colorScheme.onSurfaceVariant,
+    subtitleTestTag: String = "text_chat_subtitle",
     avatarLocalPath: String? = null,
     showOnlineIndicator: Boolean = false,
     backContentDescription: String = "Back",
@@ -581,6 +582,7 @@ fun FloatingChatTopBar(
                             color = subtitleColor,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.testTag(subtitleTestTag),
                         )
                     }
                 }
