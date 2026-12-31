@@ -66,6 +66,7 @@
 | M49: Lightbox Pinch-to-Zoom, Pan & Double-Tap Zoom (`SignalGuard v1.8.3`, `versionCode = 32`) | `milestone-49-lightbox-pinch-zoom` | Completed | PASS (`623/623` tests, `0` lint errors) | `PR #338` |
 | M54: Smooth `reverseLayout = true` Chat Scrolling, Camera Capture, Expanded Wallpapers & Auto-Scroll Inbox (`SignalGuard v1.11.0`, `versionCode = 39`) | `main` | Completed | PASS (`646/646` tests, `0` lint errors) | `PR #369`, `PR #370` |
 | M56: Crisp Slide Transitions, Steady Bottom Bar & Opaque Full-Screen Detail Routes (`SignalGuard v1.12.1`, `versionCode = 41`) | `milestone-56` | Completed | PASS (`654/654` tests, `0` lint errors) | `PR #380` |
+| M57: Swipe-to-Reply, Swipe-to-Call, Dial Button & Persistent Unsent Drafts (`SignalGuard v1.13.0`, `versionCode = 42`) | `milestone-57-gestures-and-drafts` | Completed | PASS (`676/676` tests, `0` lint errors) | `PR #385` |
 
 ## Ticket Board
 | ID | GH Issue / PR | Milestone | Tier | Role | Summary | Status |
@@ -234,6 +235,8 @@
 | `T-5502` | `#374` | M55 | `flash` | `qa_worker` | Full Verification, Lint & Invariant Audit (`653/653` tests passed, `0` failures/errors/skipped; `assembleDebug` PASS; `lintDebug` `0` errors / `58` pre-existing warnings / `2` info; all invariants PASS) | DONE |
 | `T-5601` | `#378` / `PR #380` | M56 | `flash` | `dev_worker` | Crisp slide transitions (`slideInHorizontally`/`slideOutHorizontally` 220ms) and opaque `MaterialTheme.colorScheme.background` wrappers on detail routes, steady `TopLevelTabScaffold` on top-level tabs (`ShieldApp.kt`, `ShieldAppTest.kt`) & `v1.12.1` (`versionCode = 41`) bump | DONE (Merged `b515c25`, `PR #380`) |
 | `T-5602` | `#379` | M56 | `flash` | `qa_worker` | Full QA Verification, Invariant Audit & `docs/TICKETS.md` Update (`654/654` tests passed, `0` failures/errors/skipped; `assembleDebug` PASS; `lintDebug` `0` errors / `58` pre-existing warnings / `2` info; all invariants PASS) | DONE |
+| `T-5701` | `#383` / `PR #385` | M57 | `flash` | `dev_worker` | Swipe-to-reply (`SwipeToReplyBox`), swipe-to-call (`SwipeToCallRow`), SMS thread dial button (`btn_sms_dial`, `ACTION_DIAL`), and persistent unsent drafts (`DraftRepository`, `DraftStore`, `inbox_draft_*`) across Telegram, SMS & Unified Inbox (`SwipeGestures`, `DraftStore`, `DraftRepository`, `PhoneNumberUtils`, `InboxMediaPreview`, `UnifiedInboxScreen`, `TelegramInboxScreen`, `SmsInboxScreen`, `SmsThreadScreen`, `TelegramChatScreen`, `SmsThreadViewModel`, `TelegramChatViewModel`, `AppContainer`, `ShieldApp`) & `v1.13.0` (`versionCode = 42`) bump | DONE (Merged `c6b119c`, `PR #385`) |
+| `T-5702` | `#384` | M57 | `flash` | `qa_worker` | Full Verification, Lint & Invariant Audit (`676/676` tests passed across 61 suites, `0` failures/errors/skipped; `assembleDebug` PASS; `lintDebug` `0` errors / `59` warnings / `2` info; all invariants PASS) | DONE |
 
 ## Bug Tracker (`BUG-*` synced with GitHub Issues)
 | Bug ID | GH Issue | Milestone | Found By | Summary | Status |
