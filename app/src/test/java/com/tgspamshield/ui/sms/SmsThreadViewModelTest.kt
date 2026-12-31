@@ -303,4 +303,59 @@ class SmsThreadViewModelTest {
             fakeStore.sentMessages,
         )
     }
+
+    @Test
+    fun inChatSearchNavigationAndWrapAround() = runTest {
+        val fakeStore = FakeSmsStore(
+            initialThreads = listOf(
+                SmsThreadSummary(
+                    threadId = 88L,
+                    address = "+15550999",
+                    displayName = "Dan",
+                    snippet = "Latest",
+                    dateEpochMs = 1_735_000_004_000L,
+                    unreadCount = 0,
+                ),
+            ),
+            initialMessages = mapOf(
+                88L to listOf(
+                    SmsMessageRecord(1L, 88L, "+15550999", "Invoice #1", 1_735_000_001_000L, isIncoming = true, isRead = true),
+                    SmsMessageRecord(2L, 88L, "+15550999", "Random chat", 1_735_000_002_000L, isIncoming = false, isRead = true),
+                    SmsMessageRecord(3L, 88L, "+15550999", "Updated INVOICE #2", 1_735_000_003_000L, isIncoming = true, isRead = true),
+                    SmsMessageRecord(4L, 88L, "+15550999", "Final invoice #3", 1_735_000_004_000L, isIncoming = false, isRead = true),
+                ),
+            ),
+        )
+        val viewModel = SmsThreadViewModel(
+            smsStore = fakeStore,
+            initialThreadId = 88L,
+            initialAddress = "+15550999",
+        )
+        advanceUntilIdle()
+
+        viewModel.openSearch()
+        assertTrue(viewModel.uiState.value.isSearchOpen)
+
+        viewModel.onSearchQueryChange("invoice")
+        assertEquals(listOf(4L, 3L, 1L), viewModel.uiState.value.searchMatchIds)
+        assertEquals(0, viewModel.uiState.value.activeSearchMatchIndex)
+
+        viewModel.nextSearchMatch()
+        assertEquals(1, viewModel.uiState.value.activeSearchMatchIndex)
+
+        viewModel.nextSearchMatch()
+        assertEquals(2, viewModel.uiState.value.activeSearchMatchIndex)
+
+        viewModel.nextSearchMatch()
+        assertEquals(0, viewModel.uiState.value.activeSearchMatchIndex)
+
+        viewModel.prevSearchMatch()
+        assertEquals(2, viewModel.uiState.value.activeSearchMatchIndex)
+
+        viewModel.closeSearch()
+        assertFalse(viewModel.uiState.value.isSearchOpen)
+        assertEquals("", viewModel.uiState.value.searchQuery)
+        assertEquals(emptyList<Long>(), viewModel.uiState.value.searchMatchIds)
+        assertEquals(-1, viewModel.uiState.value.activeSearchMatchIndex)
+    }
 }

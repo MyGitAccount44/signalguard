@@ -9,6 +9,7 @@ import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.content.MediaType
 import androidx.compose.foundation.content.ReceiveContentListener
 import androidx.compose.foundation.content.TransferableContent
@@ -98,6 +99,7 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.LinkAnnotation
 import androidx.compose.ui.text.SpanStyle
@@ -1379,6 +1381,7 @@ fun FloatingComposerBar(
     isEditing: Boolean = false,
     isEmojiPickerOpen: Boolean? = null,
     onToggleEmojiPicker: (() -> Unit)? = null,
+    onLongClickSend: (() -> Unit)? = null,
 ) {
     val context = LocalContext.current
     val latestDraft by rememberUpdatedState(draft)
@@ -1612,11 +1615,11 @@ fun FloatingComposerBar(
 
                 Spacer(modifier = Modifier.width(4.dp))
 
-                IconButton(
-                    onClick = onSend,
-                    enabled = effectiveSendEnabled,
+                Box(
+                    contentAlignment = Alignment.Center,
                     modifier = Modifier
                         .size(40.dp)
+                        .clip(CircleShape)
                         .background(
                             color = if (effectiveSendEnabled) {
                                 MaterialTheme.colorScheme.primary
@@ -1624,6 +1627,16 @@ fun FloatingComposerBar(
                                 MaterialTheme.colorScheme.primary.copy(alpha = 0.38f)
                             },
                             shape = CircleShape,
+                        )
+                        .combinedClickable(
+                            enabled = effectiveSendEnabled,
+                            role = Role.Button,
+                            onClick = onSend,
+                            onLongClick = if (effectiveSendEnabled && onLongClickSend != null) {
+                                onLongClickSend
+                            } else {
+                                null
+                            },
                         )
                         .testTag(sendButtonTestTag),
                 ) {

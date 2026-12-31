@@ -2255,4 +2255,73 @@ class SmsScreensTest {
         assertEquals(Intent.ACTION_DIAL, launched?.action)
         assertEquals("tel:%2B15550101", launched?.data?.toString())
     }
+
+    @Test
+    @Config(qualifiers = "w411dp-h891dp")
+    fun smsThreadInChatSearchOpensSearchesNavigatesAndCloses() {
+        val fakeStore = FakeSmsStore(
+            initialThreads = listOf(
+                SmsThreadSummary(
+                    threadId = 90L,
+                    address = "+15550900",
+                    displayName = "Courier",
+                    snippet = "Package arrived",
+                    dateEpochMs = 1_735_000_300_000L,
+                    unreadCount = 0,
+                ),
+            ),
+            initialMessages = mapOf(
+                90L to listOf(
+                    SmsMessageRecord(1L, 90L, "+15550900", "Package dispatched", 1_735_000_100_000L, isIncoming = true, isRead = true),
+                    SmsMessageRecord(2L, 90L, "+15550900", "Thanks!", 1_735_000_200_000L, isIncoming = false, isRead = true),
+                    SmsMessageRecord(3L, 90L, "+15550900", "Package arrived", 1_735_000_300_000L, isIncoming = true, isRead = true),
+                ),
+            ),
+        )
+        val viewModel = SmsThreadViewModel(
+            smsStore = fakeStore,
+            initialThreadId = 90L,
+            initialAddress = "+15550900",
+        )
+        var backCalls = 0
+        lateinit var backDispatcher: OnBackPressedDispatcher
+
+        composeRule.setContent {
+            backDispatcher = LocalOnBackPressedDispatcherOwner.current!!.onBackPressedDispatcher
+            TgSpamShieldTheme {
+                SmsThreadRoute(
+                    viewModel = viewModel,
+                    onBack = { backCalls++ },
+                )
+            }
+        }
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithTag("btn_sms_chat_search").assertIsDisplayed().performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("in_chat_search_bar").assertIsDisplayed()
+
+        composeRule.onNodeWithTag("input_in_chat_search").performTextInput("package")
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("text_search_match_count").assertIsDisplayed()
+        composeRule.onNodeWithText("1 / 2").assertIsDisplayed()
+
+        composeRule.onNodeWithTag("btn_search_next").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText("2 / 2").assertIsDisplayed()
+
+        composeRule.onNodeWithTag("btn_search_close").performClick()
+        composeRule.waitForIdle()
+        assertEquals(0, composeRule.onAllNodesWithTag("in_chat_search_bar").fetchSemanticsNodes().size)
+        composeRule.onNodeWithTag("floating_sms_top_bar").assertIsDisplayed()
+
+        // Re-open search and test BackHandler
+        composeRule.onNodeWithTag("btn_sms_chat_search").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("in_chat_search_bar").assertIsDisplayed()
+        composeRule.runOnUiThread { backDispatcher.onBackPressed() }
+        composeRule.waitForIdle()
+        assertEquals(0, composeRule.onAllNodesWithTag("in_chat_search_bar").fetchSemanticsNodes().size)
+        assertEquals(0, backCalls)
+    }
 }

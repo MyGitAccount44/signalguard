@@ -7,6 +7,7 @@ import com.tgspamshield.domain.messaging.TelegramChatMessage
 import com.tgspamshield.domain.messaging.TelegramChatSummary
 import com.tgspamshield.domain.messaging.TelegramInlineButtonType
 import com.tgspamshield.domain.messaging.TelegramInlineKeyboardButton
+import com.tgspamshield.domain.messaging.TelegramPinnedMessage
 import com.tgspamshield.domain.messaging.TelegramReplyKeyboard
 import com.tgspamshield.domain.messaging.TelegramStickerFormat
 import com.tgspamshield.domain.messaging.TelegramStickerItem
@@ -663,5 +664,176 @@ class TelegramChatViewModelTest {
         viewModel.cancelEdit()
         assertEquals("Keep unsent draft", viewModel.uiState.value.draft)
         assertNull(viewModel.uiState.value.editingMessage)
+    }
+
+    @Test
+    fun inChatSearchNavigationAndWrapAround() = runTest {
+        val chatId = 610L
+        val fakeClient = FakeTelegramClient().apply {
+            messagesByChat[chatId] = mutableListOf(
+                TelegramChatMessage(
+                    id = 1L,
+                    chatId = chatId,
+                    senderName = "Alice",
+                    text = "First alpha note",
+                    timestampEpochMs = 1_735_000_001_000L,
+                    isOutgoing = false,
+                ),
+                TelegramChatMessage(
+                    id = 2L,
+                    chatId = chatId,
+                    senderName = "Me",
+                    text = "Unrelated",
+                    timestampEpochMs = 1_735_000_002_000L,
+                    isOutgoing = true,
+                ),
+                TelegramChatMessage(
+                    id = 3L,
+                    chatId = chatId,
+                    senderName = "Alice",
+                    text = "Second ALPHA note",
+                    timestampEpochMs = 1_735_000_003_000L,
+                    isOutgoing = false,
+                ),
+                TelegramChatMessage(
+                    id = 4L,
+                    chatId = chatId,
+                    senderName = "Me",
+                    text = "Third alpha note",
+                    timestampEpochMs = 1_735_000_004_000L,
+                    isOutgoing = true,
+                ),
+            )
+        }
+        val viewModel = TelegramChatViewModel(
+            telegramClient = fakeClient,
+            chatId = chatId,
+            title = "Alice",
+            kind = TelegramChatKind.PRIVATE,
+            peerUserId = 610L,
+        )
+        advanceUntilIdle()
+
+        viewModel.openSearch()
+        assertTrue(viewModel.uiState.value.isSearchOpen)
+
+        viewModel.onSearchQueryChange("alpha")
+        assertEquals(listOf(4L, 3L, 1L), viewModel.uiState.value.searchMatchIds)
+        assertEquals(0, viewModel.uiState.value.activeSearchMatchIndex)
+
+        viewModel.nextSearchMatch()
+        assertEquals(1, viewModel.uiState.value.activeSearchMatchIndex)
+
+        viewModel.nextSearchMatch()
+        assertEquals(2, viewModel.uiState.value.activeSearchMatchIndex)
+
+        // Wrap around forward: 2 -> 0
+        viewModel.nextSearchMatch()
+        assertEquals(0, viewModel.uiState.value.activeSearchMatchIndex)
+
+        // Wrap around backward: 0 -> 2
+        viewModel.prevSearchMatch()
+        assertEquals(2, viewModel.uiState.value.activeSearchMatchIndex)
+
+        viewModel.closeSearch()
+        assertFalse(viewModel.uiState.value.isSearchOpen)
+        assertEquals("", viewModel.uiState.value.searchQuery)
+        assertEquals(emptyList<Long>(), viewModel.uiState.value.searchMatchIds)
+        assertEquals(-1, viewModel.uiState.value.activeSearchMatchIndex)
+    }
+
+    @Test
+    fun pinAndUnpinMessageUpdatesPinnedBannerState() = runTest {
+        val chatId = 611L
+        val msg1 = TelegramChatMessage(
+            id = 10L,
+            chatId = chatId,
+            senderName = "Alice",
+            text = "Important agenda",
+            timestampEpochMs = 1_735_000_001_000L,
+            isOutgoing = false,
+        )
+        val fakeClient = FakeTelegramClient().apply {
+            messagesByChat[chatId] = mutableListOf(msg1)
+            pinnedMessageByChat[chatId] = TelegramPinnedMessage(
+                messageId = 10L,
+                senderName = "Alice",
+                snippet = "Important agenda",
+            )
+        }
+        val viewModel = TelegramChatViewModel(
+            telegramClient = fakeClient,
+            chatId = chatId,
+            title = "Alice",
+            kind = TelegramChatKind.PRIVATE,
+            peerUserId = 611L,
+        )
+        advanceUntilIdle()
+
+        assertEquals(
+            TelegramPinnedMessage(10L, "Alice", "Important agenda"),
+            viewModel.uiState.value.pinnedMessage,
+        )
+
+        viewModel.unpinMessage(10L)
+        advanceUntilIdle()
+        assertNull(viewModel.uiState.value.pinnedMessage)
+        assertEquals(listOf(chatId to 10L), fakeClient.unpinChatMessageCalls)
+
+        viewModel.pinMessage(10L)
+        advanceUntilIdle()
+        assertEquals(10L, viewModel.uiState.value.pinnedMessage?.messageId)
+        assertEquals(listOf(Triple(chatId, 10L, false)), fakeClient.pinChatMessageCalls)
+    }
+
+    @Test
+    fun sendScheduledMessageClearsDraftAndReplyAndSetsStatus() = runTest {
+        val chatId = 612L
+        val draftKey = DraftRepository.telegramKey(chatId)
+        val draftRepo = InMemoryDraftRepository(
+            initialDrafts = mapOf(draftKey to "Initial draft"),
+        )
+        val replyTarget = TelegramChatMessage(
+            id = 5L,
+            chatId = chatId,
+            senderName = "Alice",
+            text = "Ping me later",
+            timestampEpochMs = 1_735_000_001_000L,
+            isOutgoing = false,
+        )
+        val fakeClient = FakeTelegramClient().apply {
+            messagesByChat[chatId] = mutableListOf(replyTarget)
+        }
+        val viewModel = TelegramChatViewModel(
+            telegramClient = fakeClient,
+            chatId = chatId,
+            title = "Alice",
+            kind = TelegramChatKind.PRIVATE,
+            peerUserId = 612L,
+            draftRepository = draftRepo,
+        )
+        advanceUntilIdle()
+
+        viewModel.startReply(replyTarget)
+        viewModel.onDraftChange("Reminder for tomorrow")
+        advanceTimeBy(400L)
+        viewModel.sendScheduledMessage(sendDateEpochSec = 1_800_000_000)
+        advanceUntilIdle()
+
+        assertEquals("", viewModel.uiState.value.draft)
+        assertNull(viewModel.uiState.value.replyingTo)
+        assertNull(draftRepo.drafts.value[draftKey])
+        assertTrue(viewModel.uiState.value.statusMessage?.startsWith("Message scheduled for ") == true)
+        assertEquals(
+            listOf(
+                FakeTelegramClient.ScheduledTextMessageRecord(
+                    chatId = chatId,
+                    text = "Reminder for tomorrow",
+                    sendDateEpochSec = 1_800_000_000,
+                    replyToMessageId = 5L,
+                ),
+            ),
+            fakeClient.scheduledTextMessages,
+        )
     }
 }

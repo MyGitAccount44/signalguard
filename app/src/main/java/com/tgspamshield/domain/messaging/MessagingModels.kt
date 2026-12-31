@@ -92,6 +92,12 @@ data class TelegramCallbackAnswer(
     val url: String = "",
 )
 
+data class TelegramPinnedMessage(
+    val messageId: Long,
+    val senderName: String,
+    val snippet: String,
+)
+
 data class TelegramChatMessage(
     val id: Long,
     val chatId: Long,
@@ -112,6 +118,7 @@ data class TelegramChatMessage(
     val canBeDeletedForAll: Boolean = false,
     val isPending: Boolean = false,
     val isEdited: Boolean = false,
+    val isPinned: Boolean = false,
     val isAnimatedEmoji: Boolean = false,
     val isLargeEmoji: Boolean = false,
     val inlineKeyboard: List<List<TelegramInlineKeyboardButton>> = emptyList(),
