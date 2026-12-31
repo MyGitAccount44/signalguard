@@ -35,6 +35,7 @@ import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.consumeWindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
@@ -50,6 +51,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Call
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Delete
@@ -112,6 +114,7 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.tgspamshield.domain.messaging.isDialablePhoneNumber
 import com.tgspamshield.domain.sms.SmsMessageRecord
 import com.tgspamshield.sms.DefaultSmsRoleHelper
 import com.tgspamshield.ui.common.AnimatedGifImage
@@ -125,10 +128,12 @@ import com.tgspamshield.ui.common.FloatingChatTopBar
 import com.tgspamshield.ui.common.FloatingComposerBar
 import com.tgspamshield.ui.common.GalleryPhotoIcon
 import com.tgspamshield.ui.common.MessageDeliveryStatusIcon
+import com.tgspamshield.ui.common.SwipeToReplyBox
 import com.tgspamshield.ui.common.ZoomableMediaContainer
 import com.tgspamshield.ui.common.computeBoundedMediaSizeDp
 import com.tgspamshield.ui.common.formatChatDateDivider
 import com.tgspamshield.ui.common.formatChatTime
+import com.tgspamshield.ui.common.launchDialer
 import com.tgspamshield.ui.common.modernBubbleShape
 import com.tgspamshield.ui.telegram.LocalBitmapCache
 import com.tgspamshield.ui.theme.LocalChatAppearance
@@ -286,6 +291,9 @@ fun SmsThreadRoute(
         onConfirmForward = viewModel::confirmForward,
         onDeleteMessage = viewModel::deleteMessage,
         onDeleteSelectedMessages = viewModel::deleteSelectedMessages,
+        onStartReply = viewModel::startReply,
+        onCancelReply = viewModel::cancelReply,
+        onDialNumber = { phone -> launchDialer(context, phone) },
         snackbarHostState = snackbarHostState,
     )
 }
@@ -316,11 +324,16 @@ fun SmsThreadContent(
     onConfirmForward: (String) -> Unit = {},
     onDeleteMessage: (Long) -> Unit = {},
     onDeleteSelectedMessages: () -> Unit = {},
+    onStartReply: (SmsMessageRecord) -> Unit = {},
+    onCancelReply: () -> Unit = {},
+    onDialNumber: ((String) -> Unit)? = null,
     snackbarHostState: SnackbarHostState = remember { SnackbarHostState() },
 ) {
     var showDeleteConfirmDialog by remember { mutableStateOf(false) }
     var lightboxMedia by remember { mutableStateOf<Pair<String, Boolean>?>(null) }
     val listState = rememberLazyListState()
+    val context = LocalContext.current
+    val effectiveOnDial = onDialNumber ?: { phone -> launchDialer(context, phone) }
     val clipboardManager = LocalClipboardManager.current
     val appearance = LocalChatAppearance.current
     val coroutineScope = rememberCoroutineScope()
@@ -379,7 +392,8 @@ fun SmsThreadContent(
         uiState.showForwardDialogForText != null ||
         showDeleteConfirmDialog ||
         uiState.actionMenuMessage != null ||
-        isMultiSelectMode
+        isMultiSelectMode ||
+        uiState.replyingToMessage != null
 
     BackHandler(enabled = hasActiveOverlayOrMode) {
         when {
@@ -388,6 +402,7 @@ fun SmsThreadContent(
             showDeleteConfirmDialog -> showDeleteConfirmDialog = false
             uiState.actionMenuMessage != null -> onCloseMessageActions()
             isMultiSelectMode -> onClearSelection()
+            uiState.replyingToMessage != null -> onCancelReply()
         }
     }
 
@@ -567,31 +582,37 @@ fun SmsThreadContent(
                                             modifier = Modifier.padding(vertical = 8.dp),
                                         )
                                     }
-                                    SmsMessageBubble(
-                                        message = message,
-                                        isMultiSelectMode = isMultiSelectMode,
-                                        isSelected = message.id in uiState.selectedMessageIds,
-                                        isGroupedWithNext = isGroupedWithNext,
-                                        onToggleSelection = { onToggleMessageSelection(message.id) },
-                                        onOpenMediaLightbox = { mediaUri, isGif ->
-                                            lightboxMedia = mediaUri to isGif
-                                        },
-                                        onLongClick = {
-                                            if (isMultiSelectMode) {
-                                                onToggleMessageSelection(message.id)
-                                            } else {
-                                                onOpenMessageActions(message)
-                                            }
-                                        },
-                                        onDoubleClick = {
-                                            if (!isMultiSelectMode) {
-                                                onDoubleTapMessage(message)
-                                            }
-                                        },
-                                        modifier = Modifier.padding(
-                                            top = if (isGroupedWithPrevious) 2.dp else 8.dp,
-                                        ),
-                                    )
+                                    SwipeToReplyBox(
+                                        enabled = !isMultiSelectMode,
+                                        onReply = { onStartReply(message) },
+                                        modifier = Modifier.fillMaxWidth(),
+                                    ) {
+                                        SmsMessageBubble(
+                                            message = message,
+                                            isMultiSelectMode = isMultiSelectMode,
+                                            isSelected = message.id in uiState.selectedMessageIds,
+                                            isGroupedWithNext = isGroupedWithNext,
+                                            onToggleSelection = { onToggleMessageSelection(message.id) },
+                                            onOpenMediaLightbox = { mediaUri, isGif ->
+                                                lightboxMedia = mediaUri to isGif
+                                            },
+                                            onLongClick = {
+                                                if (isMultiSelectMode) {
+                                                    onToggleMessageSelection(message.id)
+                                                } else {
+                                                    onOpenMessageActions(message)
+                                                }
+                                            },
+                                            onDoubleClick = {
+                                                if (!isMultiSelectMode) {
+                                                    onDoubleTapMessage(message)
+                                                }
+                                            },
+                                            modifier = Modifier.padding(
+                                                top = if (isGroupedWithPrevious) 2.dp else 8.dp,
+                                            ),
+                                        )
+                                    }
                                 }
                             }
                         }
@@ -649,21 +670,45 @@ fun SmsThreadContent(
                             backButtonTestTag = "btn_sms_thread_back",
                             barTestTag = "floating_sms_top_bar",
                             trailingAction = { pillColor, borderColor ->
-                                Surface(
-                                    onClick = { showDeleteConfirmDialog = true },
-                                    shape = CircleShape,
-                                    color = pillColor,
-                                    contentColor = MaterialTheme.colorScheme.onSurface,
-                                    border = BorderStroke(0.5.dp, borderColor),
-                                    modifier = Modifier
-                                        .size(42.dp)
-                                        .testTag("btn_delete_sms_thread"),
+                                Row(
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
                                 ) {
-                                    Box(contentAlignment = Alignment.Center) {
-                                        Icon(
-                                            imageVector = Icons.Default.Delete,
-                                            contentDescription = "Delete thread",
-                                        )
+                                    if (isDialablePhoneNumber(uiState.address)) {
+                                        Surface(
+                                            onClick = { effectiveOnDial(uiState.address) },
+                                            shape = CircleShape,
+                                            color = pillColor,
+                                            contentColor = MaterialTheme.colorScheme.onSurface,
+                                            border = BorderStroke(0.5.dp, borderColor),
+                                            modifier = Modifier
+                                                .size(42.dp)
+                                                .testTag("btn_sms_dial"),
+                                        ) {
+                                            Box(contentAlignment = Alignment.Center) {
+                                                Icon(
+                                                    imageVector = Icons.Default.Call,
+                                                    contentDescription = "Dial",
+                                                )
+                                            }
+                                        }
+                                    }
+                                    Surface(
+                                        onClick = { showDeleteConfirmDialog = true },
+                                        shape = CircleShape,
+                                        color = pillColor,
+                                        contentColor = MaterialTheme.colorScheme.onSurface,
+                                        border = BorderStroke(0.5.dp, borderColor),
+                                        modifier = Modifier
+                                            .size(42.dp)
+                                            .testTag("btn_delete_sms_thread"),
+                                    ) {
+                                        Box(contentAlignment = Alignment.Center) {
+                                            Icon(
+                                                imageVector = Icons.Default.Delete,
+                                                contentDescription = "Delete thread",
+                                            )
+                                        }
                                     }
                                 }
                             },
@@ -763,6 +808,73 @@ fun SmsThreadContent(
                                 Icon(
                                     imageVector = Icons.Default.Close,
                                     contentDescription = "Remove attached media",
+                                )
+                            }
+                        }
+                    }
+                }
+
+                val replyingToMessage = uiState.replyingToMessage
+                if (replyingToMessage != null) {
+                    val replySenderName = if (!replyingToMessage.isIncoming) {
+                        "You"
+                    } else {
+                        uiState.displayName?.takeIf { it.isNotBlank() }
+                            ?: replyingToMessage.address.ifBlank { uiState.address }.ifBlank { "Contact" }
+                    }
+                    val replySnippet = replyingToMessage.body.trim().ifBlank {
+                        if (!replyingToMessage.mediaUri.isNullOrBlank()) "[Media]" else "Message"
+                    }
+                    Surface(
+                        shape = RoundedCornerShape(18.dp),
+                        color = MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.88f),
+                        border = BorderStroke(
+                            width = 0.75.dp,
+                            color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f),
+                        ),
+                        shadowElevation = 4.dp,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 12.dp, vertical = 2.dp)
+                            .testTag("sms_reply_composer_banner"),
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(start = 16.dp, end = 8.dp, top = 6.dp, bottom = 6.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .width(3.dp)
+                                    .height(32.dp)
+                                    .background(MaterialTheme.colorScheme.primary),
+                            )
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = "Replying to $replySenderName",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = MaterialTheme.colorScheme.primary,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                                Text(
+                                    text = replySnippet,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                            }
+                            IconButton(
+                                onClick = onCancelReply,
+                                modifier = Modifier.testTag("btn_sms_cancel_reply"),
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.Close,
+                                    contentDescription = "Cancel reply",
                                 )
                             }
                         }

@@ -84,11 +84,16 @@ import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.tgspamshield.domain.messaging.MessageSource
+import com.tgspamshield.domain.messaging.isDialablePhoneNumber
+import com.tgspamshield.domain.repository.DraftRepository
 import com.tgspamshield.domain.sms.SmsThreadSummary
 import com.tgspamshield.sms.DefaultSmsRoleHelper
 import com.tgspamshield.ui.common.ConversationAvatar
+import com.tgspamshield.ui.common.InboxDraftPreview
 import com.tgspamshield.ui.common.InboxSearchBar
+import com.tgspamshield.ui.common.SwipeToCallRow
 import com.tgspamshield.ui.common.formatRelativeTimestamp
+import com.tgspamshield.ui.common.launchDialer
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.yield
 
@@ -103,6 +108,7 @@ fun SmsInboxRoute(
     viewModel: SmsInboxViewModel,
     onOpenThread: (Long, String) -> Unit,
     modifier: Modifier = Modifier,
+    drafts: Map<String, String> = emptyMap(),
 ) {
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
     val context = LocalContext.current
@@ -167,6 +173,7 @@ fun SmsInboxRoute(
         onClearSelection = viewModel::clearSelection,
         onToggleMuteSelected = viewModel::toggleMuteSelected,
         onDeleteSelected = viewModel::deleteSelected,
+        drafts = drafts,
     )
 }
 
@@ -186,12 +193,16 @@ fun SmsInboxContent(
     onClearSelection: () -> Unit = {},
     onToggleMuteSelected: () -> Unit = {},
     onDeleteSelected: () -> Unit = {},
+    drafts: Map<String, String> = emptyMap(),
+    onDialNumber: ((String) -> Unit)? = null,
     listState: LazyListState = rememberLazyListState(),
 ) {
     var isSearchExpanded by remember { mutableStateOf(false) }
     var searchQuery by remember { mutableStateOf("") }
     val searchFocusRequester = remember { FocusRequester() }
     val coroutineScope = rememberCoroutineScope()
+    val context = LocalContext.current
+    val effectiveOnDial = onDialNumber ?: { phone -> launchDialer(context, phone) }
     val lifecycleOwner = LocalLifecycleOwner.current
 
     DisposableEffect(lifecycleOwner, listState) {
@@ -438,19 +449,33 @@ fun SmsInboxContent(
                         ) { index, thread ->
                             val isSelected = thread.threadId in uiState.selectedThreadIds
                             val isMuted = thread.threadId in uiState.mutedThreadIds
-                            SmsThreadRow(
-                                thread = thread,
-                                isSelected = isSelected,
-                                isMuted = isMuted,
-                                onClick = {
-                                    if (isSelectionMode) {
-                                        onToggleSelection(thread.threadId)
-                                    } else {
-                                        onOpenThread(thread.threadId, thread.address)
-                                    }
-                                },
-                                onLongClick = { onToggleSelection(thread.threadId) },
-                            )
+                            val canDial = !isSelectionMode && isDialablePhoneNumber(thread.address)
+                            val draftKey = if (thread.threadId > 0L) {
+                                DraftRepository.smsKey(thread.threadId)
+                            } else {
+                                null
+                            }
+                            val draftText = draftKey?.let { drafts[it] }?.takeIf { it.isNotBlank() }
+                            SwipeToCallRow(
+                                enabled = canDial,
+                                onDial = { effectiveOnDial(thread.address) },
+                            ) {
+                                SmsThreadRow(
+                                    thread = thread,
+                                    isSelected = isSelected,
+                                    isMuted = isMuted,
+                                    draftKey = draftKey,
+                                    draftText = draftText,
+                                    onClick = {
+                                        if (isSelectionMode) {
+                                            onToggleSelection(thread.threadId)
+                                        } else {
+                                            onOpenThread(thread.threadId, thread.address)
+                                        }
+                                    },
+                                    onLongClick = { onToggleSelection(thread.threadId) },
+                                )
+                            }
                             if (index < displayedThreads.lastIndex) {
                                 HorizontalDivider(
                                     modifier = Modifier.padding(start = 74.dp, end = 16.dp),
@@ -589,6 +614,8 @@ private fun SmsThreadRow(
     thread: SmsThreadSummary,
     isSelected: Boolean,
     isMuted: Boolean,
+    draftKey: String?,
+    draftText: String?,
     onClick: () -> Unit,
     onLongClick: () -> Unit,
     modifier: Modifier = Modifier,
@@ -647,18 +674,25 @@ private fun SmsThreadRow(
                 }
             }
 
-            Text(
-                text = thread.snippet,
-                style = MaterialTheme.typography.bodyMedium,
-                fontWeight = if (hasUnread) FontWeight.SemiBold else FontWeight.Normal,
-                color = if (hasUnread) {
-                    MaterialTheme.colorScheme.onSurface
-                } else {
-                    MaterialTheme.colorScheme.onSurfaceVariant
-                },
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
+            if (draftText != null && draftKey != null) {
+                InboxDraftPreview(
+                    draftText = draftText,
+                    draftKey = draftKey,
+                )
+            } else {
+                Text(
+                    text = thread.snippet,
+                    style = MaterialTheme.typography.bodyMedium,
+                    fontWeight = if (hasUnread) FontWeight.SemiBold else FontWeight.Normal,
+                    color = if (hasUnread) {
+                        MaterialTheme.colorScheme.onSurface
+                    } else {
+                        MaterialTheme.colorScheme.onSurfaceVariant
+                    },
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
         }
 
         if (formattedDate.isNotEmpty() || hasUnread) {

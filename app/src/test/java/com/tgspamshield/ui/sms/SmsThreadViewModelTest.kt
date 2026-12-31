@@ -1,12 +1,16 @@
 package com.tgspamshield.ui.sms
 
 import com.tgspamshield.SharedMediaItem
+import com.tgspamshield.domain.repository.DraftRepository
+import com.tgspamshield.domain.repository.InMemoryDraftRepository
 import com.tgspamshield.domain.sms.MmsSendResult
+import com.tgspamshield.domain.sms.SmsMessageRecord
 import com.tgspamshield.domain.sms.SmsThreadSummary
 import com.tgspamshield.fakes.FakeSmsStore
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
+import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.advanceUntilIdle
 import kotlinx.coroutines.test.resetMain
 import kotlinx.coroutines.test.runTest
@@ -204,5 +208,99 @@ class SmsThreadViewModelTest {
         viewModel.applySharedMultipleMedia(items = shared, caption = "Shared album", shareNonce = 99L)
         advanceUntilIdle()
         assertEquals(2, fakeStore.sentMms.size)
+    }
+
+    @Test
+    fun draftRestoredOnInitSavedDebouncedAndClearedOnSend() = runTest {
+        val threadId = 42L
+        val draftKey = DraftRepository.smsKey(threadId)
+        val draftRepo = InMemoryDraftRepository(
+            initialDrafts = mapOf(draftKey to "Restored SMS draft"),
+        )
+        val fakeStore = FakeSmsStore(
+            initialThreads = listOf(
+                SmsThreadSummary(
+                    threadId = threadId,
+                    address = "+15550100",
+                    displayName = "Alex",
+                    snippet = "Hi",
+                    dateEpochMs = 1_735_000_000_000L,
+                    unreadCount = 0,
+                ),
+            ),
+        )
+        val viewModel = SmsThreadViewModel(
+            smsStore = fakeStore,
+            initialThreadId = threadId,
+            initialAddress = "+15550100",
+            draftRepository = draftRepo,
+        )
+        advanceUntilIdle()
+
+        assertEquals("Restored SMS draft", viewModel.uiState.value.draft)
+
+        viewModel.onDraftTextChanged("Updated SMS draft")
+        advanceTimeBy(150L)
+        assertEquals("Restored SMS draft", draftRepo.drafts.value[draftKey])
+
+        advanceTimeBy(200L)
+        assertEquals("Updated SMS draft", draftRepo.drafts.value[draftKey])
+
+        viewModel.sendMessage()
+        advanceUntilIdle()
+
+        assertEquals("", viewModel.uiState.value.draft)
+        assertNull(draftRepo.drafts.value[draftKey])
+        assertEquals(listOf("+15550100" to "Updated SMS draft"), fakeStore.sentMessages)
+    }
+
+    @Test
+    fun replyStatePrependsQuotedSnippetOnSendAndClearsOnSendOrCancel() = runTest {
+        val incoming = SmsMessageRecord(
+            id = 10L,
+            threadId = 42L,
+            address = "+15550100",
+            body = "Are we still on for 5pm?",
+            dateEpochMs = 1_735_000_000_000L,
+            isIncoming = true,
+            isRead = true,
+        )
+        val fakeStore = FakeSmsStore(
+            initialThreads = listOf(
+                SmsThreadSummary(
+                    threadId = 42L,
+                    address = "+15550100",
+                    displayName = "Alex",
+                    snippet = incoming.body,
+                    dateEpochMs = incoming.dateEpochMs,
+                    unreadCount = 0,
+                ),
+            ),
+            initialMessages = mapOf(42L to listOf(incoming)),
+        )
+        val viewModel = SmsThreadViewModel(
+            smsStore = fakeStore,
+            initialThreadId = 42L,
+            initialAddress = "+15550100",
+        )
+        advanceUntilIdle()
+
+        viewModel.startReply(incoming)
+        assertEquals(incoming, viewModel.uiState.value.replyingToMessage)
+
+        viewModel.cancelReply()
+        assertNull(viewModel.uiState.value.replyingToMessage)
+
+        viewModel.startReply(incoming)
+        viewModel.onDraftChange("Yes, see you then!")
+        viewModel.sendMessage()
+        advanceUntilIdle()
+
+        assertNull(viewModel.uiState.value.replyingToMessage)
+        assertEquals("", viewModel.uiState.value.draft)
+        assertEquals(
+            listOf("+15550100" to "> Are we still on for 5pm?\nYes, see you then!"),
+            fakeStore.sentMessages,
+        )
     }
 }

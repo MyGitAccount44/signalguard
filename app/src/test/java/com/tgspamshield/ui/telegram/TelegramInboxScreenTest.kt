@@ -22,6 +22,7 @@ import androidx.compose.ui.unit.dp
 import com.tgspamshield.domain.messaging.TelegramChatKind
 import com.tgspamshield.domain.messaging.TelegramChatSummary
 import com.tgspamshield.domain.model.UserProfile
+import com.tgspamshield.domain.repository.DraftRepository
 import com.tgspamshield.fakes.FakeTelegramClient
 import com.tgspamshield.ui.theme.TgSpamShieldTheme
 import kotlinx.coroutines.CompletableDeferred
@@ -686,5 +687,38 @@ class TelegramInboxScreenTest {
         } finally {
             thumbFile.delete()
         }
+    }
+
+    @Test
+    fun draftIndicatorRendersInPlaceOfLastMessageSnippet() {
+        val fakeClient = FakeTelegramClient().apply {
+            chats.add(
+                TelegramChatSummary(
+                    chatId = 101L,
+                    title = "Alice DM",
+                    kind = TelegramChatKind.PRIVATE,
+                    peerUserId = 5001L,
+                    lastMessageText = "Old message text",
+                    lastMessageEpochMs = 1_735_000_400_000L,
+                ),
+            )
+        }
+        val viewModel = TelegramInboxViewModel(telegramClient = fakeClient)
+        val drafts = mapOf(DraftRepository.telegramKey(101L) to "Unsent TG note")
+
+        composeRule.setContent {
+            TgSpamShieldTheme {
+                TelegramInboxRoute(
+                    viewModel = viewModel,
+                    drafts = drafts,
+                    onOpenChat = {},
+                )
+            }
+        }
+
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("inbox_draft_tg_101", useUnmergedTree = true).assertIsDisplayed()
+        composeRule.onNodeWithText("Draft: Unsent TG note", useUnmergedTree = true).assertIsDisplayed()
+        assertEquals(0, composeRule.onAllNodesWithText("Old message text").fetchSemanticsNodes().size)
     }
 }

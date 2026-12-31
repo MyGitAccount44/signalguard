@@ -1,9 +1,11 @@
 package com.tgspamshield.ui.inbox
 
+import android.content.Intent
 import android.graphics.Bitmap
 import androidx.activity.OnBackPressedDispatcher
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.LocalOnBackPressedDispatcherOwner
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertHeightIsEqualTo
 import androidx.compose.ui.test.assertIsDisplayed
@@ -26,6 +28,7 @@ import com.tgspamshield.data.repository.InMemorySettingsRepository
 import com.tgspamshield.domain.messaging.TelegramChatKind
 import com.tgspamshield.domain.messaging.TelegramChatSummary
 import com.tgspamshield.domain.model.UserProfile
+import com.tgspamshield.domain.repository.DraftRepository
 import com.tgspamshield.domain.sms.SmsThreadSummary
 import com.tgspamshield.fakes.FakeSmsStore
 import com.tgspamshield.fakes.FakeTelegramClient
@@ -34,12 +37,14 @@ import com.tgspamshield.ui.theme.TgSpamShieldTheme
 import kotlinx.coroutines.CompletableDeferred
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
+import org.robolectric.Shadows
 import org.robolectric.annotation.Config
 import java.io.File
 
@@ -692,5 +697,143 @@ class UnifiedInboxScreenTest {
             localThumb.delete()
             downloadedThumb.delete()
         }
+    }
+
+    @Test
+    fun draftIndicatorRendersInPlaceOfSnippetForTelegramAndSms() {
+        val fakeClient = FakeTelegramClient().apply {
+            chats.add(
+                TelegramChatSummary(
+                    chatId = 701L,
+                    title = "Alice TG",
+                    kind = TelegramChatKind.PRIVATE,
+                    peerUserId = 9001L,
+                    lastMessageText = "Old TG snippet",
+                    lastMessageEpochMs = 1_735_000_200_000L,
+                ),
+            )
+        }
+        val fakeSmsStore = FakeSmsStore(
+            initialThreads = listOf(
+                SmsThreadSummary(
+                    threadId = 55L,
+                    address = "+15550100",
+                    displayName = "Alex Neighbor",
+                    snippet = "Old SMS snippet",
+                    dateEpochMs = 1_735_000_100_000L,
+                    unreadCount = 0,
+                ),
+            ),
+        )
+        val viewModel = UnifiedInboxViewModel(
+            telegramClient = fakeClient,
+            smsStore = fakeSmsStore,
+        )
+        val drafts = mapOf(
+            DraftRepository.telegramKey(701L) to "Finish TG reply",
+            DraftRepository.smsKey(55L) to "Finish SMS reply",
+        )
+
+        composeRule.setContent {
+            TgSpamShieldTheme {
+                UnifiedInboxRoute(
+                    viewModel = viewModel,
+                    drafts = drafts,
+                    onOpenTelegramChat = { _, _, _, _ -> },
+                    onOpenSmsThread = { _, _ -> },
+                )
+            }
+        }
+
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("inbox_draft_tg_701", useUnmergedTree = true).assertIsDisplayed()
+        composeRule.onNodeWithText("Draft: Finish TG reply", useUnmergedTree = true).assertIsDisplayed()
+        composeRule.onNodeWithTag("inbox_draft_sms_55", useUnmergedTree = true).assertIsDisplayed()
+        composeRule.onNodeWithText("Draft: Finish SMS reply", useUnmergedTree = true).assertIsDisplayed()
+        assertEquals(0, composeRule.onAllNodesWithText("Old TG snippet").fetchSemanticsNodes().size)
+        assertEquals(0, composeRule.onAllNodesWithText("Old SMS snippet").fetchSemanticsNodes().size)
+    }
+
+    @Test
+    fun swipeRightOnDialableSmsRowLaunchesDialerAndIgnoresTelegramOrAlphanumeric() {
+        val fakeClient = FakeTelegramClient().apply {
+            chats.add(
+                TelegramChatSummary(
+                    chatId = 701L,
+                    title = "Alice TG",
+                    kind = TelegramChatKind.PRIVATE,
+                    peerUserId = 9001L,
+                    lastMessageText = "Ping",
+                    lastMessageEpochMs = 1_735_000_300_000L,
+                ),
+            )
+        }
+        val fakeSmsStore = FakeSmsStore(
+            initialThreads = listOf(
+                SmsThreadSummary(
+                    threadId = 55L,
+                    address = "+15550100",
+                    displayName = "Alex Neighbor",
+                    snippet = "Call me",
+                    dateEpochMs = 1_735_000_200_000L,
+                    unreadCount = 0,
+                ),
+                SmsThreadSummary(
+                    threadId = 56L,
+                    address = "AMEX",
+                    displayName = "AMEX",
+                    snippet = "Statement ready",
+                    dateEpochMs = 1_735_000_100_000L,
+                    unreadCount = 0,
+                ),
+            ),
+        )
+        val viewModel = UnifiedInboxViewModel(
+            telegramClient = fakeClient,
+            smsStore = fakeSmsStore,
+        )
+        var activityHost: android.app.Activity? = null
+
+        composeRule.setContent {
+            activityHost = androidx.compose.ui.platform.LocalContext.current as? android.app.Activity
+            TgSpamShieldTheme {
+                UnifiedInboxRoute(
+                    viewModel = viewModel,
+                    onOpenTelegramChat = { _, _, _, _ -> },
+                    onOpenSmsThread = { _, _ -> },
+                )
+            }
+        }
+
+        composeRule.waitForIdle()
+
+        // Telegram row swipe right should NOT launch dialer
+        composeRule.onNodeWithTag("unified_row_tg:701").performTouchInput {
+            down(centerLeft + Offset(12.dp.toPx(), 0f))
+            moveBy(Offset(90.dp.toPx(), 0f))
+            up()
+        }
+        composeRule.waitForIdle()
+        assertNull(Shadows.shadowOf(activityHost!!).nextStartedActivity)
+
+        // Alphanumeric SMS row swipe right should NOT launch dialer
+        composeRule.onNodeWithTag("unified_row_sms:56").performTouchInput {
+            down(centerLeft + Offset(12.dp.toPx(), 0f))
+            moveBy(Offset(90.dp.toPx(), 0f))
+            up()
+        }
+        composeRule.waitForIdle()
+        assertNull(Shadows.shadowOf(activityHost!!).nextStartedActivity)
+
+        // Dialable SMS row swipe right SHOULD launch ACTION_DIAL
+        composeRule.onNodeWithTag("unified_row_sms:55").performTouchInput {
+            down(centerLeft + Offset(12.dp.toPx(), 0f))
+            moveBy(Offset(90.dp.toPx(), 0f))
+            up()
+        }
+        composeRule.waitForIdle()
+        val launched = Shadows.shadowOf(activityHost!!).nextStartedActivity
+        assertEquals(Intent.ACTION_DIAL, launched?.action)
+        assertEquals("tel:%2B15550100", launched?.data?.toString())
     }
 }

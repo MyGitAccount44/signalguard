@@ -45,6 +45,7 @@ import androidx.compose.ui.test.performScrollToIndex
 import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.performTextReplacement
 import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.unit.dp
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.ViewModelStore
 import com.tgspamshield.data.repository.InMemorySettingsRepository
@@ -7421,5 +7422,67 @@ class TelegramChatScreenTest {
         composeRule.onNodeWithTag("input_tg_message").performTextInput("hi")
         composeRule.waitForIdle()
         assertEquals("@alice_tg hi", viewModel.uiState.value.draft)
+    }
+
+    @Test
+    fun swipeLeftOnTelegramMessageTriggersReplyBannerAndDisabledInMultiSelect() {
+        val chatId = 952L
+        val fakeClient = FakeTelegramClient().apply {
+            messagesByChat[chatId] = mutableListOf(
+                TelegramChatMessage(
+                    id = 88L,
+                    chatId = chatId,
+                    senderName = "Alice",
+                    text = "Swipe me to reply",
+                    timestampEpochMs = 1_735_000_000_000L,
+                    isOutgoing = false,
+                ),
+            )
+        }
+        val viewModel = TelegramChatViewModel(
+            telegramClient = fakeClient,
+            chatId = chatId,
+            title = "Alice",
+            kind = TelegramChatKind.PRIVATE,
+            peerUserId = 952L,
+        )
+
+        composeRule.setContent {
+            TgSpamShieldTheme {
+                TelegramChatRoute(
+                    viewModel = viewModel,
+                    onBack = {},
+                )
+            }
+        }
+
+        composeRule.waitForIdle()
+
+        // Swipe left on message 88 -> triggers reply banner
+        composeRule.onNodeWithTag("tg_bubble_88").performTouchInput {
+            down(centerRight - Offset(12.dp.toPx(), 0f))
+            moveBy(Offset(-80.dp.toPx(), 0f))
+            up()
+        }
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithTag("reply_composer_banner").assertIsDisplayed()
+        assertEquals(88L, viewModel.uiState.value.replyingTo?.id)
+
+        // Cancel reply, enter multi-select mode, and verify swipe-to-reply is disabled
+        composeRule.onNodeWithTag("btn_cancel_reply").performClick()
+        composeRule.waitForIdle()
+        assertNull(viewModel.uiState.value.replyingTo)
+
+        viewModel.enterSelectionMode(88L)
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithTag("tg_bubble_88").performTouchInput {
+            down(centerRight - Offset(12.dp.toPx(), 0f))
+            moveBy(Offset(-80.dp.toPx(), 0f))
+            up()
+        }
+        composeRule.waitForIdle()
+        assertNull(viewModel.uiState.value.replyingTo)
     }
 }

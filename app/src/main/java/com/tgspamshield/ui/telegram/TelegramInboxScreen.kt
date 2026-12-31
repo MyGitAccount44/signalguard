@@ -74,7 +74,9 @@ import com.tgspamshield.domain.messaging.MessageSource
 import com.tgspamshield.domain.messaging.TelegramChatKind
 import com.tgspamshield.domain.messaging.TelegramChatSummary
 import com.tgspamshield.domain.model.UserProfile
+import com.tgspamshield.domain.repository.DraftRepository
 import com.tgspamshield.ui.common.ConversationAvatar
+import com.tgspamshield.ui.common.InboxDraftPreview
 import com.tgspamshield.ui.common.InboxMediaPreview
 import com.tgspamshield.ui.common.InboxSearchBar
 import com.tgspamshield.ui.common.formatRelativeTimestamp
@@ -86,6 +88,7 @@ fun TelegramInboxRoute(
     viewModel: TelegramInboxViewModel,
     onOpenChat: (TelegramChatSummary) -> Unit,
     modifier: Modifier = Modifier,
+    drafts: Map<String, String> = emptyMap(),
 ) {
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
     val lifecycleOwner = LocalLifecycleOwner.current
@@ -116,6 +119,7 @@ fun TelegramInboxRoute(
         onLoadContacts = viewModel::loadContacts,
         onCreatePrivateChat = viewModel::createPrivateChat,
         onCreateGroupChat = viewModel::createBasicGroupChat,
+        drafts = drafts,
         modifier = modifier,
     )
 }
@@ -137,6 +141,7 @@ fun TelegramInboxContent(
     onCreatePrivateChat: suspend (Long) -> TelegramChatSummary = { error("Not configured") },
     onCreateGroupChat: suspend (List<Long>, String) -> TelegramChatSummary = { _, _ -> error("Not configured") },
     modifier: Modifier = Modifier,
+    drafts: Map<String, String> = emptyMap(),
     listState: LazyListState = rememberLazyListState(),
 ) {
     var isSearchExpanded by remember { mutableStateOf(false) }
@@ -396,12 +401,16 @@ fun TelegramInboxContent(
                             val isOnline = !chat.isBot &&
                                 chat.kind == TelegramChatKind.PRIVATE &&
                                 (chat.isOnline || (chat.peerUserId != null && chat.peerUserId in uiState.onlineUserIds))
+                            val draftKey = DraftRepository.telegramKey(chat.chatId)
+                            val draftText = drafts[draftKey]?.takeIf { it.isNotBlank() }
                             TelegramChatRow(
                                 chat = chat,
                                 avatarLocalPath = avatarLocalPath,
                                 thumbnailLocalPath = thumbnailLocalPath,
                                 isOnline = isOnline,
                                 isSelected = isSelected,
+                                draftKey = draftKey,
+                                draftText = draftText,
                                 onClick = {
                                     if (selectionActive) {
                                         onToggleSelection(chat.chatId)
@@ -474,6 +483,8 @@ private fun TelegramChatRow(
     thumbnailLocalPath: String?,
     isOnline: Boolean,
     isSelected: Boolean,
+    draftKey: String,
+    draftText: String?,
     onClick: () -> Unit,
     onLongClick: () -> Unit,
     modifier: Modifier = Modifier,
@@ -552,14 +563,21 @@ private fun TelegramChatRow(
                 }
             }
 
-            InboxMediaPreview(
-                previewText = chat.lastMessageText,
-                senderName = chat.lastMessageSenderName,
-                thumbnailPath = thumbnailLocalPath,
-                isMediaFlag = chat.lastMessageIsMedia,
-                hasUnread = hasUnread,
-                thumbnailTestTag = "inbox_media_thumb_${chat.chatId}",
-            )
+            if (draftText != null) {
+                InboxDraftPreview(
+                    draftText = draftText,
+                    draftKey = draftKey,
+                )
+            } else {
+                InboxMediaPreview(
+                    previewText = chat.lastMessageText,
+                    senderName = chat.lastMessageSenderName,
+                    thumbnailPath = thumbnailLocalPath,
+                    isMediaFlag = chat.lastMessageIsMedia,
+                    hasUnread = hasUnread,
+                    thumbnailTestTag = "inbox_media_thumb_${chat.chatId}",
+                )
+            }
         }
 
         if (formattedDate.isNotEmpty() || hasUnread) {
