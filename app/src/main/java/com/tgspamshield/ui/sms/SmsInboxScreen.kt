@@ -23,7 +23,9 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
@@ -59,6 +61,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -86,6 +89,7 @@ import com.tgspamshield.sms.DefaultSmsRoleHelper
 import com.tgspamshield.ui.common.ConversationAvatar
 import com.tgspamshield.ui.common.InboxSearchBar
 import com.tgspamshield.ui.common.formatRelativeTimestamp
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.yield
 
 private val SMS_PERMISSIONS = arrayOf(
@@ -182,10 +186,31 @@ fun SmsInboxContent(
     onClearSelection: () -> Unit = {},
     onToggleMuteSelected: () -> Unit = {},
     onDeleteSelected: () -> Unit = {},
+    listState: LazyListState = rememberLazyListState(),
 ) {
     var isSearchExpanded by remember { mutableStateOf(false) }
     var searchQuery by remember { mutableStateOf("") }
     val searchFocusRequester = remember { FocusRequester() }
+    val coroutineScope = rememberCoroutineScope()
+    val lifecycleOwner = LocalLifecycleOwner.current
+
+    DisposableEffect(lifecycleOwner, listState) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_START) {
+                coroutineScope.launch {
+                    if (listState.layoutInfo.totalItemsCount > 0 &&
+                        (listState.firstVisibleItemIndex > 0 || listState.firstVisibleItemScrollOffset > 0)
+                    ) {
+                        listState.scrollToItem(0)
+                    }
+                }
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose {
+            lifecycleOwner.lifecycle.removeObserver(observer)
+        }
+    }
     val trimmedQuery = searchQuery.trim()
     val displayedThreads = remember(uiState.threads, trimmedQuery) {
         if (trimmedQuery.isEmpty()) {
@@ -401,7 +426,10 @@ fun SmsInboxContent(
 
                 else -> {
                     LazyColumn(
-                        modifier = Modifier.fillMaxSize(),
+                        state = listState,
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .testTag("sms_inbox_list"),
                         contentPadding = PaddingValues(bottom = 88.dp),
                     ) {
                         itemsIndexed(
