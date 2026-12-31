@@ -2324,4 +2324,59 @@ class SmsScreensTest {
         assertEquals(0, composeRule.onAllNodesWithTag("in_chat_search_bar").fetchSemanticsNodes().size)
         assertEquals(0, backCalls)
     }
+
+    @Test
+    @Config(qualifiers = "w411dp-h891dp")
+    fun smsThreadTopBarMuteAndBlockAllowSenderUpdateSettingsAndShowSnackbar() {
+        val fakeStore = FakeSmsStore(
+            initialThreads = listOf(
+                SmsThreadSummary(
+                    threadId = 95L,
+                    address = "+1 (555) 123-4567",
+                    displayName = "Alex",
+                    snippet = "Hello",
+                    dateEpochMs = 1_735_000_000_000L,
+                    unreadCount = 0,
+                ),
+            ),
+        )
+        val settingsRepository = InMemorySettingsRepository(ShieldSettings())
+        val viewModel = SmsThreadViewModel(
+            smsStore = fakeStore,
+            initialThreadId = 95L,
+            initialAddress = "+1 (555) 123-4567",
+            settingsRepository = settingsRepository,
+        )
+
+        composeRule.setContent {
+            TgSpamShieldTheme {
+                SmsThreadRoute(
+                    viewModel = viewModel,
+                    onBack = {},
+                )
+            }
+        }
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithTag("btn_sms_toggle_mute").assertIsDisplayed().performClick()
+        composeRule.waitForIdle()
+        assertTrue(95L in settingsRepository.settings.value.mutedSmsThreadIds)
+        composeRule.onNodeWithText("Notifications muted").assertIsDisplayed()
+
+        composeRule.onNodeWithTag("btn_sms_more_options").assertIsDisplayed().performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("menu_sms_block_sender").assertIsDisplayed().performClick()
+        composeRule.waitForIdle()
+        assertEquals(setOf("+15551234567"), settingsRepository.settings.value.smsBlockedSenders)
+        composeRule.onNodeWithText("Sender blocked").assertIsDisplayed()
+
+        composeRule.onNodeWithTag("btn_sms_more_options").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("menu_sms_allow_sender").assertIsDisplayed().performClick()
+        composeRule.waitForIdle()
+        assertEquals(setOf("+15551234567"), settingsRepository.settings.value.smsAllowedSenders)
+        assertTrue(settingsRepository.settings.value.smsBlockedSenders.isEmpty())
+        composeRule.onNodeWithText("Sender added to Always Allow").assertIsDisplayed()
+    }
 }
+

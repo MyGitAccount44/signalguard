@@ -947,4 +947,44 @@ class TelegramChatViewModelTest {
         assertTrue(viewModel.uiState.value.scheduledMessages.isEmpty())
         assertTrue(viewModel.uiState.value.messages.any { it.text == "Afternoon sync" })
     }
+
+    @Test
+    fun toggleMuteCallsSetChatMutedUpdatesIsMutedAndStatusMessage() = runTest {
+        val chatId = 715L
+        val fakeClient = FakeTelegramClient().apply {
+            chats += TelegramChatSummary(
+                chatId = chatId,
+                title = "Bob",
+                kind = TelegramChatKind.PRIVATE,
+                peerUserId = 715L,
+                isMuted = false,
+            )
+            cachedChatsFlow.value = chats.toList()
+        }
+        val viewModel = TelegramChatViewModel(
+            telegramClient = fakeClient,
+            chatId = chatId,
+            title = "Bob",
+            kind = TelegramChatKind.PRIVATE,
+            peerUserId = 715L,
+        )
+        advanceUntilIdle()
+
+        assertFalse(viewModel.uiState.value.isMuted)
+
+        viewModel.toggleMute()
+        advanceUntilIdle()
+
+        assertTrue(viewModel.uiState.value.isMuted)
+        assertEquals("Notifications muted", viewModel.uiState.value.statusMessage)
+        assertEquals(listOf(chatId to true), fakeClient.chatMutedCalls)
+
+        viewModel.toggleMute()
+        advanceUntilIdle()
+
+        assertFalse(viewModel.uiState.value.isMuted)
+        assertEquals("Notifications unmuted", viewModel.uiState.value.statusMessage)
+        assertEquals(listOf(chatId to true, chatId to false), fakeClient.chatMutedCalls)
+    }
 }
+

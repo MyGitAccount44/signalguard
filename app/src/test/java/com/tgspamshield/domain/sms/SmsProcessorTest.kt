@@ -458,4 +458,44 @@ class SmsProcessorTest {
         assertEquals(listOf(FakeSmsStore.InsertedCall(incoming, markSeen = false)), h.smsStore.insertedIncoming)
         assertTrue(h.notifier.notifications.isEmpty())
     }
+
+    @Test
+    fun smsAllowedSendersOverridesMatchingRuleAndSmsBlockedSendersBlocksWithoutRule() = runTest {
+        val h = TestHarness(
+            rules = listOf(
+                SmsFilterRule(id = 1L, pattern = "cash offer", matchType = SmsMatchType.CONTAINS, action = SmsAction.DELETE),
+            ),
+            settings = ShieldSettings(
+                smsProtectionEnabled = true,
+                smsSkipSavedContacts = true,
+                smsAllowedSenders = setOf("5551234567"),
+                smsBlockedSenders = setOf("+15559998888"),
+            ),
+        )
+
+        val allowedIncoming = IncomingSms(
+            address = "+1 (555) 123-4567",
+            body = "Instant cash offer today",
+            timestampEpochMs = 1_700_000_500_000L,
+        )
+        val allowedDecision = h.processor.process(allowedIncoming)
+        assertEquals(SmsFilterDecision.Allow("allowed_sender"), allowedDecision)
+        assertEquals(1, h.smsStore.insertedIncoming.size)
+        assertEquals(1, h.notifier.notifications.size)
+
+        val blockedIncoming = IncomingSms(
+            address = "5559998888",
+            body = "Hello there",
+            timestampEpochMs = 1_700_000_600_000L,
+        )
+        val blockedDecision = h.processor.process(blockedIncoming)
+        assertEquals(
+            SmsFilterDecision.Match(action = SmsAction.DELETE_AND_MUTE, reason = "Blocked sender"),
+            blockedDecision,
+        )
+        assertEquals(1, h.smsStore.insertedIncoming.size)
+        assertEquals(1, h.blockedEventRepo.getAll().size)
+        assertEquals("Blocked sender", h.blockedEventRepo.getAll().single().reason)
+    }
 }
+

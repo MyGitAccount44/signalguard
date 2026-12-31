@@ -12,6 +12,8 @@ import com.tgspamshield.domain.repository.SettingsRepository
 import com.tgspamshield.domain.sms.IncomingSmsNotifier
 import com.tgspamshield.domain.sms.SmsMessageRecord
 import com.tgspamshield.domain.sms.SmsStore
+import com.tgspamshield.domain.sms.isSmsSenderInList
+import com.tgspamshield.domain.sms.normalizeSmsSenderKey
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -49,6 +51,10 @@ data class SmsThreadUiState(
     val searchMatchIds: List<Long> = emptyList(),
     val activeSearchMatchIndex: Int = -1,
     val searchJumpNonce: Int = 0,
+    val isMuted: Boolean = false,
+    val isSenderBlocked: Boolean = false,
+    val isSenderAllowed: Boolean = false,
+    val statusMessage: String? = null,
 )
 
 class SmsThreadViewModel(
@@ -82,6 +88,8 @@ class SmsThreadViewModel(
         }
     }
 
+    private val initialSettingsSnapshot = settingsRepository?.settings?.value
+
     private val _uiState = MutableStateFlow(
         SmsThreadUiState(
             threadId = initialThreadId,
@@ -89,8 +97,14 @@ class SmsThreadViewModel(
             draft = resolvedInitialDraft,
             stagedMediaPath = cleanInitialMediaPath,
             stagedMediaMimeType = cleanInitialMediaMime,
-            defaultReactionEmoji = settingsRepository?.settings?.value?.defaultReactionEmoji
+            defaultReactionEmoji = initialSettingsSnapshot?.defaultReactionEmoji
                 ?.ifBlank { "❤️" } ?: "❤️",
+            isMuted = initialThreadId > 0L &&
+                initialSettingsSnapshot?.mutedSmsThreadIds?.contains(initialThreadId) == true,
+            isSenderBlocked = initialSettingsSnapshot != null &&
+                isSmsSenderInList(initialAddress, initialSettingsSnapshot.smsBlockedSenders),
+            isSenderAllowed = initialSettingsSnapshot != null &&
+                isSmsSenderInList(initialAddress, initialSettingsSnapshot.smsAllowedSenders),
         ),
     )
     val uiState: StateFlow<SmsThreadUiState> = _uiState.asStateFlow()
@@ -104,7 +118,14 @@ class SmsThreadViewModel(
             viewModelScope.launch {
                 settingsRepository.settings.collect { settings ->
                     val emoji = settings.defaultReactionEmoji.ifBlank { "❤️" }
-                    _uiState.update { it.copy(defaultReactionEmoji = emoji) }
+                    _uiState.update { state ->
+                        state.copy(
+                            defaultReactionEmoji = emoji,
+                            isMuted = state.threadId > 0L && state.threadId in settings.mutedSmsThreadIds,
+                            isSenderBlocked = isSmsSenderInList(state.address, settings.smsBlockedSenders),
+                            isSenderAllowed = isSmsSenderInList(state.address, settings.smsAllowedSenders),
+                        )
+                    }
                 }
             }
         }
@@ -897,6 +918,112 @@ class SmsThreadViewModel(
                 searchJumpNonce = state.searchJumpNonce + 1,
             )
         }
+    }
+
+    fun toggleMute() {
+        val repo = settingsRepository ?: return
+        val threadId = _uiState.value.threadId
+        if (threadId <= 0L) return
+        val targetMuted = !_uiState.value.isMuted
+        viewModelScope.launch {
+            try {
+                repo.setSmsThreadMuted(threadId, targetMuted)
+                _uiState.update {
+                    it.copy(
+                        isMuted = targetMuted,
+                        statusMessage = if (targetMuted) {
+                            "Notifications muted"
+                        } else {
+                            "Notifications unmuted"
+                        },
+                    )
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (t: Throwable) {
+                _uiState.update {
+                    it.copy(errorMessage = t.message ?: "Failed to update notification mute setting.")
+                }
+            }
+        }
+    }
+
+    fun toggleBlockSender() {
+        val repo = settingsRepository ?: return
+        val address = _uiState.value.address.trim()
+        val key = normalizeSmsSenderKey(address)
+        if (key.isEmpty()) return
+        val currentlyBlocked = _uiState.value.isSenderBlocked
+        viewModelScope.launch {
+            try {
+                if (currentlyBlocked) {
+                    repo.removeSmsBlockedSender(key)
+                    _uiState.update {
+                        it.copy(
+                            isSenderBlocked = false,
+                            statusMessage = "Sender removed from blocklist",
+                        )
+                    }
+                } else {
+                    repo.removeSmsAllowedSender(key)
+                    repo.addSmsBlockedSender(key)
+                    _uiState.update {
+                        it.copy(
+                            isSenderBlocked = true,
+                            isSenderAllowed = false,
+                            statusMessage = "Sender blocked",
+                        )
+                    }
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (t: Throwable) {
+                _uiState.update {
+                    it.copy(errorMessage = t.message ?: "Failed to update blocked sender.")
+                }
+            }
+        }
+    }
+
+    fun toggleAllowSender() {
+        val repo = settingsRepository ?: return
+        val address = _uiState.value.address.trim()
+        val key = normalizeSmsSenderKey(address)
+        if (key.isEmpty()) return
+        val currentlyAllowed = _uiState.value.isSenderAllowed
+        viewModelScope.launch {
+            try {
+                if (currentlyAllowed) {
+                    repo.removeSmsAllowedSender(key)
+                    _uiState.update {
+                        it.copy(
+                            isSenderAllowed = false,
+                            statusMessage = "Sender removed from Always Allow",
+                        )
+                    }
+                } else {
+                    repo.removeSmsBlockedSender(key)
+                    repo.addSmsAllowedSender(key)
+                    _uiState.update {
+                        it.copy(
+                            isSenderAllowed = true,
+                            isSenderBlocked = false,
+                            statusMessage = "Sender added to Always Allow",
+                        )
+                    }
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (t: Throwable) {
+                _uiState.update {
+                    it.copy(errorMessage = t.message ?: "Failed to update allowed sender.")
+                }
+            }
+        }
+    }
+
+    fun dismissStatusMessage() {
+        _uiState.update { it.copy(statusMessage = null) }
     }
 
     fun dismissError() {
