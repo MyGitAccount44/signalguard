@@ -11,9 +11,20 @@ class SmsFilterEngine {
         isSavedContact: Boolean,
         smsProtectionEnabled: Boolean,
         skipSavedContacts: Boolean,
+        allowedSenders: Set<String> = emptySet(),
+        blockedSenders: Set<String> = emptySet(),
     ): SmsFilterDecision {
         if (!smsProtectionEnabled) {
             return SmsFilterDecision.Allow("sms_protection_disabled")
+        }
+        if (isSmsSenderInList(sms.address, allowedSenders)) {
+            return SmsFilterDecision.Allow("allowed_sender")
+        }
+        if (isSmsSenderInList(sms.address, blockedSenders)) {
+            return SmsFilterDecision.Match(
+                action = SmsAction.DELETE_AND_MUTE,
+                reason = "Blocked sender",
+            )
         }
         if (skipSavedContacts && isSavedContact) {
             return SmsFilterDecision.Allow("saved_contact")
@@ -61,14 +72,23 @@ class SmsFilterEngine {
             return "Pattern cannot be empty."
         }
         if (matchType == SmsMatchType.REGEX) {
-            try {
-                Regex(pattern)
-            } catch (e: PatternSyntaxException) {
-                return "Invalid regex: ${e.message ?: "syntax error"}"
-            } catch (e: IllegalArgumentException) {
-                return "Invalid regex: ${e.message ?: "syntax error"}"
-            }
+            return validateRegexPattern(pattern)
         }
         return null
     }
 }
+
+fun validateRegexPattern(pattern: String): String? {
+    if (pattern.isBlank()) {
+        return "Pattern cannot be empty."
+    }
+    return try {
+        Regex(pattern)
+        null
+    } catch (e: PatternSyntaxException) {
+        "Invalid regex: ${e.message ?: "syntax error"}"
+    } catch (e: IllegalArgumentException) {
+        "Invalid regex: ${e.message ?: "syntax error"}"
+    }
+}
+

@@ -8,12 +8,15 @@ import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.assertIsOff
 import androidx.compose.ui.test.assertIsOn
 import androidx.compose.ui.test.assertTextEquals
+import androidx.compose.ui.test.hasTestTag
+import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.performTextReplacement
 import com.tgspamshield.data.repository.InMemoryAllowlistRepository
@@ -94,6 +97,8 @@ class SmsSettingsScreensTest {
             }
         }
 
+        composeRule.onNodeWithTag("sms_rules_list")
+            .performScrollToNode(hasText("No SMS filter rules yet"))
         composeRule.onNodeWithText("No SMS filter rules yet").assertIsDisplayed()
 
         // Open Add Rule dialog, check invalid regex validation
@@ -102,7 +107,7 @@ class SmsSettingsScreensTest {
 
         composeRule.onNodeWithTag("chip_match_regex").performClick()
         composeRule.onNodeWithTag("input_sms_rule_pattern").performTextInput("[unclosed")
-        composeRule.onNodeWithTag("txt_sms_rule_error", useUnmergedTree = true).assertIsDisplayed()
+        composeRule.onNodeWithTag("text_regex_error", useUnmergedTree = true).assertIsDisplayed()
         composeRule.onNodeWithTag("btn_save_sms_rule").assertIsNotEnabled()
 
         // Switch to valid Contains rule and save
@@ -119,29 +124,39 @@ class SmsSettingsScreensTest {
 
         composeRule.onNodeWithTag("sms_rule_card_${savedRule.id}").assertIsDisplayed()
 
-        // Live sample message tester: Allowed vs Matched
-        composeRule.onNodeWithTag("input_sms_sample_message").performTextInput("See you at 5pm")
-        composeRule.onNodeWithTag("txt_sms_sample_result")
+        // Live sample message tester: Allowed vs Would Delete & Mute
+        composeRule.onNodeWithTag("sms_rules_list")
+            .performScrollToNode(hasTestTag("card_sms_rule_tester"))
+        composeRule.onNodeWithTag("input_sms_test_body").performTextInput("See you at 5pm")
+        composeRule.onNodeWithTag("text_sms_test_verdict")
             .assertIsDisplayed()
             .assertTextEquals("Allowed")
 
-        composeRule.onNodeWithTag("input_sms_sample_message")
+        composeRule.onNodeWithTag("input_sms_test_body")
             .performTextReplacement("Instant cash offer for 123 Oak St")
-        composeRule.onNodeWithTag("txt_sms_sample_result")
+        composeRule.onNodeWithTag("text_sms_test_verdict")
             .assertIsDisplayed()
-            .assertTextEquals("Matched -> Delete & Mute (Rule: cash offer)")
+            .assertTextEquals("Would Delete & Mute (Rule: cash offer)")
 
         // Toggle rule off -> sample message becomes Allowed
+        composeRule.onNodeWithTag("sms_rules_list")
+            .performScrollToNode(hasTestTag("sms_rule_card_${savedRule.id}"))
         composeRule.onNodeWithTag("switch_sms_rule_${savedRule.id}")
             .assertIsOn()
             .performClick()
         composeRule.onNodeWithTag("switch_sms_rule_${savedRule.id}").assertIsOff()
         assertFalse(runBlocking { smsRuleRepository.getRules().single().enabled })
-        composeRule.onNodeWithTag("txt_sms_sample_result").assertTextEquals("Allowed")
+        composeRule.onNodeWithTag("sms_rules_list")
+            .performScrollToNode(hasTestTag("card_sms_rule_tester"))
+        composeRule.onNodeWithTag("text_sms_test_verdict").assertTextEquals("Allowed")
 
         // Delete rule -> back to empty state
+        composeRule.onNodeWithTag("sms_rules_list")
+            .performScrollToNode(hasTestTag("sms_rule_card_${savedRule.id}"))
         composeRule.onNodeWithTag("btn_delete_sms_rule_${savedRule.id}").performClick()
         assertTrue(runBlocking { smsRuleRepository.getRules().isEmpty() })
+        composeRule.onNodeWithTag("sms_rules_list")
+            .performScrollToNode(hasText("No SMS filter rules yet"))
         composeRule.onNodeWithText("No SMS filter rules yet").assertIsDisplayed()
     }
 

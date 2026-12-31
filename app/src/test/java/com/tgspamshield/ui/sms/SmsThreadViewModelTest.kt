@@ -1,6 +1,8 @@
 package com.tgspamshield.ui.sms
 
 import com.tgspamshield.SharedMediaItem
+import com.tgspamshield.data.repository.InMemorySettingsRepository
+import com.tgspamshield.domain.model.ShieldSettings
 import com.tgspamshield.domain.repository.DraftRepository
 import com.tgspamshield.domain.repository.InMemoryDraftRepository
 import com.tgspamshield.domain.sms.MmsSendResult
@@ -357,5 +359,69 @@ class SmsThreadViewModelTest {
         assertEquals("", viewModel.uiState.value.searchQuery)
         assertEquals(emptyList<Long>(), viewModel.uiState.value.searchMatchIds)
         assertEquals(-1, viewModel.uiState.value.activeSearchMatchIndex)
+    }
+
+    @Test
+    fun toggleMuteAndBlockAllowSenderUpdateSettingsRepository() = runTest {
+        val fakeStore = FakeSmsStore(
+            initialThreads = listOf(
+                SmsThreadSummary(
+                    threadId = 95L,
+                    address = "+1 (555) 123-4567",
+                    displayName = "Alex",
+                    snippet = "Hi",
+                    dateEpochMs = 1_735_000_000_000L,
+                    unreadCount = 0,
+                ),
+            ),
+        )
+        val settingsRepository = InMemorySettingsRepository(ShieldSettings())
+        val viewModel = SmsThreadViewModel(
+            smsStore = fakeStore,
+            initialThreadId = 95L,
+            initialAddress = "+1 (555) 123-4567",
+            settingsRepository = settingsRepository,
+        )
+        advanceUntilIdle()
+
+        assertFalse(viewModel.uiState.value.isMuted)
+        assertFalse(viewModel.uiState.value.isSenderBlocked)
+        assertFalse(viewModel.uiState.value.isSenderAllowed)
+
+        // Mute / Unmute
+        viewModel.toggleMute()
+        advanceUntilIdle()
+        assertTrue(viewModel.uiState.value.isMuted)
+        assertTrue(95L in settingsRepository.settings.value.mutedSmsThreadIds)
+        assertEquals("Notifications muted", viewModel.uiState.value.statusMessage)
+
+        viewModel.toggleMute()
+        advanceUntilIdle()
+        assertFalse(viewModel.uiState.value.isMuted)
+        assertFalse(95L in settingsRepository.settings.value.mutedSmsThreadIds)
+        assertEquals("Notifications unmuted", viewModel.uiState.value.statusMessage)
+
+        // Block Sender -> updates smsBlockedSenders
+        viewModel.toggleBlockSender()
+        advanceUntilIdle()
+        assertTrue(viewModel.uiState.value.isSenderBlocked)
+        assertFalse(viewModel.uiState.value.isSenderAllowed)
+        assertEquals(setOf("+15551234567"), settingsRepository.settings.value.smsBlockedSenders)
+        assertEquals("Sender blocked", viewModel.uiState.value.statusMessage)
+
+        // Always Allow Sender -> removes from blocked and adds to allowed
+        viewModel.toggleAllowSender()
+        advanceUntilIdle()
+        assertTrue(viewModel.uiState.value.isSenderAllowed)
+        assertFalse(viewModel.uiState.value.isSenderBlocked)
+        assertEquals(setOf("+15551234567"), settingsRepository.settings.value.smsAllowedSenders)
+        assertTrue(settingsRepository.settings.value.smsBlockedSenders.isEmpty())
+        assertEquals("Sender added to Always Allow", viewModel.uiState.value.statusMessage)
+
+        // Toggle Always Allow off
+        viewModel.toggleAllowSender()
+        advanceUntilIdle()
+        assertFalse(viewModel.uiState.value.isSenderAllowed)
+        assertTrue(settingsRepository.settings.value.smsAllowedSenders.isEmpty())
     }
 }

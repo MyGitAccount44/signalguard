@@ -70,6 +70,7 @@ import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.KeyboardArrowUp
+import androidx.compose.material.icons.filled.Notifications
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.rounded.Edit
@@ -178,6 +179,7 @@ import com.tgspamshield.ui.common.InlineVideoPlayerView
 import com.tgspamshield.ui.common.LinkifiedMessageText
 import com.tgspamshield.ui.common.LoopingGifVideoView
 import com.tgspamshield.ui.common.MessageDeliveryStatusIcon
+import com.tgspamshield.ui.common.MutedBellIcon
 import com.tgspamshield.ui.common.ReceiptScheduleIcon
 import com.tgspamshield.ui.common.SwipeToReplyBox
 import com.tgspamshield.ui.common.TelegramLinkPreviewCard
@@ -456,6 +458,7 @@ fun TelegramChatRoute(
         onSendScheduledMessage = viewModel::sendScheduledMessage,
         onCancelScheduledMessage = viewModel::cancelScheduledMessage,
         onSendScheduledMessageNow = viewModel::sendScheduledMessageNow,
+        onToggleMute = viewModel::toggleMute,
         isRecordingVoice = isRecordingVoice,
         voiceRecordingElapsedSec = voiceRecordingElapsedSec,
         voiceRecordingAmplitudes = voiceRecordingAmplitudes,
@@ -557,6 +560,7 @@ fun TelegramChatContent(
     onSendScheduledMessage: (Int) -> Unit = {},
     onCancelScheduledMessage: (Long) -> Unit = {},
     onSendScheduledMessageNow: (Long) -> Unit = {},
+    onToggleMute: () -> Unit = {},
     isRecordingVoice: Boolean = false,
     voiceRecordingElapsedSec: Int = 0,
     voiceRecordingAmplitudes: List<Float> = emptyList(),
@@ -1377,7 +1381,7 @@ fun TelegramChatContent(
                                 barTestTag = "floating_chat_top_bar",
                                 trailingAction = { pillColor, borderColor ->
                                     Row(
-                                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                        horizontalArrangement = Arrangement.spacedBy(6.dp),
                                         verticalAlignment = Alignment.CenterVertically,
                                     ) {
                                         Surface(
@@ -1387,7 +1391,7 @@ fun TelegramChatContent(
                                             contentColor = MaterialTheme.colorScheme.onSurface,
                                             border = BorderStroke(0.5.dp, borderColor),
                                             modifier = Modifier
-                                                .size(42.dp)
+                                                .size(40.dp)
                                                 .testTag("btn_tg_chat_search"),
                                         ) {
                                             Box(contentAlignment = Alignment.Center) {
@@ -1398,13 +1402,42 @@ fun TelegramChatContent(
                                             }
                                         }
                                         Surface(
+                                            onClick = onToggleMute,
+                                            shape = CircleShape,
+                                            color = pillColor,
+                                            contentColor = if (uiState.isMuted) {
+                                                MaterialTheme.colorScheme.primary
+                                            } else {
+                                                MaterialTheme.colorScheme.onSurface
+                                            },
+                                            border = BorderStroke(0.5.dp, borderColor),
+                                            modifier = Modifier
+                                                .size(40.dp)
+                                                .testTag("btn_tg_toggle_mute"),
+                                        ) {
+                                            Box(contentAlignment = Alignment.Center) {
+                                                Icon(
+                                                    imageVector = if (uiState.isMuted) {
+                                                        MutedBellIcon
+                                                    } else {
+                                                        Icons.Default.Notifications
+                                                    },
+                                                    contentDescription = if (uiState.isMuted) {
+                                                        "Unmute notifications"
+                                                    } else {
+                                                        "Mute notifications"
+                                                    },
+                                                )
+                                            }
+                                        }
+                                        Surface(
                                             onClick = onOpenInTelegram,
                                             shape = CircleShape,
                                             color = pillColor,
                                             contentColor = MaterialTheme.colorScheme.onSurface,
                                             border = BorderStroke(0.5.dp, borderColor),
                                             modifier = Modifier
-                                                .size(42.dp)
+                                                .size(40.dp)
                                                 .testTag("btn_open_in_telegram"),
                                         ) {
                                             Box(contentAlignment = Alignment.Center) {

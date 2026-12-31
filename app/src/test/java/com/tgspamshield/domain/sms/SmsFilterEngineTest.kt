@@ -263,4 +263,80 @@ class SmsFilterEngineTest {
         assertNotNull(regexError)
         assertTrue(regexError!!.startsWith("Invalid regex: "))
     }
+
+    @Test
+    fun smsAllowedSendersOverridesKeywordRegexAndBlockedSenders() {
+        val rules = listOf(
+            SmsFilterRule(id = 1L, pattern = "cash offer", matchType = SmsMatchType.CONTAINS, action = SmsAction.DELETE),
+            SmsFilterRule(id = 2L, pattern = "urgent.*verify", matchType = SmsMatchType.REGEX, action = SmsAction.DELETE_AND_MUTE),
+        )
+
+        val decision = engine.evaluate(
+            sms = sms(address = "+1 (555) 123-4567", body = "Urgent verify your cash offer"),
+            rules = rules,
+            isSenderBlocked = true,
+            isSavedContact = false,
+            smsProtectionEnabled = true,
+            skipSavedContacts = true,
+            allowedSenders = setOf("5551234567"),
+            blockedSenders = setOf("+1 (555) 123-4567"),
+        )
+
+        assertEquals(SmsFilterDecision.Allow("allowed_sender"), decision)
+    }
+
+    @Test
+    fun smsBlockedSendersBlocksEvenWithoutKeywordMatchAndBeatsSavedContacts() {
+        val rules = listOf(
+            SmsFilterRule(id = 1L, pattern = "cash offer", matchType = SmsMatchType.CONTAINS, action = SmsAction.DELETE),
+        )
+
+        val decision = engine.evaluate(
+            sms = sms(address = "+1 (555) 987-6543", body = "Hey, just checking in"),
+            rules = rules,
+            isSenderBlocked = false,
+            isSavedContact = true,
+            smsProtectionEnabled = true,
+            skipSavedContacts = true,
+            allowedSenders = emptySet(),
+            blockedSenders = setOf("5559876543"),
+        )
+
+        assertEquals(
+            SmsFilterDecision.Match(
+                action = SmsAction.DELETE_AND_MUTE,
+                reason = "Blocked sender",
+            ),
+            decision,
+        )
+    }
+
+    @Test
+    fun normalizeSmsSenderKeyAndMatchingHandlePhoneVariantsAndAlphanumericSenders() {
+        assertEquals("+15551234567", normalizeSmsSenderKey("  +1 (555) 123-4567  "))
+        assertEquals("5551234567", normalizeSmsSenderKey("(555) 123-4567"))
+        assertEquals("+442079460958", normalizeSmsSenderKey("+44 20 7946 0958"))
+        assertEquals("MYBANK", normalizeSmsSenderKey("  MyBank "))
+        assertEquals("", normalizeSmsSenderKey("   "))
+
+        assertTrue(matchesSmsSenderKey("+1 (555) 123-4567", "5551234567"))
+        assertTrue(matchesSmsSenderKey("555-123-4567", "+15551234567"))
+        assertTrue(matchesSmsSenderKey("MyBank", "mybank"))
+        assertTrue(!matchesSmsSenderKey("+44 20 7946 0958", "+33 20 7946 0958"))
+        assertTrue(!matchesSmsSenderKey("5551234567", "5551239999"))
+    }
+
+    @Test
+    fun validateRegexPatternValidAndInvalidCases() {
+        assertNull(validateRegexPattern("""\b(?:cash|loan)\s+offer\b"""))
+        assertNull(validateRegexPattern("^OTP:\\s*\\d{6}$"))
+
+        val emptyErr = validateRegexPattern("   ")
+        assertNotNull(emptyErr)
+
+        val syntaxErr = validateRegexPattern("[unclosed(")
+        assertNotNull(syntaxErr)
+        assertTrue(syntaxErr!!.startsWith("Invalid regex: "))
+    }
 }
+

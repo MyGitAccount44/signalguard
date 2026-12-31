@@ -634,4 +634,58 @@ class SettingsStoreTest {
         assertEquals(ChatBackgroundPattern.CUSTOM_PHOTO, reopened.chatBackgroundPattern)
         assertEquals(customPath, reopened.customWallpaperPath)
     }
+
+    @Test
+    fun smsAllowedAndBlockedSendersPersistRoundTripAndNormalize() = runTest {
+        val prefsFile = newTempPrefsFile()
+        val scope1 = CoroutineScope(
+            backgroundScope.coroutineContext + SupervisorJob(backgroundScope.coroutineContext.job),
+        )
+        val dataStore1 = PreferenceDataStoreFactory.create(scope = scope1) { prefsFile }
+        val store1 = SettingsStore(dataStore = dataStore1, scope = scope1)
+
+        assertTrue(store1.getSettings().smsAllowedSenders.isEmpty())
+        assertTrue(store1.getSettings().smsBlockedSenders.isEmpty())
+
+        store1.addSmsAllowedSender(" +1 (555) 111-2222 ")
+        store1.addSmsAllowedSender("MyBank")
+        store1.addSmsBlockedSender(" (555) 999-0000 ")
+        store1.addSmsBlockedSender("SpamCo")
+
+        assertEquals(setOf("+15551112222", "MYBANK"), store1.getSettings().smsAllowedSenders)
+        assertEquals(setOf("5559990000", "SPAMCO"), store1.getSettings().smsBlockedSenders)
+
+        scope1.coroutineContext.job.cancelAndJoin()
+
+        val scope2 = CoroutineScope(
+            backgroundScope.coroutineContext + SupervisorJob(backgroundScope.coroutineContext.job),
+        )
+        val dataStore2 = PreferenceDataStoreFactory.create(scope = scope2) { prefsFile }
+        val store2 = SettingsStore(dataStore = dataStore2, scope = scope2)
+        val reopened = store2.getSettings()
+
+        assertEquals(setOf("+15551112222", "MYBANK"), reopened.smsAllowedSenders)
+        assertEquals(setOf("5559990000", "SPAMCO"), reopened.smsBlockedSenders)
+
+        store2.removeSmsAllowedSender("5551112222")
+        store2.removeSmsBlockedSender("spamco")
+
+        assertEquals(setOf("MYBANK"), store2.settings.value.smsAllowedSenders)
+        assertEquals(setOf("5559990000"), store2.settings.value.smsBlockedSenders)
+
+        store2.setSmsAllowedSenders(setOf(" +1 800 555 0199 "))
+        store2.setSmsBlockedSenders(setOf(" badsender "))
+
+        scope2.coroutineContext.job.cancelAndJoin()
+
+        val scope3 = CoroutineScope(
+            backgroundScope.coroutineContext + SupervisorJob(backgroundScope.coroutineContext.job),
+        )
+        val dataStore3 = PreferenceDataStoreFactory.create(scope = scope3) { prefsFile }
+        val store3 = SettingsStore(dataStore = dataStore3, scope = scope3)
+        val reopened3 = store3.getSettings()
+        assertEquals(setOf("+18005550199"), reopened3.smsAllowedSenders)
+        assertEquals(setOf("BADSENDER"), reopened3.smsBlockedSenders)
+    }
 }
+

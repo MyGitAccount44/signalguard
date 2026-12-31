@@ -29,6 +29,8 @@ class SmsProcessor(
             isSavedContact = isSavedContact,
             smsProtectionEnabled = settings.smsProtectionEnabled,
             skipSavedContacts = settings.smsSkipSavedContacts,
+            allowedSenders = settings.smsAllowedSenders,
+            blockedSenders = settings.smsBlockedSenders,
         )
 
         when (decision) {
@@ -130,6 +132,7 @@ class SmsProcessor(
         if (normalized.isNotEmpty()) {
             smsRuleRepository.unblockSender(normalized)
         }
+        settingsRepository.removeSmsBlockedSender(address)
         smsStore.removeSystemBlockedNumber(address)
     }
 
