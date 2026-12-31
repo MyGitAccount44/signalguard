@@ -6,6 +6,7 @@ import com.tgspamshield.domain.messaging.TelegramChatSummary
 import com.tgspamshield.domain.messaging.TelegramMessageReactor
 import com.tgspamshield.domain.messaging.TelegramPinnedMessage
 import com.tgspamshield.domain.messaging.TelegramReactionUpdate
+import com.tgspamshield.domain.messaging.TelegramScheduledMessage
 import com.tgspamshield.domain.messaging.TelegramStickerItem
 import com.tgspamshield.domain.messaging.TelegramStickerPackSummary
 import com.tgspamshield.domain.model.IncomingEvent
@@ -67,6 +68,13 @@ interface TelegramClient {
         caption: String = "",
         replyToMessageId: Long = 0L,
     ): Boolean
+    suspend fun sendVoiceNoteMessage(
+        chatId: Long,
+        filePath: String,
+        durationSec: Int,
+        waveform: ByteArray = ByteArray(0),
+        replyToMessageId: Long? = null,
+    ): Result<Unit> = Result.failure(UnsupportedOperationException("Voice notes are not supported"))
     suspend fun downloadFile(fileId: Int): String?
     suspend fun toggleReaction(chatId: Long, messageId: Long, emoji: String, currentlyChosen: Boolean)
     suspend fun getAvailableReactions(chatId: Long, messageId: Long): List<String> =
@@ -128,6 +136,7 @@ interface TelegramClient {
         chatId: Long,
         messageId: Long,
         disableNotification: Boolean = false,
+        onlyForSelf: Boolean = false,
     ): Result<Unit> = Result.failure(UnsupportedOperationException("Pinning is not supported"))
     suspend fun unpinChatMessage(
         chatId: Long,
@@ -139,6 +148,11 @@ interface TelegramClient {
         sendDateEpochSec: Int,
         replyToMessageId: Long? = null,
     ): Result<Unit> = Result.failure(UnsupportedOperationException("Scheduled messages are not supported"))
+    suspend fun getScheduledMessages(chatId: Long): List<TelegramScheduledMessage> = emptyList()
+    suspend fun cancelScheduledMessage(chatId: Long, messageId: Long): Result<Unit> =
+        Result.failure(UnsupportedOperationException("Scheduled messages are not supported"))
+    suspend fun sendScheduledMessageNow(chatId: Long, messageId: Long): Result<Unit> =
+        Result.failure(UnsupportedOperationException("Scheduled messages are not supported"))
 
     suspend fun blockSender(userId: Long)
     suspend fun unblockSender(userId: Long)

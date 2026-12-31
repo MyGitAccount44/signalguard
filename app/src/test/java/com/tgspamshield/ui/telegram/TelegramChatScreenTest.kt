@@ -66,6 +66,7 @@ import com.tgspamshield.domain.messaging.TelegramReactionSender
 import com.tgspamshield.domain.messaging.TelegramReactionUpdate
 import com.tgspamshield.domain.messaging.TelegramReplyKeyboard
 import com.tgspamshield.domain.messaging.TelegramReplyPreview
+import com.tgspamshield.domain.messaging.TelegramScheduledMessage
 import com.tgspamshield.domain.messaging.TelegramStickerFormat
 import com.tgspamshield.domain.model.AppColorTheme
 import com.tgspamshield.domain.model.ShieldSettings
@@ -243,13 +244,14 @@ class TelegramChatScreenTest {
             }
         }
 
-        composeRule.onNodeWithTag("btn_tg_send").assertIsNotEnabled()
+        composeRule.onNodeWithTag("btn_voice_record").assertIsDisplayed()
+        assertEquals(0, composeRule.onAllNodesWithTag("btn_tg_send").fetchSemanticsNodes().size)
         composeRule.onNodeWithTag("input_tg_message").performTextInput("Yes, on my way!")
         composeRule.onNodeWithTag("btn_tg_send").assertIsEnabled().performClick()
 
         assertEquals(listOf(701L to "Yes, on my way!"), fakeClient.sentMessages)
         composeRule.onNodeWithText("Yes, on my way!").assertIsDisplayed()
-        composeRule.onNodeWithTag("btn_tg_send").assertIsNotEnabled()
+        composeRule.onNodeWithTag("btn_voice_record").assertIsDisplayed()
     }
 
     @Test
@@ -453,7 +455,10 @@ class TelegramChatScreenTest {
         }
 
         composeRule.onNodeWithTag("media_card_21", useUnmergedTree = true).assertIsDisplayed()
-        composeRule.onNodeWithText("Voice note • 0:12").assertIsDisplayed()
+        composeRule.onNodeWithTag("btn_voice_play_21", useUnmergedTree = true).assertIsDisplayed()
+        composeRule.onNodeWithTag("slider_voice_21", useUnmergedTree = true).assertIsDisplayed()
+        composeRule.onNodeWithTag("text_voice_duration_21", useUnmergedTree = true).assertIsDisplayed()
+        composeRule.onNodeWithText("0:00 / 0:12", useUnmergedTree = true).assertIsDisplayed()
         composeRule.onNodeWithTag("media_card_22", useUnmergedTree = true).assertIsDisplayed()
         composeRule.onNodeWithText("report.pdf", useUnmergedTree = true).assertIsDisplayed()
         composeRule.onNodeWithText("PDF", useUnmergedTree = true).assertIsDisplayed()
@@ -616,7 +621,7 @@ class TelegramChatScreenTest {
                 }
             }
 
-            composeRule.onNodeWithTag("btn_tg_send").assertIsNotEnabled()
+            composeRule.onNodeWithTag("btn_voice_record").assertIsDisplayed()
             composeRule.runOnUiThread {
                 viewModel.attachPhoto(tempFile.absolutePath)
             }
@@ -7638,8 +7643,12 @@ class TelegramChatScreenTest {
         composeRule.onNodeWithTag("message_action_dialog").assertIsDisplayed()
         composeRule.onNodeWithTag("action_pin_message").assertIsDisplayed().performClick()
         composeRule.waitForIdle()
+        composeRule.onNodeWithTag("pin_confirm_dialog").assertIsDisplayed()
+        composeRule.onNodeWithTag("btn_pin_for_both").assertIsDisplayed().performClick()
+        composeRule.waitForIdle()
 
         assertEquals(listOf(Triple(chatId, 25L, false)), fakeClient.pinChatMessageCalls)
+        assertEquals(listOf(false), fakeClient.pinChatMessageOnlyForSelfCalls)
         composeRule.onNodeWithTag("pinned_message_banner").assertIsDisplayed()
         composeRule.onNode(
             hasText("Message #25") and hasAnyAncestor(hasTestTag("pinned_message_banner")),
@@ -7688,5 +7697,325 @@ class TelegramChatScreenTest {
         assertEquals("", viewModel.uiState.value.draft)
         assertEquals(1, fakeClient.scheduledTextMessages.size)
         assertEquals("Scheduled check-in", fakeClient.scheduledTextMessages.single().text)
+    }
+
+    @Test
+    fun voiceRecordingBarRendersTimerCancelSendAndVoiceMessageBubbleRendersPlayerControls() {
+        var isRecording by mutableStateOf(false)
+        var startClicks = 0
+        var cancelClicks = 0
+        var sendClicks = 0
+
+        val uiState = TelegramChatUiState(
+            chatId = 960L,
+            title = "Alice",
+            kind = TelegramChatKind.PRIVATE,
+            peerUserId = 960L,
+            messages = listOf(
+                TelegramChatMessage(
+                    id = 301L,
+                    chatId = 960L,
+                    senderName = "Alice",
+                    senderUserId = 960L,
+                    text = "[Voice note]",
+                    timestampEpochMs = 1_735_000_100_000L,
+                    isOutgoing = false,
+                    isMediaPlaceholder = true,
+                    media = TelegramMediaInfo(
+                        kind = TelegramMediaKind.VOICE_NOTE,
+                        fileId = 7001,
+                        localPath = "/tmp/voice_301.ogg",
+                        durationSec = 18,
+                        waveformBars = listOf(0.2f, 0.6f, 0.9f, 0.4f),
+                    ),
+                ),
+            ),
+        )
+
+        composeRule.setContent {
+            TgSpamShieldTheme {
+                TelegramChatContent(
+                    uiState = uiState,
+                    onBack = {},
+                    onOpenInTelegram = {},
+                    onDraftChange = {},
+                    onSend = {},
+                    onDismissError = {},
+                    isRecordingVoice = isRecording,
+                    voiceRecordingElapsedSec = 5,
+                    voiceRecordingAmplitudes = listOf(0.3f, 0.7f, 0.5f),
+                    onStartVoiceRecord = {
+                        startClicks++
+                        isRecording = true
+                    },
+                    onCancelVoiceRecord = {
+                        cancelClicks++
+                        isRecording = false
+                    },
+                    onSendVoiceRecord = {
+                        sendClicks++
+                        isRecording = false
+                    },
+                )
+            }
+        }
+        composeRule.waitForIdle()
+
+        // Voice message bubble renders inline player controls
+        composeRule.onNodeWithTag("btn_voice_play_301", useUnmergedTree = true).assertIsDisplayed()
+        composeRule.onNodeWithTag("slider_voice_301", useUnmergedTree = true).assertIsDisplayed()
+        composeRule.onNodeWithTag("text_voice_duration_301", useUnmergedTree = true).assertIsDisplayed()
+        composeRule.onNodeWithText("0:00 / 0:18", useUnmergedTree = true).assertIsDisplayed()
+
+        // Mic button shown when draft is empty -> clicking starts recording bar
+        composeRule.onNodeWithTag("btn_voice_record").assertIsDisplayed().performClick()
+        composeRule.waitForIdle()
+        assertEquals(1, startClicks)
+
+        composeRule.onNodeWithTag("voice_recording_bar").assertIsDisplayed()
+        composeRule.onNodeWithTag("text_voice_rec_timer", useUnmergedTree = true).assertIsDisplayed()
+        composeRule.onNodeWithText("0:05", useUnmergedTree = true).assertIsDisplayed()
+        composeRule.onNodeWithTag("btn_voice_cancel", useUnmergedTree = true).assertIsDisplayed().performClick()
+        composeRule.waitForIdle()
+        assertEquals(1, cancelClicks)
+        assertEquals(0, composeRule.onAllNodesWithTag("voice_recording_bar").fetchSemanticsNodes().size)
+
+        // Start again and tap Send
+        composeRule.onNodeWithTag("btn_voice_record").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("btn_voice_send", useUnmergedTree = true).assertIsDisplayed().performClick()
+        composeRule.waitForIdle()
+        assertEquals(1, sendClicks)
+        assertEquals(0, composeRule.onAllNodesWithTag("voice_recording_bar").fetchSemanticsNodes().size)
+    }
+
+    @Test
+    fun scheduledMessagesBannerOpensSheetAndSupportsSendNowCancelAndBackHandler() {
+        val chatId = 961L
+        val fakeClient = FakeTelegramClient().apply {
+            scheduledMessagesByChat[chatId] = mutableListOf(
+                TelegramScheduledMessage(
+                    messageId = 801L,
+                    text = "First reminder",
+                    sendDateEpochSec = 1_800_000_000,
+                ),
+                TelegramScheduledMessage(
+                    messageId = 802L,
+                    text = "Second reminder",
+                    sendDateEpochSec = 1_800_003_600,
+                ),
+            )
+        }
+        val viewModel = TelegramChatViewModel(
+            telegramClient = fakeClient,
+            chatId = chatId,
+            title = "Alice",
+            kind = TelegramChatKind.PRIVATE,
+            peerUserId = 961L,
+        )
+        var backCalls = 0
+        lateinit var backDispatcher: OnBackPressedDispatcher
+
+        composeRule.setContent {
+            backDispatcher = LocalOnBackPressedDispatcherOwner.current!!.onBackPressedDispatcher
+            TgSpamShieldTheme {
+                TelegramChatRoute(
+                    viewModel = viewModel,
+                    onBack = { backCalls++ },
+                )
+            }
+        }
+        composeRule.waitUntil(timeoutMillis = 5_000) {
+            viewModel.uiState.value.scheduledMessages.size == 2
+        }
+        composeRule.waitForIdle()
+
+        // 2+ scheduled messages -> summary banner
+        composeRule.onNodeWithTag("scheduled_messages_banner").assertIsDisplayed()
+        composeRule.onNodeWithText("2 scheduled messages — Tap to view").assertIsDisplayed()
+
+        // Tap banner -> opens scheduled_messages_sheet
+        composeRule.onNodeWithTag("scheduled_messages_banner").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("scheduled_messages_sheet").assertIsDisplayed()
+        composeRule.onNodeWithText("First reminder").assertIsDisplayed()
+        composeRule.onNodeWithText("Second reminder").assertIsDisplayed()
+
+        // BackHandler dismisses sheet without navigating away
+        composeRule.runOnUiThread { backDispatcher.onBackPressed() }
+        composeRule.waitForIdle()
+        assertEquals(0, composeRule.onAllNodesWithTag("scheduled_messages_sheet").fetchSemanticsNodes().size)
+        assertEquals(0, backCalls)
+
+        // Re-open sheet and cancel first message
+        composeRule.onNodeWithTag("scheduled_messages_banner").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("btn_scheduled_cancel_801").assertIsDisplayed().performClick()
+        composeRule.waitUntil(timeoutMillis = 5_000) {
+            viewModel.uiState.value.scheduledMessages.size == 1
+        }
+        composeRule.waitForIdle()
+        assertEquals(listOf(chatId to 801L), fakeClient.cancelledScheduledMessages)
+
+        // Dismiss sheet and verify 1-message banner text includes formatted time + snippet
+        composeRule.onNodeWithTag("btn_close_scheduled_sheet").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("scheduled_messages_banner").assertIsDisplayed()
+        composeRule.onNode(
+            hasText("Scheduled for ", substring = true) and
+                hasText("Second reminder", substring = true) and
+                hasAnyAncestor(hasTestTag("scheduled_messages_banner")),
+            useUnmergedTree = true,
+        ).assertIsDisplayed()
+
+        // Re-open sheet and tap Send Now on remaining message
+        composeRule.onNodeWithTag("scheduled_messages_banner").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("btn_scheduled_send_now_802").assertIsDisplayed().performClick()
+        composeRule.waitUntil(timeoutMillis = 5_000) {
+            viewModel.uiState.value.scheduledMessages.isEmpty()
+        }
+        composeRule.waitForIdle()
+        assertEquals(listOf(chatId to 802L), fakeClient.sentScheduledMessagesNow)
+        assertEquals(0, composeRule.onAllNodesWithTag("scheduled_messages_sheet").fetchSemanticsNodes().size)
+        assertEquals(0, composeRule.onAllNodesWithTag("scheduled_messages_banner").fetchSemanticsNodes().size)
+        composeRule.onNodeWithText("Second reminder").assertIsDisplayed()
+    }
+
+    @Test
+    fun serviceMessageRendersAsCenteredPillInsteadOfChatBubble() {
+        val uiState = TelegramChatUiState(
+            chatId = 962L,
+            title = "Alice",
+            kind = TelegramChatKind.PRIVATE,
+            peerUserId = 962L,
+            messages = listOf(
+                TelegramChatMessage(
+                    id = 401L,
+                    chatId = 962L,
+                    senderName = "Me",
+                    senderUserId = 1001L,
+                    text = "You pinned a message",
+                    timestampEpochMs = 1_735_000_100_000L,
+                    isOutgoing = true,
+                    isServiceMessage = true,
+                ),
+            ),
+        )
+
+        composeRule.setContent {
+            TgSpamShieldTheme {
+                TelegramChatContent(
+                    uiState = uiState,
+                    onBack = {},
+                    onOpenInTelegram = {},
+                    onDraftChange = {},
+                    onSend = {},
+                    onDismissError = {},
+                )
+            }
+        }
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithTag("service_message_401").assertIsDisplayed()
+        composeRule.onNodeWithText("You pinned a message").assertIsDisplayed()
+        assertEquals(0, composeRule.onAllNodesWithTag("tg_bubble_401", useUnmergedTree = true).fetchSemanticsNodes().size)
+    }
+
+    @Test
+    fun dmPinShowsConfirmationDialogWithSelfAndBothOptionsWhileGroupPinsDirectly() {
+        val dmChatId = 963L
+        val dmClient = FakeTelegramClient().apply {
+            messagesByChat[dmChatId] = mutableListOf(
+                TelegramChatMessage(
+                    id = 10L,
+                    chatId = dmChatId,
+                    senderName = "Alice",
+                    senderUserId = 963L,
+                    text = "Pin me in DM",
+                    timestampEpochMs = 1_735_000_100_000L,
+                    isOutgoing = false,
+                ),
+            )
+        }
+        val dmViewModel = TelegramChatViewModel(
+            telegramClient = dmClient,
+            chatId = dmChatId,
+            title = "Alice",
+            kind = TelegramChatKind.PRIVATE,
+            peerUserId = 963L,
+        )
+
+        var useGroup by mutableStateOf(false)
+        val groupChatId = -100964L
+        val groupClient = FakeTelegramClient().apply {
+            messagesByChat[groupChatId] = mutableListOf(
+                TelegramChatMessage(
+                    id = 20L,
+                    chatId = groupChatId,
+                    senderName = "Bob",
+                    senderUserId = 964L,
+                    text = "Pin me in group",
+                    timestampEpochMs = 1_735_000_100_000L,
+                    isOutgoing = false,
+                ),
+            )
+        }
+        val groupViewModel = TelegramChatViewModel(
+            telegramClient = groupClient,
+            chatId = groupChatId,
+            title = "Dev Group",
+            kind = TelegramChatKind.SUPERGROUP,
+            peerUserId = null,
+        )
+
+        composeRule.setContent {
+            TgSpamShieldTheme {
+                TelegramChatRoute(
+                    viewModel = if (useGroup) groupViewModel else dmViewModel,
+                    onBack = {},
+                )
+            }
+        }
+        composeRule.waitForIdle()
+
+        // 1. DM: Tap Pin -> shows pin_confirm_dialog -> Cancel does not pin
+        composeRule.onNodeWithTag("tg_bubble_10").performClick()
+        composeRule.mainClock.advanceTimeBy(400L)
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("action_pin_message").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("pin_confirm_dialog").assertIsDisplayed()
+        composeRule.onNodeWithText("Pin message").assertIsDisplayed()
+        composeRule.onNodeWithText(
+            "Do you want to pin this message for yourself only or for Alice too?",
+        ).assertIsDisplayed()
+        composeRule.onNodeWithTag("btn_pin_cancel").performClick()
+        composeRule.waitForIdle()
+        assertEquals(0, composeRule.onAllNodesWithTag("pin_confirm_dialog").fetchSemanticsNodes().size)
+        assertTrue(dmClient.pinChatMessageCalls.isEmpty())
+
+        // 2. DM: Tap Pin -> Pin for me only -> onlyForSelf = true
+        composeRule.onNodeWithTag("tg_bubble_10").performClick()
+        composeRule.mainClock.advanceTimeBy(400L)
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("action_pin_message").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("btn_pin_for_self").performClick()
+        composeRule.waitForIdle()
+        assertEquals(listOf(Triple(dmChatId, 10L, false)), dmClient.pinChatMessageCalls)
+        assertEquals(listOf(true), dmClient.pinChatMessageOnlyForSelfCalls)
+
+        // 3. Group: Tap Pin -> pins directly with onlyForSelf = false without confirmation dialog
+        useGroup = true
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("tg_bubble_20").performClick()
+        composeRule.mainClock.advanceTimeBy(400L)
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("action_pin_message").performClick()
+        composeRule.waitForIdle()
+        assertEquals(0, composeRule.onAllNodesWithTag("pin_confirm_dialog").fetchSemanticsNodes().size)
+        assertEquals(listOf(Triple(groupChatId, 20L, false)), groupClient.pinChatMessageCalls)
+        assertEquals(listOf(false), groupClient.pinChatMessageOnlyForSelfCalls)
     }
 }

@@ -98,6 +98,12 @@ data class TelegramPinnedMessage(
     val snippet: String,
 )
 
+data class TelegramScheduledMessage(
+    val messageId: Long,
+    val text: String,
+    val sendDateEpochSec: Int,
+)
+
 data class TelegramChatMessage(
     val id: Long,
     val chatId: Long,
@@ -124,6 +130,7 @@ data class TelegramChatMessage(
     val inlineKeyboard: List<List<TelegramInlineKeyboardButton>> = emptyList(),
     val replyKeyboard: TelegramReplyKeyboard? = null,
     val removesReplyKeyboard: Boolean = false,
+    val isServiceMessage: Boolean = false,
 )
 
 fun TelegramChatMessage.isEditableByUser(allowReply: Boolean): Boolean =
@@ -188,6 +195,7 @@ data class TelegramMediaInfo(
     val fileName: String? = null,
     val fileSizeBytes: Long? = null,
     val durationSec: Int? = null,
+    val waveformBars: List<Float> = emptyList(),
     val width: Int? = null,
     val height: Int? = null,
     val thumbnailFileId: Int? = null,

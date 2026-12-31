@@ -19,6 +19,7 @@ import com.tgspamshield.domain.messaging.TelegramPinnedMessage
 import com.tgspamshield.domain.messaging.TelegramReactionCount
 import com.tgspamshield.domain.messaging.TelegramReplyKeyboard
 import com.tgspamshield.domain.messaging.TelegramReplyPreview
+import com.tgspamshield.domain.messaging.TelegramScheduledMessage
 import com.tgspamshield.domain.messaging.TelegramStickerFormat
 import com.tgspamshield.domain.messaging.TelegramStickerItem
 import com.tgspamshield.domain.messaging.TelegramStickerPackSummary
@@ -124,6 +125,7 @@ data class TelegramChatUiState(
     val activeSearchMatchIndex: Int = -1,
     val searchJumpNonce: Int = 0,
     val pinnedMessage: TelegramPinnedMessage? = null,
+    val scheduledMessages: List<TelegramScheduledMessage> = emptyList(),
 )
 
 class TelegramChatViewModel(
@@ -366,6 +368,13 @@ class TelegramChatViewModel(
                 } catch (_: Exception) {
                     _uiState.value.pinnedMessage
                 }
+                val scheduled = try {
+                    telegramClient.getScheduledMessages(chatId)
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (_: Exception) {
+                    _uiState.value.scheduledMessages
+                }
                 var mergedForMedia: List<TelegramChatMessage> = emptyList()
                 _uiState.update { state ->
                     val downloaded = state.downloadedPaths
@@ -419,6 +428,7 @@ class TelegramChatViewModel(
                         actionMenuMessage = updatedActionMenu,
                         lastReadOutboxMessageId = readOutboxId,
                         pinnedMessage = pinned,
+                        scheduledMessages = scheduled,
                         searchMatchIds = recomputedMatches,
                         activeSearchMatchIndex = recomputedIndex,
                         activeReplyKeyboard = derivedReplyKeyboard,
@@ -1882,6 +1892,59 @@ class TelegramChatViewModel(
         }
     }
 
+    fun sendVoiceNote(
+        filePath: String,
+        durationSec: Int,
+        waveform: ByteArray = ByteArray(0),
+    ) {
+        val cleanPath = filePath.trim()
+        if (cleanPath.isEmpty()) return
+        val current = _uiState.value
+        if (current.kind == TelegramChatKind.CHANNEL || current.isSending) {
+            return
+        }
+        val replyToId = current.replyingTo?.id
+        _uiState.update { it.copy(isSending = true, errorMessage = null) }
+        viewModelScope.launch {
+            try {
+                val result = telegramClient.sendVoiceNoteMessage(
+                    chatId = chatId,
+                    filePath = cleanPath,
+                    durationSec = durationSec.coerceAtLeast(1),
+                    waveform = waveform,
+                    replyToMessageId = replyToId,
+                )
+                if (result.isSuccess) {
+                    _uiState.update {
+                        it.copy(
+                            replyingTo = null,
+                            isSending = false,
+                            errorMessage = null,
+                            scrollToBottomNonce = it.scrollToBottomNonce + 1,
+                        )
+                    }
+                    refresh()
+                } else {
+                    _uiState.update {
+                        it.copy(
+                            isSending = false,
+                            errorMessage = result.exceptionOrNull()?.message ?: "Failed to send voice note.",
+                        )
+                    }
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                _uiState.update {
+                    it.copy(
+                        isSending = false,
+                        errorMessage = e.message ?: "Failed to send voice note.",
+                    )
+                }
+            }
+        }
+    }
+
     fun onInlineButtonClick(
         messageId: Long,
         rowIndex: Int,
@@ -2269,12 +2332,17 @@ class TelegramChatViewModel(
         }
     }
 
-    fun pinMessage(messageId: Long) {
+    fun pinMessage(messageId: Long, onlyForSelf: Boolean = false) {
         if (messageId <= 0L) return
         _uiState.update { it.copy(actionMenuMessage = null) }
         viewModelScope.launch {
             try {
-                telegramClient.pinChatMessage(chatId, messageId, disableNotification = false)
+                telegramClient.pinChatMessage(
+                    chatId = chatId,
+                    messageId = messageId,
+                    disableNotification = false,
+                    onlyForSelf = onlyForSelf,
+                )
                     .onSuccess {
                         _uiState.update { it.copy(statusMessage = "Message pinned") }
                         refresh()
@@ -2349,6 +2417,22 @@ class TelegramChatViewModel(
                     mentionSearchJob?.cancel()
                     inlineQueryJob?.cancel()
                     clearSavedDraft()
+                    val updatedScheduled = try {
+                        telegramClient.getScheduledMessages(chatId)
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (_: Exception) {
+                        emptyList()
+                    }
+                    val resolvedScheduled = if (updatedScheduled.isNotEmpty()) {
+                        updatedScheduled
+                    } else {
+                        _uiState.value.scheduledMessages + TelegramScheduledMessage(
+                            messageId = -System.currentTimeMillis(),
+                            text = text,
+                            sendDateEpochSec = sendDateEpochSec,
+                        )
+                    }
                     val formattedTime = formatScheduledTimeLabel(sendDateEpochSec)
                     _uiState.update {
                         it.copy(
@@ -2363,6 +2447,7 @@ class TelegramChatViewModel(
                             isSending = false,
                             errorMessage = null,
                             statusMessage = "Message scheduled for $formattedTime",
+                            scheduledMessages = resolvedScheduled,
                         )
                     }
                 } else {
@@ -2381,6 +2466,79 @@ class TelegramChatViewModel(
                         isSending = false,
                         errorMessage = e.message ?: "Failed to schedule message.",
                     )
+                }
+            }
+        }
+    }
+
+    fun cancelScheduledMessage(messageId: Long) {
+        viewModelScope.launch {
+            try {
+                val result = telegramClient.cancelScheduledMessage(chatId, messageId)
+                if (result.isSuccess) {
+                    val refreshed = try {
+                        telegramClient.getScheduledMessages(chatId)
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (_: Exception) {
+                        _uiState.value.scheduledMessages.filterNot { it.messageId == messageId }
+                    }
+                    _uiState.update {
+                        it.copy(
+                            scheduledMessages = refreshed.filterNot { msg -> msg.messageId == messageId },
+                            statusMessage = "Scheduled message cancelled",
+                        )
+                    }
+                } else {
+                    _uiState.update {
+                        it.copy(
+                            errorMessage = result.exceptionOrNull()?.message
+                                ?: "Failed to cancel scheduled message.",
+                        )
+                    }
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                _uiState.update {
+                    it.copy(errorMessage = e.message ?: "Failed to cancel scheduled message.")
+                }
+            }
+        }
+    }
+
+    fun sendScheduledMessageNow(messageId: Long) {
+        viewModelScope.launch {
+            try {
+                val result = telegramClient.sendScheduledMessageNow(chatId, messageId)
+                if (result.isSuccess) {
+                    val refreshed = try {
+                        telegramClient.getScheduledMessages(chatId)
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (_: Exception) {
+                        _uiState.value.scheduledMessages.filterNot { it.messageId == messageId }
+                    }
+                    _uiState.update {
+                        it.copy(
+                            scheduledMessages = refreshed.filterNot { msg -> msg.messageId == messageId },
+                            statusMessage = "Scheduled message sent",
+                        )
+                    }
+                    refresh()
+                } else {
+                    _uiState.update {
+                        it.copy(
+                            errorMessage = result.exceptionOrNull()?.message
+                                ?: "Failed to send scheduled message.",
+                        )
+                    }
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                _uiState.update {
+                    it.copy(errorMessage = e.message ?: "Failed to send scheduled message.")
                 }
             }
         }

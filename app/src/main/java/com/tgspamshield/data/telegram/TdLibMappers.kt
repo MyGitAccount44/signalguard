@@ -14,6 +14,7 @@ import com.tgspamshield.domain.messaging.TelegramReplyKeyboard
 import com.tgspamshield.domain.messaging.TelegramStickerFormat
 import com.tgspamshield.domain.messaging.TelegramStickerItem
 import com.tgspamshield.domain.messaging.TelegramStickerPackSummary
+import com.tgspamshield.domain.messaging.VoiceWaveformCodec
 import com.tgspamshield.domain.messaging.formatInboxMediaLabel
 import com.tgspamshield.domain.messaging.formatNotificationMediaText
 import com.tgspamshield.domain.messaging.formatReplyMediaSnippet
@@ -59,7 +60,19 @@ fun TdApi.ConnectionState.toDomainConnectionState(): ConnectionState? = when (th
     else -> null
 }
 
-fun TdApi.MessageContent?.extractMessageSnippet(): String = when (this) {
+fun TdApi.MessageContent?.isServiceMessageContent(): Boolean = when (this) {
+    is TdApi.MessagePinMessage,
+    is TdApi.MessageChatChangeTitle,
+    is TdApi.MessageChatAddMembers,
+    is TdApi.MessageChatDeleteMember,
+    -> true
+    else -> false
+}
+
+fun TdApi.MessageContent?.extractMessageSnippet(
+    isOutgoing: Boolean = false,
+    senderName: String = "",
+): String = when (this) {
     is TdApi.MessageText -> text?.text.orEmpty()
     is TdApi.MessageAnimatedEmoji -> emoji?.takeIf { it.isNotBlank() }
         ?: animatedEmoji?.sticker?.emoji?.takeIf { it.isNotBlank() }
@@ -70,6 +83,17 @@ fun TdApi.MessageContent?.extractMessageSnippet(): String = when (this) {
     is TdApi.MessageAudio -> caption?.text?.takeIf { it.isNotBlank() } ?: "[Media]"
     is TdApi.MessageAnimation -> caption?.text?.takeIf { it.isNotBlank() } ?: "[Media]"
     is TdApi.MessageVoiceNote -> caption?.text?.takeIf { it.isNotBlank() } ?: "[Media]"
+    is TdApi.MessagePinMessage -> if (isOutgoing) {
+        "You pinned a message"
+    } else {
+        "${senderName.trim().ifBlank { "Someone" }} pinned a message"
+    }
+    is TdApi.MessageChatChangeTitle -> {
+        val cleanTitle = title.orEmpty()
+        if (cleanTitle.isNotBlank()) "Chat title changed to \"$cleanTitle\"" else "Chat title changed"
+    }
+    is TdApi.MessageChatAddMembers -> "Joined the chat"
+    is TdApi.MessageChatDeleteMember -> "Left the chat"
     else -> "[Media]"
 }
 
@@ -156,6 +180,13 @@ fun TdApi.MessageContent?.extractInboxPreviewLabel(): String = when (this) {
     is TdApi.MessagePoll -> poll?.question?.text?.trim()?.takeIf { it.isNotEmpty() }
         ?.let { "Poll · $it" }
         ?: "Poll"
+    is TdApi.MessagePinMessage -> "Pinned a message"
+    is TdApi.MessageChatChangeTitle -> {
+        val cleanTitle = title.orEmpty()
+        if (cleanTitle.isNotBlank()) "Chat title changed to \"$cleanTitle\"" else "Chat title changed"
+    }
+    is TdApi.MessageChatAddMembers -> "Joined the chat"
+    is TdApi.MessageChatDeleteMember -> "Left the chat"
     else -> "Message"
 }
 
@@ -200,6 +231,13 @@ fun TdApi.MessageContent?.extractNotificationMessageText(): String = when (this)
     is TdApi.MessagePoll -> poll?.question?.text?.trim()?.takeIf { it.isNotEmpty() }
         ?.let { "📊 Poll · $it" }
         ?: "📊 Poll"
+    is TdApi.MessagePinMessage -> "📌 Pinned a message"
+    is TdApi.MessageChatChangeTitle -> {
+        val cleanTitle = title.orEmpty()
+        if (cleanTitle.isNotBlank()) "Chat title changed to \"$cleanTitle\"" else "Chat title changed"
+    }
+    is TdApi.MessageChatAddMembers -> "Joined the chat"
+    is TdApi.MessageChatDeleteMember -> "Left the chat"
     else -> "📎 Attachment"
 }
 
@@ -207,6 +245,10 @@ fun TdApi.MessageContent?.isInboxMediaContent(): Boolean = when (this) {
     null,
     is TdApi.MessageText,
     is TdApi.MessageAnimatedEmoji,
+    is TdApi.MessagePinMessage,
+    is TdApi.MessageChatChangeTitle,
+    is TdApi.MessageChatAddMembers,
+    is TdApi.MessageChatDeleteMember,
     -> false
     else -> true
 }
@@ -416,6 +458,10 @@ fun TdApi.MessageContent?.extractMediaInfo(): TelegramMediaInfo? = when (this) {
                 isDownloading = file.isDownloadingNow(),
                 mimeType = voiceData.mimeType?.takeIf { it.isNotBlank() },
                 durationSec = voiceData.duration.takeIf { it > 0 },
+                waveformBars = voiceData.waveform
+                    ?.takeIf { it.isNotEmpty() }
+                    ?.let { VoiceWaveformCodec.decodeTdLibWaveform(it) }
+                    .orEmpty(),
             )
         }
     }

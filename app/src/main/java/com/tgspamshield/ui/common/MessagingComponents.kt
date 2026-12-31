@@ -1363,6 +1363,38 @@ internal val AttachFileIcon: ImageVector by lazy {
     }.build()
 }
 
+internal val MicIcon: ImageVector by lazy {
+    ImageVector.Builder(
+        name = "Mic",
+        defaultWidth = 24.dp,
+        defaultHeight = 24.dp,
+        viewportWidth = 24f,
+        viewportHeight = 24f,
+    ).apply {
+        path(fill = SolidColor(Color.Black)) {
+            moveTo(12.0f, 14.0f)
+            curveToRelative(1.66f, 0.0f, 2.99f, -1.34f, 2.99f, -3.0f)
+            lineTo(15.0f, 5.0f)
+            curveToRelative(0.0f, -1.66f, -1.34f, -3.0f, -3.0f, -3.0f)
+            reflectiveCurveTo(9.0f, 3.34f, 9.0f, 5.0f)
+            verticalLineToRelative(6.0f)
+            curveToRelative(0.0f, 1.66f, 1.34f, 3.0f, 3.0f, 3.0f)
+            close()
+            moveTo(17.3f, 11.0f)
+            curveToRelative(0.0f, 3.0f, -2.54f, 5.1f, -5.3f, 5.1f)
+            reflectiveCurveTo(6.7f, 14.0f, 6.7f, 11.0f)
+            horizontalLineTo(5.0f)
+            curveToRelative(0.0f, 3.41f, 2.72f, 6.23f, 6.0f, 6.72f)
+            verticalLineTo(21.0f)
+            horizontalLineToRelative(2.0f)
+            verticalLineToRelative(-3.28f)
+            curveToRelative(3.28f, -0.48f, 6.0f, -3.3f, 6.0f, -6.72f)
+            horizontalLineToRelative(-1.7f)
+            close()
+        }
+    }.build()
+}
+
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
 fun FloatingComposerBar(
@@ -1382,6 +1414,8 @@ fun FloatingComposerBar(
     isEmojiPickerOpen: Boolean? = null,
     onToggleEmojiPicker: (() -> Unit)? = null,
     onLongClickSend: (() -> Unit)? = null,
+    showMicWhenEmpty: Boolean = false,
+    onStartVoiceRecord: () -> Unit = {},
 ) {
     val context = LocalContext.current
     val latestDraft by rememberUpdatedState(draft)
@@ -1615,45 +1649,71 @@ fun FloatingComposerBar(
 
                 Spacer(modifier = Modifier.width(4.dp))
 
-                Box(
-                    contentAlignment = Alignment.Center,
-                    modifier = Modifier
-                        .size(40.dp)
-                        .clip(CircleShape)
-                        .background(
-                            color = if (effectiveSendEnabled) {
-                                MaterialTheme.colorScheme.primary
-                            } else {
-                                MaterialTheme.colorScheme.primary.copy(alpha = 0.38f)
-                            },
-                            shape = CircleShape,
+                val showMicButton = showMicWhenEmpty && draft.isBlank() && !isEditing && !hasStagedMedia
+                if (showMicButton) {
+                    Box(
+                        contentAlignment = Alignment.Center,
+                        modifier = Modifier
+                            .size(40.dp)
+                            .clip(CircleShape)
+                            .background(
+                                color = MaterialTheme.colorScheme.primary,
+                                shape = CircleShape,
+                            )
+                            .combinedClickable(
+                                role = Role.Button,
+                                onClick = onStartVoiceRecord,
+                            )
+                            .testTag("btn_voice_record"),
+                    ) {
+                        Icon(
+                            imageVector = MicIcon,
+                            contentDescription = "Record voice message",
+                            tint = MaterialTheme.colorScheme.onPrimary,
+                            modifier = Modifier.size(20.dp),
                         )
-                        .combinedClickable(
-                            enabled = effectiveSendEnabled,
-                            role = Role.Button,
-                            onClick = onSend,
-                            onLongClick = if (effectiveSendEnabled && onLongClickSend != null) {
-                                onLongClickSend
+                    }
+                } else {
+                    Box(
+                        contentAlignment = Alignment.Center,
+                        modifier = Modifier
+                            .size(40.dp)
+                            .clip(CircleShape)
+                            .background(
+                                color = if (effectiveSendEnabled) {
+                                    MaterialTheme.colorScheme.primary
+                                } else {
+                                    MaterialTheme.colorScheme.primary.copy(alpha = 0.38f)
+                                },
+                                shape = CircleShape,
+                            )
+                            .combinedClickable(
+                                enabled = effectiveSendEnabled,
+                                role = Role.Button,
+                                onClick = onSend,
+                                onLongClick = if (effectiveSendEnabled && onLongClickSend != null) {
+                                    onLongClickSend
+                                } else {
+                                    null
+                                },
+                            )
+                            .testTag(sendButtonTestTag),
+                    ) {
+                        Icon(
+                            imageVector = if (isEditing) {
+                                Icons.Rounded.Check
                             } else {
-                                null
+                                Icons.AutoMirrored.Rounded.Send
                             },
+                            contentDescription = if (isEditing) "Save edit" else "Send message",
+                            tint = if (effectiveSendEnabled) {
+                                MaterialTheme.colorScheme.onPrimary
+                            } else {
+                                MaterialTheme.colorScheme.onPrimary.copy(alpha = 0.7f)
+                            },
+                            modifier = Modifier.size(20.dp),
                         )
-                        .testTag(sendButtonTestTag),
-                ) {
-                    Icon(
-                        imageVector = if (isEditing) {
-                            Icons.Rounded.Check
-                        } else {
-                            Icons.AutoMirrored.Rounded.Send
-                        },
-                        contentDescription = if (isEditing) "Save edit" else "Send message",
-                        tint = if (effectiveSendEnabled) {
-                            MaterialTheme.colorScheme.onPrimary
-                        } else {
-                            MaterialTheme.colorScheme.onPrimary.copy(alpha = 0.7f)
-                        },
-                        modifier = Modifier.size(20.dp),
-                    )
+                    }
                 }
             }
         }
@@ -2065,7 +2125,7 @@ private val ReceiptDoneAllIcon: ImageVector by lazy {
     }.build()
 }
 
-private val ReceiptScheduleIcon: ImageVector by lazy {
+internal val ReceiptScheduleIcon: ImageVector by lazy {
     ImageVector.Builder(
         name = "ReceiptSchedule",
         defaultWidth = 24.dp,

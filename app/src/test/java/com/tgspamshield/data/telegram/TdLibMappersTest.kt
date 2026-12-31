@@ -4,10 +4,12 @@ import com.tgspamshield.domain.messaging.TelegramCallbackAnswer
 import com.tgspamshield.domain.messaging.TelegramChatKind
 import com.tgspamshield.domain.messaging.TelegramInlineButtonType
 import com.tgspamshield.domain.messaging.TelegramInlineKeyboardButton
+import com.tgspamshield.domain.messaging.TelegramMediaKind
 import com.tgspamshield.domain.messaging.TelegramReplyKeyboard
 import com.tgspamshield.domain.messaging.TelegramStickerFormat
 import com.tgspamshield.domain.messaging.TelegramStickerItem
 import com.tgspamshield.domain.messaging.TelegramStickerPackSummary
+import com.tgspamshield.domain.messaging.VoiceWaveformCodec
 import java.util.Base64
 import org.drinkless.tdlib.TdApi
 import org.junit.Assert.assertEquals
@@ -510,5 +512,71 @@ class TdLibMappersTest {
         assertEquals(2, mappedFull.stickers.size)
         assertEquals(1002, mappedFull.stickers[0].stickerFileId)
         assertEquals(2002, mappedFull.stickers[1].stickerFileId)
+    }
+
+    @Test
+    fun extractMediaInfoExtractsVoiceNoteDurationAndDecodedWaveformAndAudioDuration() {
+        val rawWaveform = VoiceWaveformCodec.encodeTdLibWaveform(listOf(0.2f, 0.8f, 0.4f, 1.0f))
+        val voiceMessage = TdApi.MessageVoiceNote().apply {
+            voiceNote = TdApi.VoiceNote().apply {
+                duration = 19
+                waveform = rawWaveform
+                mimeType = "audio/ogg"
+                voice = tdFile(777, "/cache/voice_777.ogg")
+            }
+        }
+        val mappedVoice = voiceMessage.extractMediaInfo()!!
+        assertEquals(TelegramMediaKind.VOICE_NOTE, mappedVoice.kind)
+        assertEquals(777, mappedVoice.fileId)
+        assertEquals("/cache/voice_777.ogg", mappedVoice.localPath)
+        assertEquals(19, mappedVoice.durationSec)
+        assertEquals(32, mappedVoice.waveformBars.size)
+        assertTrue(mappedVoice.waveformBars.all { it in 0f..1f })
+        assertTrue(mappedVoice.waveformBars.max() > 0.7f)
+
+        val audioMessage = TdApi.MessageAudio().apply {
+            audio = TdApi.Audio().apply {
+                duration = 142
+                fileName = "podcast.mp3"
+                mimeType = "audio/mpeg"
+                audio = tdFile(888, "/cache/podcast.mp3")
+            }
+        }
+        val mappedAudio = audioMessage.extractMediaInfo()!!
+        assertEquals(TelegramMediaKind.AUDIO, mappedAudio.kind)
+        assertEquals(888, mappedAudio.fileId)
+        assertEquals(142, mappedAudio.durationSec)
+        assertEquals("podcast.mp3", mappedAudio.fileName)
+    }
+
+    @Test
+    fun serviceMessagesMapCleanlyWithoutGenericMediaFallback() {
+        val pinMsg = TdApi.MessagePinMessage(42L)
+        assertTrue(pinMsg.isServiceMessageContent())
+        assertEquals("You pinned a message", pinMsg.extractMessageSnippet(isOutgoing = true, senderName = "Me"))
+        assertEquals("Alice pinned a message", pinMsg.extractMessageSnippet(isOutgoing = false, senderName = "Alice"))
+        assertEquals("Someone pinned a message", pinMsg.extractMessageSnippet(isOutgoing = false, senderName = ""))
+        assertEquals("Pinned a message", pinMsg.extractInboxPreviewLabel())
+        assertEquals("📌 Pinned a message", pinMsg.extractNotificationMessageText())
+        assertFalse(pinMsg.isInboxMediaContent())
+
+        val titleMsg = TdApi.MessageChatChangeTitle("Weekend Crew")
+        assertTrue(titleMsg.isServiceMessageContent())
+        assertEquals("Chat title changed to \"Weekend Crew\"", titleMsg.extractMessageSnippet())
+        assertEquals("Chat title changed to \"Weekend Crew\"", titleMsg.extractInboxPreviewLabel())
+        assertFalse(titleMsg.isInboxMediaContent())
+
+        val addMsg = TdApi.MessageChatAddMembers(longArrayOf(101L))
+        assertTrue(addMsg.isServiceMessageContent())
+        assertEquals("Joined the chat", addMsg.extractMessageSnippet())
+        assertFalse(addMsg.isInboxMediaContent())
+
+        val leaveMsg = TdApi.MessageChatDeleteMember(101L)
+        assertTrue(leaveMsg.isServiceMessageContent())
+        assertEquals("Left the chat", leaveMsg.extractMessageSnippet())
+        assertFalse(leaveMsg.isInboxMediaContent())
+
+        val plainText = TdApi.MessageText(TdApi.FormattedText("Hello", null), null, null)
+        assertFalse(plainText.isServiceMessageContent())
     }
 }
