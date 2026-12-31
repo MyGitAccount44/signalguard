@@ -17,6 +17,9 @@ import com.tgspamshield.domain.messaging.TelegramMessageReactor
 import com.tgspamshield.domain.messaging.TelegramReactionCount
 import com.tgspamshield.domain.messaging.TelegramReplyKeyboard
 import com.tgspamshield.domain.messaging.TelegramReplyPreview
+import com.tgspamshield.domain.messaging.TelegramStickerFormat
+import com.tgspamshield.domain.messaging.TelegramStickerItem
+import com.tgspamshield.domain.messaging.TelegramStickerPackSummary
 import com.tgspamshield.domain.messaging.extractReplyThumbnail
 import com.tgspamshield.domain.messaging.formatGroupMemberCount
 import com.tgspamshield.domain.messaging.toReplyPreview
@@ -34,6 +37,8 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -102,6 +107,10 @@ data class TelegramChatUiState(
     val callbackAlertText: String? = null,
     val activeReplyKeyboard: TelegramReplyKeyboard? = null,
     val isReplyKeyboardVisible: Boolean = false,
+    val recentStickers: List<TelegramStickerItem> = emptyList(),
+    val installedStickerPacks: List<TelegramStickerPackSummary> = emptyList(),
+    val loadedStickerSets: Map<Long, List<TelegramStickerItem>> = emptyMap(),
+    val isLoadingStickers: Boolean = false,
 )
 
 class TelegramChatViewModel(
@@ -171,6 +180,7 @@ class TelegramChatViewModel(
     private var reactionUpdateSeq: Long = 0L
     private val liveReactionsByMessageId = mutableMapOf<Long, Pair<Long, List<TelegramReactionCount>>>()
     private var lastReplyKeyboardMessageId: Long? = null
+    private val loadingStickerSetIds = mutableSetOf<Long>()
 
     init {
         if (chatId != 0L) {
@@ -831,6 +841,11 @@ class TelegramChatViewModel(
                             replyingTo = state.replyingTo?.withDownloadedFile(fileId, path),
                             actionMenuMessage = state.actionMenuMessage?.withDownloadedFile(fileId, path),
                             inlineResults = state.inlineResults.map { it.withDownloadedFile(fileId, path) },
+                            recentStickers = state.recentStickers.map { it.withDownloadedFile(fileId, path) },
+                            installedStickerPacks = state.installedStickerPacks.map { it.withDownloadedFile(fileId, path) },
+                            loadedStickerSets = state.loadedStickerSets.mapValues { (_, items) ->
+                                items.map { it.withDownloadedFile(fileId, path) }
+                            },
                             pendingVideoFileId = if (shouldOpenVideo) null else state.pendingVideoFileId,
                             lightboxVideoPath = if (shouldOpenVideo) path else state.lightboxVideoPath,
                         )
@@ -1947,6 +1962,157 @@ class TelegramChatViewModel(
         }
     }
 
+    fun loadStickerPacks(force: Boolean = false) {
+        val current = _uiState.value
+        val hasAnyStickers = current.recentStickers.isNotEmpty() || current.installedStickerPacks.isNotEmpty()
+        if (current.isLoadingStickers || (!force && hasAnyStickers)) {
+            return
+        }
+        _uiState.update { it.copy(isLoadingStickers = true) }
+        viewModelScope.launch {
+            try {
+                val (recent, packs) = coroutineScope {
+                    val recentDeferred = async {
+                        try {
+                            telegramClient.getRecentStickers()
+                        } catch (e: CancellationException) {
+                            throw e
+                        } catch (_: Exception) {
+                            emptyList()
+                        }
+                    }
+                    val packsDeferred = async {
+                        try {
+                            telegramClient.getInstalledStickerSets()
+                        } catch (e: CancellationException) {
+                            throw e
+                        } catch (_: Exception) {
+                            emptyList()
+                        }
+                    }
+                    recentDeferred.await() to packsDeferred.await()
+                }
+                _uiState.update { state ->
+                    val downloaded = state.downloadedPaths
+                    state.copy(
+                        recentStickers = recent.map { it.withDownloadedPaths(downloaded) },
+                        installedStickerPacks = packs.map { it.withDownloadedPaths(downloaded) },
+                        isLoadingStickers = false,
+                    )
+                }
+                requestStickerDownloads(recent)
+                packs.forEach { pack ->
+                    val thumbId = pack.thumbnailFileId
+                    if (pack.thumbnailLocalPath.isNullOrBlank() && thumbId != null && thumbId > 0) {
+                        requestMediaDownload(thumbId)
+                    }
+                    val coverId = pack.coverStickerFileId
+                    if (pack.coverLocalPath.isNullOrBlank() && coverId != null && coverId > 0) {
+                        requestMediaDownload(coverId)
+                    }
+                    requestStickerDownloads(pack.stickers)
+                }
+                packs.take(3).forEach { pack ->
+                    loadStickerSet(pack.setId)
+                }
+            } catch (e: CancellationException) {
+                _uiState.update { it.copy(isLoadingStickers = false) }
+                throw e
+            } catch (_: Exception) {
+                _uiState.update { it.copy(isLoadingStickers = false) }
+            }
+        }
+    }
+
+    fun loadStickerSet(setId: Long) {
+        if (setId <= 0L) return
+        if (setId in _uiState.value.loadedStickerSets || setId in loadingStickerSetIds) return
+        loadingStickerSetIds.add(setId)
+        viewModelScope.launch {
+            try {
+                val pack = telegramClient.getStickerSet(setId)
+                if (pack != null) {
+                    _uiState.update { state ->
+                        val downloaded = state.downloadedPaths
+                        val resolvedStickers = pack.stickers.map { it.withDownloadedPaths(downloaded) }
+                        state.copy(
+                            loadedStickerSets = state.loadedStickerSets + (setId to resolvedStickers),
+                        )
+                    }
+                    requestStickerDownloads(pack.stickers)
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                // Keep pack unloaded so user can retry on next tap.
+            } finally {
+                loadingStickerSetIds.remove(setId)
+            }
+        }
+    }
+
+    private fun requestStickerDownloads(stickers: List<TelegramStickerItem>) {
+        stickers.forEach { sticker ->
+            val thumbId = sticker.thumbnailFileId
+            if (sticker.thumbnailLocalPath.isNullOrBlank() && thumbId != null && thumbId > 0) {
+                requestMediaDownload(thumbId)
+            }
+            val shouldDownloadMain = sticker.format == TelegramStickerFormat.WEBP ||
+                (thumbId == null && sticker.format != TelegramStickerFormat.TGS)
+            if (shouldDownloadMain && sticker.localPath.isNullOrBlank() && sticker.stickerFileId > 0) {
+                requestMediaDownload(sticker.stickerFileId)
+            }
+        }
+    }
+
+    fun sendSticker(sticker: TelegramStickerItem) {
+        val current = _uiState.value
+        if (current.kind == TelegramChatKind.CHANNEL || current.isSending || sticker.stickerFileId <= 0) {
+            return
+        }
+        val replyToId = current.replyingTo?.id
+        _uiState.update { it.copy(isSending = true, errorMessage = null) }
+        viewModelScope.launch {
+            try {
+                val result = telegramClient.sendStickerMessage(
+                    chatId = chatId,
+                    stickerFileId = sticker.stickerFileId,
+                    width = sticker.width,
+                    height = sticker.height,
+                    emoji = sticker.emoji,
+                    replyToMessageId = replyToId,
+                )
+                if (result.isSuccess) {
+                    _uiState.update {
+                        it.copy(
+                            replyingTo = null,
+                            isSending = false,
+                            errorMessage = null,
+                            scrollToBottomNonce = it.scrollToBottomNonce + 1,
+                        )
+                    }
+                    refresh()
+                } else {
+                    _uiState.update {
+                        it.copy(
+                            isSending = false,
+                            errorMessage = result.exceptionOrNull()?.message ?: "Failed to send sticker.",
+                        )
+                    }
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                _uiState.update {
+                    it.copy(
+                        isSending = false,
+                        errorMessage = e.message ?: "Failed to send sticker.",
+                    )
+                }
+            }
+        }
+    }
+
     fun dismissError() {
         _uiState.update { it.copy(errorMessage = null) }
     }
@@ -2246,6 +2412,58 @@ private fun TelegramInlineResult.withDownloadedPaths(downloadedPaths: Map<Int, S
         ?: mediaLocalPath
     return if (newThumb != thumbnailLocalPath || newMedia != mediaLocalPath) {
         copy(thumbnailLocalPath = newThumb, mediaLocalPath = newMedia)
+    } else {
+        this
+    }
+}
+
+private fun TelegramStickerItem.withDownloadedFile(fileId: Int, path: String): TelegramStickerItem {
+    val newLocal = if (stickerFileId == fileId && localPath.isNullOrBlank()) path else localPath
+    val newThumb = if (thumbnailFileId == fileId && thumbnailLocalPath.isNullOrBlank()) path else thumbnailLocalPath
+    return if (newLocal != localPath || newThumb != thumbnailLocalPath) {
+        copy(localPath = newLocal, thumbnailLocalPath = newThumb)
+    } else {
+        this
+    }
+}
+
+private fun TelegramStickerItem.withDownloadedPaths(downloadedPaths: Map<Int, String>): TelegramStickerItem {
+    if (downloadedPaths.isEmpty()) return this
+    val newLocal = localPath?.takeIf { it.isNotBlank() } ?: downloadedPaths[stickerFileId] ?: localPath
+    val newThumb = thumbnailLocalPath?.takeIf { it.isNotBlank() }
+        ?: thumbnailFileId?.let { downloadedPaths[it] }
+        ?: thumbnailLocalPath
+    return if (newLocal != localPath || newThumb != thumbnailLocalPath) {
+        copy(localPath = newLocal, thumbnailLocalPath = newThumb)
+    } else {
+        this
+    }
+}
+
+private fun TelegramStickerPackSummary.withDownloadedFile(fileId: Int, path: String): TelegramStickerPackSummary {
+    val newThumb = if (thumbnailFileId == fileId && thumbnailLocalPath.isNullOrBlank()) path else thumbnailLocalPath
+    val newCover = if (coverStickerFileId == fileId && coverLocalPath.isNullOrBlank()) path else coverLocalPath
+    val newStickers = stickers.map { it.withDownloadedFile(fileId, path) }
+    return if (newThumb != thumbnailLocalPath || newCover != coverLocalPath || newStickers != stickers) {
+        copy(thumbnailLocalPath = newThumb, coverLocalPath = newCover, stickers = newStickers)
+    } else {
+        this
+    }
+}
+
+private fun TelegramStickerPackSummary.withDownloadedPaths(
+    downloadedPaths: Map<Int, String>,
+): TelegramStickerPackSummary {
+    if (downloadedPaths.isEmpty()) return this
+    val newThumb = thumbnailLocalPath?.takeIf { it.isNotBlank() }
+        ?: thumbnailFileId?.let { downloadedPaths[it] }
+        ?: thumbnailLocalPath
+    val newCover = coverLocalPath?.takeIf { it.isNotBlank() }
+        ?: coverStickerFileId?.let { downloadedPaths[it] }
+        ?: coverLocalPath
+    val newStickers = stickers.map { it.withDownloadedPaths(downloadedPaths) }
+    return if (newThumb != thumbnailLocalPath || newCover != coverLocalPath || newStickers != stickers) {
+        copy(thumbnailLocalPath = newThumb, coverLocalPath = newCover, stickers = newStickers)
     } else {
         this
     }

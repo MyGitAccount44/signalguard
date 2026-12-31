@@ -14,6 +14,9 @@ import com.tgspamshield.domain.messaging.TelegramMessageReactor
 import com.tgspamshield.domain.messaging.TelegramReactionCount
 import com.tgspamshield.domain.messaging.TelegramReactionUpdate
 import com.tgspamshield.domain.messaging.TelegramReplyPreview
+import com.tgspamshield.domain.messaging.TelegramStickerFormat
+import com.tgspamshield.domain.messaging.TelegramStickerItem
+import com.tgspamshield.domain.messaging.TelegramStickerPackSummary
 import com.tgspamshield.domain.messaging.toReplyPreview
 import com.tgspamshield.domain.model.IncomingEvent
 import com.tgspamshield.domain.model.TelegramInlineResult
@@ -164,6 +167,24 @@ class FakeTelegramClient(
     var callbackQueryHandler: (suspend (chatId: Long, messageId: Long, dataBase64: String) -> Result<TelegramCallbackAnswer>)? = null
     var callbackQueryGate: CompletableDeferred<Unit>? = null
     var failNextCallbackQuery: Throwable? = null
+
+    data class SentStickerRecord(
+        val chatId: Long,
+        val stickerFileId: Int,
+        val width: Int,
+        val height: Int,
+        val emoji: String,
+        val replyToMessageId: Long?,
+    )
+
+    val recentStickers: MutableList<TelegramStickerItem> = mutableListOf()
+    val installedStickerPacks: MutableList<TelegramStickerPackSummary> = mutableListOf()
+    val stickerSetsById: MutableMap<Long, TelegramStickerPackSummary> = mutableMapOf()
+    val getStickerSetCalls: MutableList<Long> = mutableListOf()
+    var getRecentStickersCalls: Int = 0
+    var getInstalledStickerSetsCalls: Int = 0
+    val sentStickers: MutableList<SentStickerRecord> = mutableListOf()
+    var failNextSendSticker: Throwable? = null
 
     val blockedUserIds: MutableList<Long> = mutableListOf()
     val unblockedUserIds: MutableList<Long> = mutableListOf()
@@ -977,6 +998,87 @@ class FakeTelegramClient(
             return handler(chatId, messageId, dataBase64)
         }
         return Result.success(callbackQueryAnswer)
+    }
+
+    override suspend fun getRecentStickers(): List<TelegramStickerItem> {
+        record("getRecentStickers")
+        getRecentStickersCalls++
+        return recentStickers.toList()
+    }
+
+    override suspend fun getInstalledStickerSets(): List<TelegramStickerPackSummary> {
+        record("getInstalledStickerSets")
+        getInstalledStickerSetsCalls++
+        return installedStickerPacks.toList()
+    }
+
+    override suspend fun getStickerSet(setId: Long): TelegramStickerPackSummary? {
+        record("getStickerSet", setId)
+        getStickerSetCalls.add(setId)
+        return stickerSetsById[setId] ?: installedStickerPacks.firstOrNull { it.setId == setId }
+    }
+
+    override suspend fun sendStickerMessage(
+        chatId: Long,
+        stickerFileId: Int,
+        width: Int,
+        height: Int,
+        emoji: String,
+        replyToMessageId: Long?,
+    ): Result<Unit> {
+        record("sendStickerMessage", chatId)
+        failNextSendSticker?.let { error ->
+            failNextSendSticker = null
+            return Result.failure(error)
+        }
+        if (stickerFileId <= 0) {
+            return Result.failure(IllegalArgumentException("Invalid sticker file ID"))
+        }
+        sentStickers.add(
+            SentStickerRecord(
+                chatId = chatId,
+                stickerFileId = stickerFileId,
+                width = width,
+                height = height,
+                emoji = emoji,
+                replyToMessageId = replyToMessageId,
+            ),
+        )
+        val chatMessages = messagesByChat.getOrPut(chatId) { mutableListOf() }
+        val nextId = (chatMessages.maxOfOrNull { it.id } ?: 0L) + 1L
+        val nextTimestamp = maxOf(
+            System.currentTimeMillis(),
+            (chatMessages.maxOfOrNull { it.timestampEpochMs } ?: 0L) + 1L,
+        )
+        val replyPreview = replyToMessageId?.let { targetId ->
+            chatMessages.find { it.id == targetId }?.toReplyPreview()
+        }
+        chatMessages.add(
+            TelegramChatMessage(
+                id = nextId,
+                chatId = chatId,
+                senderName = formatCurrentUserName(),
+                senderUserId = currentUser.id,
+                text = emoji.ifBlank { "[Sticker]" },
+                timestampEpochMs = nextTimestamp,
+                isOutgoing = true,
+                isMediaPlaceholder = true,
+                canBeDeletedForAll = true,
+                media = TelegramMediaInfo(
+                    kind = TelegramMediaKind.STICKER,
+                    fileId = stickerFileId,
+                    localPath = downloadableFiles[stickerFileId],
+                    width = width,
+                    height = height,
+                    stickerFormat = TelegramStickerFormat.WEBP,
+                    stickerEmoji = emoji.takeIf { it.isNotBlank() },
+                ),
+                replyToMessageId = replyToMessageId,
+                replyPreview = replyPreview,
+            ),
+        )
+        chatUpdatesFlow.tryEmit(chatId)
+        return Result.success(Unit)
     }
 
     override suspend fun blockSender(userId: Long) {
