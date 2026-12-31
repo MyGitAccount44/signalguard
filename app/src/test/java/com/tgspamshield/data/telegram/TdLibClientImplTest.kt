@@ -6,7 +6,9 @@ import com.tgspamshield.data.repository.InMemoryAllowlistRepository
 import com.tgspamshield.data.repository.InMemoryBlockedEventRepository
 import com.tgspamshield.data.repository.InMemorySettingsRepository
 import com.tgspamshield.domain.filter.FilterPipeline
+import com.tgspamshield.domain.messaging.TelegramActiveChatAction
 import com.tgspamshield.domain.messaging.TelegramCallbackAnswer
+import com.tgspamshield.domain.messaging.TelegramChatActionType
 import com.tgspamshield.domain.messaging.TelegramChatKind
 import com.tgspamshield.domain.messaging.TelegramInlineButtonType
 import com.tgspamshield.domain.messaging.TelegramInlineKeyboardButton
@@ -22,6 +24,7 @@ import com.tgspamshield.domain.messaging.TelegramScheduledMessage
 import com.tgspamshield.domain.messaging.TelegramStickerFormat
 import com.tgspamshield.domain.messaging.TelegramStickerItem
 import com.tgspamshield.domain.messaging.TelegramStickerPackSummary
+import com.tgspamshield.domain.messaging.TelegramUserPresence
 import java.util.Base64
 import com.tgspamshield.domain.model.ActionTaken
 import com.tgspamshield.domain.model.EnforcementMode
@@ -6394,5 +6397,130 @@ class TdLibClientImplTest {
         advanceUntilIdle()
         assertEquals(listOf(555L, 555L), chatUpdates)
         collectJob.cancel()
+    }
+
+    @Test
+    fun updateUserStatusUpdatesUserPresencesAndOnlineUserIds() = runTest {
+        val fakeRaw = FakeTdRawClient()
+        val client = createClient(fakeRaw = fakeRaw)
+        val alice = tdUser(id = 201L, firstName = "Alice", isContact = true).apply {
+            status = TdApi.UserStatusRecently(false)
+        }
+        bringClientToReady(client = client, fakeRaw = fakeRaw, contacts = listOf(alice))
+
+        assertEquals(TelegramUserPresence.Recently, client.userPresences.value[201L])
+        assertFalse(201L in client.onlineUserIds.value)
+
+        fakeRaw.pushUpdate(TdApi.UpdateUserStatus(201L, TdApi.UserStatusOnline(1_700_000_300)))
+        assertEquals(TelegramUserPresence.Online, client.userPresences.value[201L])
+        assertTrue(201L in client.onlineUserIds.value)
+
+        fakeRaw.pushUpdate(TdApi.UpdateUserStatus(201L, TdApi.UserStatusOffline(1_700_000_120)))
+        assertEquals(TelegramUserPresence.Offline(1_700_000_120), client.userPresences.value[201L])
+        assertFalse(201L in client.onlineUserIds.value)
+
+        fakeRaw.pushUpdate(TdApi.UpdateUserStatus(201L, TdApi.UserStatusLastWeek(true)))
+        assertEquals(TelegramUserPresence.LastWeek, client.userPresences.value[201L])
+
+        fakeRaw.pushUpdate(TdApi.UpdateUserStatus(201L, TdApi.UserStatusLastMonth(false)))
+        assertEquals(TelegramUserPresence.LastMonth, client.userPresences.value[201L])
+
+        fakeRaw.pushUpdate(TdApi.UpdateUserStatus(201L, TdApi.UserStatusEmpty()))
+        assertEquals(TelegramUserPresence.Unknown, client.userPresences.value[201L])
+    }
+
+    @Test
+    fun updateChatActionSetsAutoClearsCancelsAndClearsOnIncomingMessageAndSendTypingAction() = runTest {
+        val fakeRaw = FakeTdRawClient()
+        val client = createClient(fakeRaw = fakeRaw)
+        val remy = tdUser(id = 301L, firstName = "Remy", lastName = "Martin", isContact = true)
+        bringClientToReady(client = client, fakeRaw = fakeRaw, contacts = listOf(remy))
+        fakeRaw.registerHandler<TdApi.SendChatAction> { TdApi.Ok() }
+
+        val chatId = -100999L
+        fakeRaw.pushUpdate(
+            TdApi.UpdateNewChat(
+                tdChat(id = chatId, type = TdApi.ChatTypeBasicGroup(999L), title = "Team"),
+            ),
+        )
+
+        // Typing sets activeChatActions with resolved senderName and auto-clears after 6s
+        fakeRaw.pushUpdate(
+            TdApi.UpdateChatAction(
+                chatId,
+                null,
+                TdApi.MessageSenderUser(301L),
+                TdApi.ChatActionTyping(),
+            ),
+        )
+        assertEquals(
+            TelegramActiveChatAction(
+                chatId = chatId,
+                senderUserId = 301L,
+                senderName = "Remy Martin",
+                action = TelegramChatActionType.TYPING,
+            ),
+            client.activeChatActions.value[chatId],
+        )
+
+        advanceTimeBy(6_001L)
+        runCurrent()
+        assertNull(client.activeChatActions.value[chatId])
+
+        // ChatActionCancel clears immediately
+        fakeRaw.pushUpdate(
+            TdApi.UpdateChatAction(
+                chatId,
+                null,
+                TdApi.MessageSenderUser(999L),
+                TdApi.ChatActionRecordingVoiceNote(),
+            ),
+        )
+        assertEquals(
+            TelegramActiveChatAction(
+                chatId = chatId,
+                senderUserId = 999L,
+                senderName = "Someone",
+                action = TelegramChatActionType.RECORDING_VOICE,
+            ),
+            client.activeChatActions.value[chatId],
+        )
+        fakeRaw.pushUpdate(
+            TdApi.UpdateChatAction(
+                chatId,
+                null,
+                TdApi.MessageSenderUser(999L),
+                TdApi.ChatActionCancel(),
+            ),
+        )
+        assertNull(client.activeChatActions.value[chatId])
+
+        // UpdateNewMessage from the same sender clears activeChatActions[chatId]
+        fakeRaw.pushUpdate(
+            TdApi.UpdateChatAction(
+                chatId,
+                null,
+                TdApi.MessageSenderUser(301L),
+                TdApi.ChatActionUploadingPhoto(40),
+            ),
+        )
+        assertEquals(TelegramChatActionType.UPLOADING_PHOTO, client.activeChatActions.value[chatId]?.action)
+        fakeRaw.pushUpdate(
+            TdApi.UpdateNewMessage(
+                tdMessage(
+                    id = 55L,
+                    chatId = chatId,
+                    senderUserId = 301L,
+                    date = 1_700_000_055,
+                ),
+            ),
+        )
+        assertNull(client.activeChatActions.value[chatId])
+
+        // sendTypingAction dispatches TdApi.SendChatAction with ChatActionTyping
+        client.sendTypingAction(chatId)
+        val sentAction = fakeRaw.queriesOfType<TdApi.SendChatAction>().single()
+        assertEquals(chatId, sentAction.chatId)
+        assertTrue(sentAction.action is TdApi.ChatActionTyping)
     }
 }

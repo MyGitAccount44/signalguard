@@ -3,6 +3,7 @@ package com.tgspamshield.data.telegram
 import android.content.Context
 import android.os.Build
 import com.tgspamshield.BuildConfig
+import com.tgspamshield.domain.messaging.TelegramActiveChatAction
 import com.tgspamshield.domain.messaging.TelegramCallbackAnswer
 import com.tgspamshield.domain.messaging.TelegramChatKind
 import com.tgspamshield.domain.messaging.TelegramChatMessage
@@ -16,6 +17,7 @@ import com.tgspamshield.domain.messaging.TelegramReplyPreview
 import com.tgspamshield.domain.messaging.TelegramScheduledMessage
 import com.tgspamshield.domain.messaging.TelegramStickerItem
 import com.tgspamshield.domain.messaging.TelegramStickerPackSummary
+import com.tgspamshield.domain.messaging.TelegramUserPresence
 import com.tgspamshield.domain.messaging.extractReplyThumbnail
 import com.tgspamshield.domain.messaging.toReplyPreview
 import com.tgspamshield.domain.model.GroupAddEvent
@@ -38,9 +40,11 @@ import kotlin.coroutines.resumeWithException
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Deferred
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -98,6 +102,7 @@ class TdLibClientImpl(
     private val inFlightAvatarDownloads = ConcurrentHashMap<Int, Deferred<String?>>()
     private val downloadedFilePathCache = ConcurrentHashMap<Int, String>()
     private val inFlightInboxThumbnailDownloads = ConcurrentHashMap.newKeySet<Int>()
+    private val chatActionClearJobs = ConcurrentHashMap<Long, Job>()
 
     private var authGeneration: Long = 0L
     private var isReadyAndWarmed: Boolean = false
@@ -125,6 +130,12 @@ class TdLibClientImpl(
 
     private val _onlineUserIds = MutableStateFlow<Set<Long>>(emptySet())
     override val onlineUserIds: StateFlow<Set<Long>> = _onlineUserIds.asStateFlow()
+
+    private val _userPresences = MutableStateFlow<Map<Long, TelegramUserPresence>>(emptyMap())
+    override val userPresences: StateFlow<Map<Long, TelegramUserPresence>> = _userPresences.asStateFlow()
+
+    private val _activeChatActions = MutableStateFlow<Map<Long, TelegramActiveChatAction>>(emptyMap())
+    override val activeChatActions: StateFlow<Map<Long, TelegramActiveChatAction>> = _activeChatActions.asStateFlow()
 
     private val _cachedChats = MutableStateFlow<List<TelegramChatSummary>>(emptyList())
     override val cachedChats: StateFlow<List<TelegramChatSummary>> = _cachedChats.asStateFlow()
@@ -216,7 +227,11 @@ class TdLibClientImpl(
             inFlightAvatarDownloads.clear()
             downloadedFilePathCache.clear()
             inFlightInboxThumbnailDownloads.clear()
+            chatActionClearJobs.values.forEach { it.cancel() }
+            chatActionClearJobs.clear()
             _onlineUserIds.value = emptySet()
+            _userPresences.value = emptyMap()
+            _activeChatActions.value = emptyMap()
             _cachedChats.value = emptyList()
             rawClient = null
             _authState.value = AuthState.Closed
@@ -1087,6 +1102,24 @@ class TdLibClientImpl(
         sendUnitQuery(TdApi.CloseChat(chatId))
     }
 
+    override suspend fun sendTypingAction(chatId: Long) {
+        if (chatId == 0L) return
+        try {
+            sendUnitQuery(
+                TdApi.SendChatAction(
+                    /* chatId = */ chatId,
+                    /* topicId = */ null,
+                    /* businessConnectionId = */ null,
+                    /* action = */ TdApi.ChatActionTyping(),
+                ),
+            )
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Throwable) {
+            // Best-effort typing indicator
+        }
+    }
+
     override suspend fun viewMessages(chatId: Long, messageIds: List<Long>) {
         if (messageIds.isEmpty()) return
         sendUnitQuery(
@@ -1767,10 +1800,13 @@ class TdLibClientImpl(
                 }
             }
             is TdApi.UpdateUserStatus -> {
-                updateOnlineStatus(
+                updateUserStatus(
                     userId = update.userId,
-                    isOnline = update.status is TdApi.UserStatusOnline,
+                    status = update.status,
                 )
+            }
+            is TdApi.UpdateChatAction -> {
+                handleUpdateChatAction(update)
             }
             is TdApi.UpdateFile -> {
                 val file = update.file ?: return
@@ -1822,7 +1858,17 @@ class TdLibClientImpl(
                 update.message?.let { _chatUpdates.tryEmit(it.chatId) }
             }
             is TdApi.UpdateNewMessage -> {
-                update.message?.let { _chatUpdates.tryEmit(it.chatId) }
+                val incomingMsg = update.message
+                if (incomingMsg != null) {
+                    val senderUserId = (incomingMsg.senderId as? TdApi.MessageSenderUser)?.userId
+                    if (senderUserId != null) {
+                        val active = _activeChatActions.value[incomingMsg.chatId]
+                        if (active != null && active.senderUserId == senderUserId) {
+                            clearActiveChatAction(incomingMsg.chatId)
+                        }
+                    }
+                    _chatUpdates.tryEmit(incomingMsg.chatId)
+                }
                 handleUpdateNewMessage(update)
             }
             is TdApi.UpdateMessageEdited -> {
@@ -1953,7 +1999,11 @@ class TdLibClientImpl(
                     inFlightAvatarDownloads.clear()
                     downloadedFilePathCache.clear()
                     inFlightInboxThumbnailDownloads.clear()
+                    chatActionClearJobs.values.forEach { it.cancel() }
+                    chatActionClearJobs.clear()
                     _onlineUserIds.value = emptySet()
+                    _userPresences.value = emptyMap()
+                    _activeChatActions.value = emptyMap()
                     _cachedChats.value = emptyList()
                     rawClient = null
                     _authState.value = AuthState.Closed
@@ -2250,11 +2300,70 @@ class TdLibClientImpl(
         } else {
             userAvatarCache.remove(profile.id)
         }
-        updateOnlineStatus(
+        updateUserStatus(
             userId = profile.id,
-            isOnline = user.status is TdApi.UserStatusOnline,
+            status = user.status,
         )
         return profile
+    }
+
+    private fun updateUserStatus(userId: Long, status: TdApi.UserStatus?) {
+        if (userId <= 0L) return
+        val presence = status.toTelegramUserPresence()
+        _userPresences.update { current ->
+            if (current[userId] == presence) current else current + (userId to presence)
+        }
+        updateOnlineStatus(
+            userId = userId,
+            isOnline = presence is TelegramUserPresence.Online,
+        )
+    }
+
+    private fun handleUpdateChatAction(update: TdApi.UpdateChatAction) {
+        val chatId = update.chatId
+        val action = update.action
+        if (action is TdApi.ChatActionCancel) {
+            clearActiveChatAction(chatId)
+            return
+        }
+        val mappedAction = action.toTelegramChatActionType() ?: return
+        val senderUserId = (update.senderId as? TdApi.MessageSenderUser)?.userId ?: return
+        val user = userCache[senderUserId]
+        val senderName = if (user != null) {
+            listOf(user.firstName, user.lastName)
+                .filter { it.isNotBlank() }
+                .joinToString(" ")
+                .ifBlank { user.username?.let { "@$it" } ?: "Someone" }
+        } else {
+            "Someone"
+        }
+        val activeAction = TelegramActiveChatAction(
+            chatId = chatId,
+            senderUserId = senderUserId,
+            senderName = senderName,
+            action = mappedAction,
+        )
+        chatActionClearJobs.remove(chatId)?.cancel()
+        _activeChatActions.update { current -> current + (chatId to activeAction) }
+        lateinit var clearJob: Job
+        clearJob = externalScope.launch {
+            delay(CHAT_ACTION_AUTO_CLEAR_MS)
+            _activeChatActions.update { current ->
+                if (current[chatId] == activeAction) current - chatId else current
+            }
+            chatActionClearJobs.remove(chatId, clearJob)
+        }
+        val previousJob = chatActionClearJobs.put(chatId, clearJob)
+        if (previousJob != null && previousJob !== clearJob) {
+            previousJob.cancel()
+        }
+    }
+
+    private fun clearActiveChatAction(chatId: Long) {
+        chatActionClearJobs.remove(chatId)?.cancel()
+        _activeChatActions.update { current ->
+            if (chatId in current) current - chatId else current
+        }
     }
 
     private fun updateOnlineStatus(userId: Long, isOnline: Boolean) {
@@ -2880,5 +2989,9 @@ class TdLibClientImpl(
                 continuation.resumeWithException(t)
             }
         }
+    }
+
+    private companion object {
+        const val CHAT_ACTION_AUTO_CLEAR_MS = 6_000L
     }
 }

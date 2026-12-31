@@ -335,13 +335,16 @@ class SmsScreensTest {
             }
         }
 
-        composeRule.onNodeWithTag("btn_delete_sms_thread").performClick()
+        composeRule.onNodeWithTag("btn_sms_chat_more").performClick()
+        composeRule.onNodeWithTag("menu_sms_chat_overflow").assertIsDisplayed()
+        composeRule.onNodeWithTag("menu_sms_delete_thread").performClick()
         composeRule.onNodeWithText("Delete Conversation?").assertIsDisplayed()
         composeRule.onNodeWithText("Cancel").performClick()
         assertEquals(0, composeRule.onAllNodesWithText("Delete Conversation?").fetchSemanticsNodes().size)
         assertTrue(fakeStore.deletedThreadIds.isEmpty())
 
-        composeRule.onNodeWithTag("btn_delete_sms_thread").performClick()
+        composeRule.onNodeWithTag("btn_sms_chat_more").performClick()
+        composeRule.onNodeWithTag("menu_sms_delete_thread").performClick()
         composeRule.onNodeWithTag("btn_confirm_delete_sms_thread").performClick()
 
         assertEquals(listOf(77L), fakeStore.deletedThreadIds)
@@ -1430,7 +1433,7 @@ class SmsScreensTest {
         composeRule.onNodeWithTag("floating_sms_top_bar").assertIsDisplayed()
         composeRule.onNodeWithTag("btn_sms_thread_back").assertIsDisplayed()
         composeRule.onNodeWithTag("sms_topbar_avatar", useUnmergedTree = true).assertIsDisplayed()
-        composeRule.onNodeWithTag("btn_delete_sms_thread").assertIsDisplayed()
+        composeRule.onNodeWithTag("btn_sms_chat_more").assertIsDisplayed()
         composeRule.onNodeWithText("Alex Neighbor").assertIsDisplayed()
         composeRule.onNodeWithText("+15550100").assertIsDisplayed()
         assertEquals(0, composeRule.onAllNodesWithTag("sms_thread_multiselect_bar").fetchSemanticsNodes().size)
@@ -2092,7 +2095,8 @@ class SmsScreensTest {
         }
 
         composeRule.waitForIdle()
-        composeRule.onNodeWithTag("btn_sms_dial").assertIsDisplayed().performClick()
+        composeRule.onNodeWithTag("btn_sms_chat_more").assertIsDisplayed().performClick()
+        composeRule.onNodeWithTag("menu_sms_dial").assertIsDisplayed().performClick()
         composeRule.waitForIdle()
         val launched = Shadows.shadowOf(activityHost!!).nextStartedActivity
         assertEquals(Intent.ACTION_DIAL, launched?.action)
@@ -2121,7 +2125,8 @@ class SmsScreensTest {
         }
 
         composeRule.waitForIdle()
-        assertEquals(0, composeRule.onAllNodesWithTag("btn_sms_dial").fetchSemanticsNodes().size)
+        composeRule.onNodeWithTag("btn_sms_chat_more").assertIsDisplayed().performClick()
+        assertEquals(0, composeRule.onAllNodesWithTag("menu_sms_dial").fetchSemanticsNodes().size)
     }
 
     @Test
@@ -2297,7 +2302,8 @@ class SmsScreensTest {
         }
         composeRule.waitForIdle()
 
-        composeRule.onNodeWithTag("btn_sms_chat_search").assertIsDisplayed().performClick()
+        composeRule.onNodeWithTag("btn_sms_chat_more").assertIsDisplayed().performClick()
+        composeRule.onNodeWithTag("menu_sms_chat_search").assertIsDisplayed().performClick()
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("in_chat_search_bar").assertIsDisplayed()
 
@@ -2316,7 +2322,8 @@ class SmsScreensTest {
         composeRule.onNodeWithTag("floating_sms_top_bar").assertIsDisplayed()
 
         // Re-open search and test BackHandler
-        composeRule.onNodeWithTag("btn_sms_chat_search").performClick()
+        composeRule.onNodeWithTag("btn_sms_chat_more").performClick()
+        composeRule.onNodeWithTag("menu_sms_chat_search").performClick()
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("in_chat_search_bar").assertIsDisplayed()
         composeRule.runOnUiThread { backDispatcher.onBackPressed() }
@@ -2358,19 +2365,20 @@ class SmsScreensTest {
         }
         composeRule.waitForIdle()
 
-        composeRule.onNodeWithTag("btn_sms_toggle_mute").assertIsDisplayed().performClick()
+        composeRule.onNodeWithTag("btn_sms_chat_more").assertIsDisplayed().performClick()
+        composeRule.onNodeWithTag("menu_sms_toggle_mute").assertIsDisplayed().performClick()
         composeRule.waitForIdle()
         assertTrue(95L in settingsRepository.settings.value.mutedSmsThreadIds)
         composeRule.onNodeWithText("Notifications muted").assertIsDisplayed()
 
-        composeRule.onNodeWithTag("btn_sms_more_options").assertIsDisplayed().performClick()
+        composeRule.onNodeWithTag("btn_sms_chat_more").performClick()
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("menu_sms_block_sender").assertIsDisplayed().performClick()
         composeRule.waitForIdle()
         assertEquals(setOf("+15551234567"), settingsRepository.settings.value.smsBlockedSenders)
         composeRule.onNodeWithText("Sender blocked").assertIsDisplayed()
 
-        composeRule.onNodeWithTag("btn_sms_more_options").performClick()
+        composeRule.onNodeWithTag("btn_sms_chat_more").performClick()
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("menu_sms_allow_sender").assertIsDisplayed().performClick()
         composeRule.waitForIdle()

@@ -1,6 +1,7 @@
 package com.tgspamshield.data.telegram
 
 import com.tgspamshield.domain.messaging.TelegramCallbackAnswer
+import com.tgspamshield.domain.messaging.TelegramChatActionType
 import com.tgspamshield.domain.messaging.TelegramChatKind
 import com.tgspamshield.domain.messaging.TelegramChatSummary
 import com.tgspamshield.domain.messaging.TelegramInlineButtonType
@@ -14,6 +15,7 @@ import com.tgspamshield.domain.messaging.TelegramReplyKeyboard
 import com.tgspamshield.domain.messaging.TelegramStickerFormat
 import com.tgspamshield.domain.messaging.TelegramStickerItem
 import com.tgspamshield.domain.messaging.TelegramStickerPackSummary
+import com.tgspamshield.domain.messaging.TelegramUserPresence
 import com.tgspamshield.domain.messaging.VoiceWaveformCodec
 import com.tgspamshield.domain.messaging.formatInboxMediaLabel
 import com.tgspamshield.domain.messaging.formatNotificationMediaText
@@ -881,3 +883,22 @@ fun TdApi.CallbackQueryAnswer.toTelegramCallbackAnswer(): TelegramCallbackAnswer
         showAlert = showAlert,
         url = url.orEmpty(),
     )
+
+fun TdApi.UserStatus?.toTelegramUserPresence(): TelegramUserPresence = when (this) {
+    is TdApi.UserStatusOnline -> TelegramUserPresence.Online
+    is TdApi.UserStatusOffline -> TelegramUserPresence.Offline(wasOnlineEpochSec = wasOnline)
+    is TdApi.UserStatusRecently -> TelegramUserPresence.Recently
+    is TdApi.UserStatusLastWeek -> TelegramUserPresence.LastWeek
+    is TdApi.UserStatusLastMonth -> TelegramUserPresence.LastMonth
+    is TdApi.UserStatusEmpty, null -> TelegramUserPresence.Unknown
+    else -> TelegramUserPresence.Unknown
+}
+
+fun TdApi.ChatAction?.toTelegramChatActionType(): TelegramChatActionType? = when (this) {
+    is TdApi.ChatActionTyping -> TelegramChatActionType.TYPING
+    is TdApi.ChatActionRecordingVoiceNote -> TelegramChatActionType.RECORDING_VOICE
+    is TdApi.ChatActionUploadingPhoto -> TelegramChatActionType.UPLOADING_PHOTO
+    is TdApi.ChatActionUploadingVideo -> TelegramChatActionType.UPLOADING_VIDEO
+    is TdApi.ChatActionChoosingSticker -> TelegramChatActionType.CHOOSING_STICKER
+    else -> null
+}

@@ -1,5 +1,6 @@
 package com.tgspamshield.data.telegram
 
+import com.tgspamshield.domain.messaging.TelegramActiveChatAction
 import com.tgspamshield.domain.messaging.TelegramCallbackAnswer
 import com.tgspamshield.domain.messaging.TelegramChatMessage
 import com.tgspamshield.domain.messaging.TelegramChatSummary
@@ -9,6 +10,7 @@ import com.tgspamshield.domain.messaging.TelegramReactionUpdate
 import com.tgspamshield.domain.messaging.TelegramScheduledMessage
 import com.tgspamshield.domain.messaging.TelegramStickerItem
 import com.tgspamshield.domain.messaging.TelegramStickerPackSummary
+import com.tgspamshield.domain.messaging.TelegramUserPresence
 import com.tgspamshield.domain.model.IncomingEvent
 import com.tgspamshield.domain.model.TelegramInlineResult
 import com.tgspamshield.domain.model.TelegramMentionSuggestion
@@ -24,6 +26,8 @@ interface TelegramClient {
     val chatReadOutboxUpdates: Flow<Pair<Long, Long>>
     val reactionUpdates: Flow<TelegramReactionUpdate>
     val onlineUserIds: StateFlow<Set<Long>>
+    val userPresences: StateFlow<Map<Long, TelegramUserPresence>>
+    val activeChatActions: StateFlow<Map<Long, TelegramActiveChatAction>>
     val cachedChats: StateFlow<List<TelegramChatSummary>>
 
     suspend fun initialize()
@@ -87,6 +91,7 @@ interface TelegramClient {
     ): List<TelegramMessageReactor> = emptyList()
     suspend fun openChat(chatId: Long) = Unit
     suspend fun closeChat(chatId: Long) = Unit
+    suspend fun sendTypingAction(chatId: Long) = Unit
     suspend fun viewMessages(chatId: Long, messageIds: List<Long>) = Unit
     suspend fun markChatRead(chatId: Long, messageIds: List<Long>)
     suspend fun deleteMessages(chatId: Long, messageIds: List<Long>, revoke: Boolean)
