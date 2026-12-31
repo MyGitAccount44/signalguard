@@ -44,3 +44,42 @@ object SmsAddressNormalizer {
         }
     }
 }
+
+fun normalizeSmsSenderKey(raw: String): String {
+    val trimmed = raw.trim()
+    if (trimmed.isBlank()) return ""
+    if (trimmed.any { it.isLetter() }) {
+        return trimmed.uppercase()
+    }
+    val builder = StringBuilder()
+    var hasLeadingPlus = false
+    for ((index, ch) in trimmed.withIndex()) {
+        if (index == 0 && ch == '+') {
+            hasLeadingPlus = true
+        } else if (ch.isDigit()) {
+            builder.append(ch)
+        }
+    }
+    val digits = builder.toString()
+    if (digits.isEmpty()) return ""
+    return if (hasLeadingPlus) "+$digits" else digits
+}
+
+fun matchesSmsSenderKey(first: String, second: String): Boolean {
+    val keyA = normalizeSmsSenderKey(first)
+    val keyB = normalizeSmsSenderKey(second)
+    if (keyA.isEmpty() || keyB.isEmpty()) return false
+    if (keyA == keyB) return true
+    if (keyA.any { it.isLetter() } || keyB.any { it.isLetter() }) return false
+    val digitsA = keyA.trimStart('+')
+    val digitsB = keyB.trimStart('+')
+    if (digitsA.length < 10 || digitsB.length < 10) return false
+    if (digitsA.takeLast(10) != digitsB.takeLast(10)) return false
+    return !keyA.startsWith('+') || !keyB.startsWith('+')
+}
+
+fun isSmsSenderInList(sender: String, entries: Set<String>): Boolean {
+    if (entries.isEmpty()) return false
+    return entries.any { entry -> matchesSmsSenderKey(sender, entry) }
+}
+

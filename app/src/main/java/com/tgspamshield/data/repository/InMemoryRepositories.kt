@@ -12,6 +12,8 @@ import com.tgspamshield.domain.model.clampMessageTextSizeSp
 import com.tgspamshield.domain.repository.AllowlistRepository
 import com.tgspamshield.domain.repository.BlockedEventRepository
 import com.tgspamshield.domain.repository.SettingsRepository
+import com.tgspamshield.domain.sms.matchesSmsSenderKey
+import com.tgspamshield.domain.sms.normalizeSmsSenderKey
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -97,6 +99,56 @@ class InMemorySettingsRepository(initial: ShieldSettings = ShieldSettings()) : S
                 current.mutedSmsThreadIds - threadId
             }
             current.copy(mutedSmsThreadIds = updatedMuted)
+        }
+    }
+
+    override suspend fun setSmsAllowedSenders(senders: Set<String>) {
+        val normalized = senders.mapNotNull { normalizeSmsSenderKey(it).takeIf(String::isNotEmpty) }.toSet()
+        stateFlow.update { it.copy(smsAllowedSenders = normalized) }
+    }
+
+    override suspend fun addSmsAllowedSender(sender: String) {
+        val key = normalizeSmsSenderKey(sender)
+        if (key.isEmpty()) return
+        stateFlow.update { current ->
+            current.copy(smsAllowedSenders = current.smsAllowedSenders + key)
+        }
+    }
+
+    override suspend fun removeSmsAllowedSender(sender: String) {
+        val trimmed = sender.trim()
+        if (trimmed.isEmpty()) return
+        stateFlow.update { current ->
+            current.copy(
+                smsAllowedSenders = current.smsAllowedSenders.filterNot { entry ->
+                    entry == trimmed || matchesSmsSenderKey(entry, trimmed)
+                }.toSet(),
+            )
+        }
+    }
+
+    override suspend fun setSmsBlockedSenders(senders: Set<String>) {
+        val normalized = senders.mapNotNull { normalizeSmsSenderKey(it).takeIf(String::isNotEmpty) }.toSet()
+        stateFlow.update { it.copy(smsBlockedSenders = normalized) }
+    }
+
+    override suspend fun addSmsBlockedSender(sender: String) {
+        val key = normalizeSmsSenderKey(sender)
+        if (key.isEmpty()) return
+        stateFlow.update { current ->
+            current.copy(smsBlockedSenders = current.smsBlockedSenders + key)
+        }
+    }
+
+    override suspend fun removeSmsBlockedSender(sender: String) {
+        val trimmed = sender.trim()
+        if (trimmed.isEmpty()) return
+        stateFlow.update { current ->
+            current.copy(
+                smsBlockedSenders = current.smsBlockedSenders.filterNot { entry ->
+                    entry == trimmed || matchesSmsSenderKey(entry, trimmed)
+                }.toSet(),
+            )
         }
     }
 

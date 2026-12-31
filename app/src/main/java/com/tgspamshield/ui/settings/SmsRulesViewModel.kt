@@ -3,8 +3,11 @@ package com.tgspamshield.ui.settings
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
+import com.tgspamshield.domain.model.ShieldSettings
+import com.tgspamshield.domain.repository.SettingsRepository
 import com.tgspamshield.domain.sms.IncomingSms
 import com.tgspamshield.domain.sms.SmsAction
+import com.tgspamshield.domain.sms.SmsAddressNormalizer
 import com.tgspamshield.domain.sms.SmsBlockedSender
 import com.tgspamshield.domain.sms.SmsFilterDecision
 import com.tgspamshield.domain.sms.SmsFilterEngine
@@ -12,6 +15,7 @@ import com.tgspamshield.domain.sms.SmsFilterRule
 import com.tgspamshield.domain.sms.SmsMatchType
 import com.tgspamshield.domain.sms.SmsProcessor
 import com.tgspamshield.domain.sms.SmsRuleRepository
+import com.tgspamshield.domain.sms.normalizeSmsSenderKey
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
@@ -24,12 +28,16 @@ import kotlinx.coroutines.launch
 data class SmsRulesUiState(
     val rules: List<SmsFilterRule> = emptyList(),
     val blockedSenders: List<SmsBlockedSender> = emptyList(),
+    val smsAllowedSenders: Set<String> = emptySet(),
+    val smsBlockedSenders: Set<String> = emptySet(),
+    val sampleSender: String = "",
     val sampleMessage: String = "",
     val sampleDecision: SmsFilterDecision? = null,
     val errorMessage: String? = null,
 )
 
 private data class LocalSmsRulesState(
+    val sampleSender: String = "",
     val sampleMessage: String = "",
     val errorMessage: String? = null,
 )
@@ -37,29 +45,38 @@ private data class LocalSmsRulesState(
 class SmsRulesViewModel(
     private val smsRuleRepository: SmsRuleRepository,
     private val smsProcessor: SmsProcessor,
+    private val settingsRepository: SettingsRepository? = null,
     private val filterEngine: SmsFilterEngine = SmsFilterEngine(),
     private val nowEpochMs: () -> Long = { System.currentTimeMillis() },
 ) : ViewModel() {
 
     private val localState = MutableStateFlow(LocalSmsRulesState())
+    private val fallbackSettingsFlow = MutableStateFlow(ShieldSettings())
 
     val uiState: StateFlow<SmsRulesUiState> = combine(
         smsRuleRepository.observeRules(),
         smsRuleRepository.observeBlockedSenders(),
+        settingsRepository?.settings ?: fallbackSettingsFlow,
         localState,
-    ) { rules, blockedSenders, local ->
-        val sampleDecision = if (local.sampleMessage.isNotBlank()) {
+    ) { rules, blockedSenders, settings, local ->
+        val sampleDecision = if (local.sampleMessage.isNotBlank() || local.sampleSender.isNotBlank()) {
+            val testAddress = local.sampleSender.trim().ifEmpty { SAMPLE_PLACEHOLDER_ADDRESS }
+            val normalizedTestAddress = SmsAddressNormalizer.normalize(testAddress)
+            val isRuleBlocked = normalizedTestAddress.isNotEmpty() &&
+                blockedSenders.any { it.normalizedAddress == normalizedTestAddress }
             filterEngine.evaluate(
                 sms = IncomingSms(
-                    address = SAMPLE_PLACEHOLDER_ADDRESS,
+                    address = testAddress,
                     body = local.sampleMessage,
                     timestampEpochMs = 0L,
                 ),
                 rules = rules,
-                isSenderBlocked = false,
+                isSenderBlocked = isRuleBlocked,
                 isSavedContact = false,
                 smsProtectionEnabled = true,
                 skipSavedContacts = false,
+                allowedSenders = settings.smsAllowedSenders,
+                blockedSenders = settings.smsBlockedSenders,
             )
         } else {
             null
@@ -67,6 +84,9 @@ class SmsRulesViewModel(
         SmsRulesUiState(
             rules = rules,
             blockedSenders = blockedSenders,
+            smsAllowedSenders = settings.smsAllowedSenders,
+            smsBlockedSenders = settings.smsBlockedSenders,
+            sampleSender = local.sampleSender,
             sampleMessage = local.sampleMessage,
             sampleDecision = sampleDecision,
             errorMessage = local.errorMessage,
@@ -132,8 +152,54 @@ class SmsRulesViewModel(
         }
     }
 
+    fun onSampleSenderChange(text: String) {
+        localState.update { it.copy(sampleSender = text) }
+    }
+
     fun onSampleMessageChange(text: String) {
         localState.update { it.copy(sampleMessage = text) }
+    }
+
+    fun addAllowedSender(sender: String) {
+        val repo = settingsRepository ?: return
+        val normalized = normalizeSmsSenderKey(sender)
+        if (normalized.isEmpty()) return
+        viewModelScope.launch {
+            runAction("Failed to add allowed SMS sender.") {
+                repo.removeSmsBlockedSender(normalized)
+                repo.addSmsAllowedSender(normalized)
+            }
+        }
+    }
+
+    fun removeAllowedSender(sender: String) {
+        val repo = settingsRepository ?: return
+        viewModelScope.launch {
+            runAction("Failed to remove allowed SMS sender.") {
+                repo.removeSmsAllowedSender(sender)
+            }
+        }
+    }
+
+    fun addBlockedSender(sender: String) {
+        val repo = settingsRepository ?: return
+        val normalized = normalizeSmsSenderKey(sender)
+        if (normalized.isEmpty()) return
+        viewModelScope.launch {
+            runAction("Failed to add blocked SMS sender.") {
+                repo.removeSmsAllowedSender(normalized)
+                repo.addSmsBlockedSender(normalized)
+            }
+        }
+    }
+
+    fun removeBlockedSender(sender: String) {
+        val repo = settingsRepository ?: return
+        viewModelScope.launch {
+            runAction("Failed to remove blocked SMS sender.") {
+                repo.removeSmsBlockedSender(sender)
+            }
+        }
     }
 
     fun unblockSender(displayAddress: String) {
@@ -170,6 +236,7 @@ class SmsRulesViewModel(
         fun factory(
             smsRuleRepository: SmsRuleRepository,
             smsProcessor: SmsProcessor,
+            settingsRepository: SettingsRepository? = null,
         ): ViewModelProvider.Factory = object : ViewModelProvider.Factory {
             @Suppress("UNCHECKED_CAST")
             override fun <T : ViewModel> create(modelClass: Class<T>): T {
@@ -179,8 +246,10 @@ class SmsRulesViewModel(
                 return SmsRulesViewModel(
                     smsRuleRepository = smsRuleRepository,
                     smsProcessor = smsProcessor,
+                    settingsRepository = settingsRepository,
                 ) as T
             }
         }
     }
 }
+

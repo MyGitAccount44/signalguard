@@ -56,6 +56,8 @@ import androidx.compose.material.icons.filled.Call
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.MoreVert
+import androidx.compose.material.icons.filled.Notifications
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.rounded.KeyboardArrowDown
 import androidx.compose.material3.AlertDialog
@@ -131,6 +133,7 @@ import com.tgspamshield.ui.common.FloatingComposerBar
 import com.tgspamshield.ui.common.GalleryPhotoIcon
 import com.tgspamshield.ui.common.InChatSearchBar
 import com.tgspamshield.ui.common.MessageDeliveryStatusIcon
+import com.tgspamshield.ui.common.MutedBellIcon
 import com.tgspamshield.ui.common.SwipeToReplyBox
 import com.tgspamshield.ui.common.ZoomableMediaContainer
 import com.tgspamshield.ui.common.computeBoundedMediaSizeDp
@@ -303,6 +306,10 @@ fun SmsThreadRoute(
         onSearchPrevMatch = viewModel::prevSearchMatch,
         onSearchNextMatch = viewModel::nextSearchMatch,
         onDialNumber = { phone -> launchDialer(context, phone) },
+        onToggleMute = viewModel::toggleMute,
+        onToggleBlockSender = viewModel::toggleBlockSender,
+        onToggleAllowSender = viewModel::toggleAllowSender,
+        onDismissStatusMessage = viewModel::dismissStatusMessage,
         snackbarHostState = snackbarHostState,
     )
 }
@@ -341,9 +348,14 @@ fun SmsThreadContent(
     onSearchPrevMatch: () -> Unit = {},
     onSearchNextMatch: () -> Unit = {},
     onDialNumber: ((String) -> Unit)? = null,
+    onToggleMute: () -> Unit = {},
+    onToggleBlockSender: () -> Unit = {},
+    onToggleAllowSender: () -> Unit = {},
+    onDismissStatusMessage: () -> Unit = {},
     snackbarHostState: SnackbarHostState = remember { SnackbarHostState() },
 ) {
     var showDeleteConfirmDialog by remember { mutableStateOf(false) }
+    var showTopBarOverflowMenu by remember { mutableStateOf(false) }
     var lightboxMedia by remember { mutableStateOf<Pair<String, Boolean>?>(null) }
     val listState = rememberLazyListState()
     val context = LocalContext.current
@@ -369,6 +381,14 @@ fun SmsThreadContent(
         if (highlightedMessageId != null) {
             delay(1500L)
             highlightedMessageId = null
+        }
+    }
+
+    LaunchedEffect(uiState.statusMessage) {
+        val status = uiState.statusMessage
+        if (!status.isNullOrBlank()) {
+            snackbarHostState.showSnackbar(status)
+            onDismissStatusMessage()
         }
     }
 
@@ -719,7 +739,7 @@ fun SmsThreadContent(
                                 barTestTag = "floating_sms_top_bar",
                                 trailingAction = { pillColor, borderColor ->
                                     Row(
-                                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                        horizontalArrangement = Arrangement.spacedBy(2.dp),
                                         verticalAlignment = Alignment.CenterVertically,
                                     ) {
                                         Surface(
@@ -729,13 +749,45 @@ fun SmsThreadContent(
                                             contentColor = MaterialTheme.colorScheme.onSurface,
                                             border = BorderStroke(0.5.dp, borderColor),
                                             modifier = Modifier
-                                                .size(42.dp)
+                                                .size(30.dp)
                                                 .testTag("btn_sms_chat_search"),
                                         ) {
                                             Box(contentAlignment = Alignment.Center) {
                                                 Icon(
                                                     imageVector = Icons.Default.Search,
                                                     contentDescription = "Search in chat",
+                                                    modifier = Modifier.size(18.dp),
+                                                )
+                                            }
+                                        }
+                                        Surface(
+                                            onClick = onToggleMute,
+                                            enabled = uiState.threadId > 0L,
+                                            shape = CircleShape,
+                                            color = pillColor,
+                                            contentColor = if (uiState.isMuted) {
+                                                MaterialTheme.colorScheme.primary
+                                            } else {
+                                                MaterialTheme.colorScheme.onSurface
+                                            },
+                                            border = BorderStroke(0.5.dp, borderColor),
+                                            modifier = Modifier
+                                                .size(30.dp)
+                                                .testTag("btn_sms_toggle_mute"),
+                                        ) {
+                                            Box(contentAlignment = Alignment.Center) {
+                                                Icon(
+                                                    imageVector = if (uiState.isMuted) {
+                                                        MutedBellIcon
+                                                    } else {
+                                                        Icons.Default.Notifications
+                                                    },
+                                                    contentDescription = if (uiState.isMuted) {
+                                                        "Unmute notifications"
+                                                    } else {
+                                                        "Mute notifications"
+                                                    },
+                                                    modifier = Modifier.size(18.dp),
                                                 )
                                             }
                                         }
@@ -747,13 +799,14 @@ fun SmsThreadContent(
                                                 contentColor = MaterialTheme.colorScheme.onSurface,
                                                 border = BorderStroke(0.5.dp, borderColor),
                                                 modifier = Modifier
-                                                    .size(42.dp)
+                                                    .size(30.dp)
                                                     .testTag("btn_sms_dial"),
                                             ) {
                                                 Box(contentAlignment = Alignment.Center) {
                                                     Icon(
                                                         imageVector = Icons.Default.Call,
                                                         contentDescription = "Dial",
+                                                        modifier = Modifier.size(18.dp),
                                                     )
                                                 }
                                             }
@@ -765,14 +818,74 @@ fun SmsThreadContent(
                                             contentColor = MaterialTheme.colorScheme.onSurface,
                                             border = BorderStroke(0.5.dp, borderColor),
                                             modifier = Modifier
-                                                .size(42.dp)
+                                                .size(30.dp)
                                                 .testTag("btn_delete_sms_thread"),
                                         ) {
                                             Box(contentAlignment = Alignment.Center) {
                                                 Icon(
                                                     imageVector = Icons.Default.Delete,
                                                     contentDescription = "Delete thread",
+                                                    modifier = Modifier.size(18.dp),
                                                 )
+                                            }
+                                        }
+                                        if (uiState.address.isNotBlank()) {
+                                            Box {
+                                                Surface(
+                                                    onClick = { showTopBarOverflowMenu = true },
+                                                    shape = CircleShape,
+                                                    color = pillColor,
+                                                    contentColor = MaterialTheme.colorScheme.onSurface,
+                                                    border = BorderStroke(0.5.dp, borderColor),
+                                                    modifier = Modifier
+                                                        .size(30.dp)
+                                                        .testTag("btn_sms_more_options"),
+                                                ) {
+                                                    Box(contentAlignment = Alignment.Center) {
+                                                        Icon(
+                                                            imageVector = Icons.Default.MoreVert,
+                                                            contentDescription = "Sender options",
+                                                            modifier = Modifier.size(18.dp),
+                                                        )
+                                                    }
+                                                }
+                                                DropdownMenu(
+                                                    expanded = showTopBarOverflowMenu,
+                                                    onDismissRequest = { showTopBarOverflowMenu = false },
+                                                ) {
+                                                    DropdownMenuItem(
+                                                        text = {
+                                                            Text(
+                                                                text = if (uiState.isSenderBlocked) {
+                                                                    "Unblock Sender"
+                                                                } else {
+                                                                    "Block Sender"
+                                                                },
+                                                            )
+                                                        },
+                                                        onClick = {
+                                                            showTopBarOverflowMenu = false
+                                                            onToggleBlockSender()
+                                                        },
+                                                        modifier = Modifier.testTag("menu_sms_block_sender"),
+                                                    )
+                                                    DropdownMenuItem(
+                                                        text = {
+                                                            Text(
+                                                                text = if (uiState.isSenderAllowed) {
+                                                                    "Remove Always Allow"
+                                                                } else {
+                                                                    "Always Allow Sender"
+                                                                },
+                                                            )
+                                                        },
+                                                        onClick = {
+                                                            showTopBarOverflowMenu = false
+                                                            onToggleAllowSender()
+                                                        },
+                                                        modifier = Modifier.testTag("menu_sms_allow_sender"),
+                                                    )
+                                                }
                                             }
                                         }
                                     }

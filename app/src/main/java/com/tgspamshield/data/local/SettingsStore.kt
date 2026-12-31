@@ -22,6 +22,8 @@ import com.tgspamshield.domain.model.ThemeMode
 import com.tgspamshield.domain.model.clampMessageCornerRadiusDp
 import com.tgspamshield.domain.model.clampMessageTextSizeSp
 import com.tgspamshield.domain.repository.SettingsRepository
+import com.tgspamshield.domain.sms.matchesSmsSenderKey
+import com.tgspamshield.domain.sms.normalizeSmsSenderKey
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -179,6 +181,66 @@ class SettingsStore(
         }
     }
 
+    override suspend fun setSmsAllowedSenders(senders: Set<String>) {
+        val normalized = senders.mapNotNull { normalizeSmsSenderKey(it).takeIf(String::isNotEmpty) }.toSet()
+        dataStore.edit { prefs ->
+            prefs[KEY_SMS_ALLOWED_SENDERS] = normalized
+            _settings.value = prefs.toShieldSettings()
+        }
+    }
+
+    override suspend fun addSmsAllowedSender(sender: String) {
+        val key = normalizeSmsSenderKey(sender)
+        if (key.isEmpty()) return
+        dataStore.edit { prefs ->
+            val current = prefs[KEY_SMS_ALLOWED_SENDERS] ?: emptySet()
+            prefs[KEY_SMS_ALLOWED_SENDERS] = current + key
+            _settings.value = prefs.toShieldSettings()
+        }
+    }
+
+    override suspend fun removeSmsAllowedSender(sender: String) {
+        val trimmed = sender.trim()
+        if (trimmed.isEmpty()) return
+        dataStore.edit { prefs ->
+            val current = prefs[KEY_SMS_ALLOWED_SENDERS] ?: emptySet()
+            prefs[KEY_SMS_ALLOWED_SENDERS] = current.filterNot { entry ->
+                entry == trimmed || matchesSmsSenderKey(entry, trimmed)
+            }.toSet()
+            _settings.value = prefs.toShieldSettings()
+        }
+    }
+
+    override suspend fun setSmsBlockedSenders(senders: Set<String>) {
+        val normalized = senders.mapNotNull { normalizeSmsSenderKey(it).takeIf(String::isNotEmpty) }.toSet()
+        dataStore.edit { prefs ->
+            prefs[KEY_SMS_BLOCKED_SENDERS] = normalized
+            _settings.value = prefs.toShieldSettings()
+        }
+    }
+
+    override suspend fun addSmsBlockedSender(sender: String) {
+        val key = normalizeSmsSenderKey(sender)
+        if (key.isEmpty()) return
+        dataStore.edit { prefs ->
+            val current = prefs[KEY_SMS_BLOCKED_SENDERS] ?: emptySet()
+            prefs[KEY_SMS_BLOCKED_SENDERS] = current + key
+            _settings.value = prefs.toShieldSettings()
+        }
+    }
+
+    override suspend fun removeSmsBlockedSender(sender: String) {
+        val trimmed = sender.trim()
+        if (trimmed.isEmpty()) return
+        dataStore.edit { prefs ->
+            val current = prefs[KEY_SMS_BLOCKED_SENDERS] ?: emptySet()
+            prefs[KEY_SMS_BLOCKED_SENDERS] = current.filterNot { entry ->
+                entry == trimmed || matchesSmsSenderKey(entry, trimmed)
+            }.toSet()
+            _settings.value = prefs.toShieldSettings()
+        }
+    }
+
     override suspend fun setColorTheme(theme: AppColorTheme) {
         dataStore.edit { prefs ->
             prefs[KEY_COLOR_THEME] = theme.name
@@ -285,6 +347,12 @@ class SettingsStore(
             unifiedInboxEnabled = this[KEY_UNIFIED_INBOX_ENABLED] ?: false,
             defaultReactionEmoji = this[KEY_DEFAULT_REACTION_EMOJI]?.takeIf { it.isNotBlank() } ?: "❤️",
             mutedSmsThreadIds = this[KEY_MUTED_SMS_THREAD_IDS]?.mapNotNull { it.toLongOrNull() }?.toSet() ?: emptySet(),
+            smsAllowedSenders = this[KEY_SMS_ALLOWED_SENDERS]
+                ?.mapNotNull { normalizeSmsSenderKey(it).takeIf(String::isNotEmpty) }
+                ?.toSet() ?: emptySet(),
+            smsBlockedSenders = this[KEY_SMS_BLOCKED_SENDERS]
+                ?.mapNotNull { normalizeSmsSenderKey(it).takeIf(String::isNotEmpty) }
+                ?.toSet() ?: emptySet(),
             colorTheme = AppColorTheme.fromName(this[KEY_COLOR_THEME]),
             themeMode = ThemeMode.fromName(this[KEY_THEME_MODE]),
             messageTextSizeSp = clampMessageTextSizeSp(
@@ -318,6 +386,12 @@ class SettingsStore(
         this[KEY_UNIFIED_INBOX_ENABLED] = settings.unifiedInboxEnabled
         this[KEY_DEFAULT_REACTION_EMOJI] = settings.defaultReactionEmoji.ifBlank { "❤️" }
         this[KEY_MUTED_SMS_THREAD_IDS] = settings.mutedSmsThreadIds.map { it.toString() }.toSet()
+        this[KEY_SMS_ALLOWED_SENDERS] = settings.smsAllowedSenders
+            .mapNotNull { normalizeSmsSenderKey(it).takeIf(String::isNotEmpty) }
+            .toSet()
+        this[KEY_SMS_BLOCKED_SENDERS] = settings.smsBlockedSenders
+            .mapNotNull { normalizeSmsSenderKey(it).takeIf(String::isNotEmpty) }
+            .toSet()
         this[KEY_COLOR_THEME] = settings.colorTheme.name
         this[KEY_THEME_MODE] = settings.themeMode.name
         this[KEY_MESSAGE_TEXT_SIZE_SP] = clampMessageTextSizeSp(settings.messageTextSizeSp)
@@ -349,6 +423,8 @@ class SettingsStore(
         private val KEY_UNIFIED_INBOX_ENABLED = booleanPreferencesKey("unified_inbox_enabled")
         private val KEY_DEFAULT_REACTION_EMOJI = stringPreferencesKey("default_reaction_emoji")
         private val KEY_MUTED_SMS_THREAD_IDS = stringSetPreferencesKey("muted_sms_thread_ids")
+        private val KEY_SMS_ALLOWED_SENDERS = stringSetPreferencesKey("sms_allowed_senders")
+        private val KEY_SMS_BLOCKED_SENDERS = stringSetPreferencesKey("sms_blocked_senders")
         private val KEY_COLOR_THEME = stringPreferencesKey("color_theme")
         private val KEY_THEME_MODE = stringPreferencesKey("theme_mode")
         private val KEY_MESSAGE_TEXT_SIZE_SP = intPreferencesKey("message_text_size_sp")

@@ -126,6 +126,7 @@ data class TelegramChatUiState(
     val searchJumpNonce: Int = 0,
     val pinnedMessage: TelegramPinnedMessage? = null,
     val scheduledMessages: List<TelegramScheduledMessage> = emptyList(),
+    val isMuted: Boolean = false,
 )
 
 class TelegramChatViewModel(
@@ -179,6 +180,7 @@ class TelegramChatViewModel(
                     initialResolvedPeerUserId in telegramClient.onlineUserIds.value ||
                         initialCachedSummary?.isOnline == true
                     ),
+            isMuted = initialCachedSummary?.isMuted == true,
         ),
     )
     val uiState: StateFlow<TelegramChatUiState> = _uiState.asStateFlow()
@@ -290,6 +292,18 @@ class TelegramChatViewModel(
                 settingsRepository.settings.collect { settings ->
                     val emoji = settings.defaultReactionEmoji.ifBlank { "❤️" }
                     _uiState.update { it.copy(defaultReactionEmoji = emoji) }
+                }
+            }
+        }
+        viewModelScope.launch {
+            telegramClient.cachedChats.collect { chats ->
+                val summary = chats.firstOrNull { it.chatId == chatId } ?: return@collect
+                _uiState.update { state ->
+                    if (state.isMuted != summary.isMuted) {
+                        state.copy(isMuted = summary.isMuted)
+                    } else {
+                        state
+                    }
                 }
             }
         }
@@ -886,6 +900,7 @@ class TelegramChatViewModel(
                 memberCount = resolvedMemberCount,
                 isBot = isBot,
                 isPeerOnline = isPeerOnline,
+                isMuted = summary.isMuted,
             )
         }
         val currentState = _uiState.value
@@ -2539,6 +2554,33 @@ class TelegramChatViewModel(
             } catch (e: Exception) {
                 _uiState.update {
                     it.copy(errorMessage = e.message ?: "Failed to send scheduled message.")
+                }
+            }
+        }
+    }
+
+    fun toggleMute() {
+        val current = _uiState.value
+        if (chatId == 0L) return
+        val targetMuted = !current.isMuted
+        viewModelScope.launch {
+            try {
+                telegramClient.setChatMuted(chatId, targetMuted)
+                _uiState.update {
+                    it.copy(
+                        isMuted = targetMuted,
+                        statusMessage = if (targetMuted) {
+                            "Notifications muted"
+                        } else {
+                            "Notifications unmuted"
+                        },
+                    )
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                _uiState.update {
+                    it.copy(errorMessage = e.message ?: "Failed to update notification mute state.")
                 }
             }
         }

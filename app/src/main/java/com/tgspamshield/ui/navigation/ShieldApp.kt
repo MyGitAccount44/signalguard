@@ -390,6 +390,7 @@ private fun MainShell(
         factory = SmsRulesViewModel.factory(
             smsRuleRepository = container.smsRuleRepository,
             smsProcessor = container.smsProcessor,
+            settingsRepository = container.settingsRepository,
         ),
     )
 

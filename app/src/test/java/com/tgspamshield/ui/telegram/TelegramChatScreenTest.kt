@@ -8018,4 +8018,52 @@ class TelegramChatScreenTest {
         assertEquals(listOf(Triple(groupChatId, 20L, false)), groupClient.pinChatMessageCalls)
         assertEquals(listOf(false), groupClient.pinChatMessageOnlyForSelfCalls)
     }
+
+    @Test
+    @Config(qualifiers = "w411dp-h891dp")
+    fun telegramChatTopBarToggleMuteUpdatesClientAndShowsSnackbar() {
+        val chatId = 716L
+        val fakeClient = FakeTelegramClient().apply {
+            chats += TelegramChatSummary(
+                chatId = chatId,
+                title = "Alice",
+                kind = TelegramChatKind.PRIVATE,
+                peerUserId = chatId,
+                isMuted = false,
+            )
+            cachedChatsFlow.value = chats.toList()
+        }
+        val viewModel = TelegramChatViewModel(
+            telegramClient = fakeClient,
+            chatId = chatId,
+            title = "Alice",
+            kind = TelegramChatKind.PRIVATE,
+            peerUserId = chatId,
+        )
+
+        composeRule.setContent {
+            TgSpamShieldTheme {
+                TelegramChatRoute(
+                    viewModel = viewModel,
+                    onBack = {},
+                )
+            }
+        }
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithTag("btn_tg_toggle_mute").assertIsDisplayed().performClick()
+        composeRule.waitForIdle()
+
+        assertTrue(viewModel.uiState.value.isMuted)
+        assertEquals(listOf(chatId to true), fakeClient.chatMutedCalls)
+        composeRule.onNodeWithText("Notifications muted").assertIsDisplayed()
+
+        composeRule.onNodeWithTag("btn_tg_toggle_mute").performClick()
+        composeRule.waitForIdle()
+
+        assertFalse(viewModel.uiState.value.isMuted)
+        assertEquals(listOf(chatId to true, chatId to false), fakeClient.chatMutedCalls)
+        composeRule.onNodeWithText("Notifications unmuted").assertIsDisplayed()
+    }
 }
+
