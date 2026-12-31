@@ -8,6 +8,9 @@ import com.tgspamshield.domain.messaging.TelegramChatSummary
 import com.tgspamshield.domain.messaging.TelegramInlineButtonType
 import com.tgspamshield.domain.messaging.TelegramInlineKeyboardButton
 import com.tgspamshield.domain.messaging.TelegramReplyKeyboard
+import com.tgspamshield.domain.messaging.TelegramStickerFormat
+import com.tgspamshield.domain.messaging.TelegramStickerItem
+import com.tgspamshield.domain.messaging.TelegramStickerPackSummary
 import com.tgspamshield.domain.model.UserProfile
 import com.tgspamshield.domain.model.UserType
 import com.tgspamshield.fakes.FakeTelegramClient
@@ -438,5 +441,147 @@ class TelegramChatViewModelTest {
         )
         advanceUntilIdle()
         assertEquals(1, fakeClient.sentPhotoAlbums.size)
+    }
+
+    @Test
+    fun loadStickerPacksAndLoadStickerSetHydrateStickersAndGuardRedundantReloads() = runTest {
+        val recentItem = TelegramStickerItem(
+            stickerFileId = 7001,
+            thumbnailFileId = 7002,
+            localPath = null,
+            thumbnailLocalPath = null,
+            emoji = "😎",
+            setId = 10L,
+        )
+        val pack1Sticker = TelegramStickerItem(
+            stickerFileId = 7101,
+            thumbnailFileId = 7102,
+            localPath = null,
+            thumbnailLocalPath = null,
+            emoji = "🐸",
+            setId = 10L,
+        )
+        val pack4Sticker = TelegramStickerItem(
+            stickerFileId = 7401,
+            thumbnailFileId = 7402,
+            localPath = null,
+            thumbnailLocalPath = null,
+            emoji = "🔥",
+            setId = 40L,
+        )
+        val fakeClient = FakeTelegramClient().apply {
+            recentStickers.add(recentItem)
+            installedStickerPacks.addAll(
+                listOf(
+                    TelegramStickerPackSummary(10L, "pepefrog", "pepefrog", 8010, null, 7102, null),
+                    TelegramStickerPackSummary(20L, "cats", "cats", 8020, null, null, null),
+                    TelegramStickerPackSummary(30L, "dogs", "dogs", 8030, null, null, null),
+                    TelegramStickerPackSummary(40L, "fire", "fire", 8040, null, null, null),
+                ),
+            )
+            stickerSetsById[10L] = installedStickerPacks[0].copy(stickers = listOf(pack1Sticker))
+            stickerSetsById[20L] = installedStickerPacks[1]
+            stickerSetsById[30L] = installedStickerPacks[2]
+            stickerSetsById[40L] = installedStickerPacks[3].copy(stickers = listOf(pack4Sticker))
+            downloadableFiles[7002] = "/cache/recent_7002.webp"
+            downloadableFiles[7102] = "/cache/pack1_7102.webp"
+            downloadableFiles[7402] = "/cache/pack4_7402.webp"
+        }
+
+        val viewModel = TelegramChatViewModel(
+            telegramClient = fakeClient,
+            chatId = 909L,
+            title = "Eve",
+            kind = TelegramChatKind.PRIVATE,
+            peerUserId = 909L,
+        )
+        advanceUntilIdle()
+
+        viewModel.loadStickerPacks()
+        advanceUntilIdle()
+
+        assertEquals(1, fakeClient.getRecentStickersCalls)
+        assertEquals(1, fakeClient.getInstalledStickerSetsCalls)
+        assertEquals(1, viewModel.uiState.value.recentStickers.size)
+        assertEquals(4, viewModel.uiState.value.installedStickerPacks.size)
+        // First 3 packs are preloaded immediately
+        assertEquals(listOf(10L, 20L, 30L), fakeClient.getStickerSetCalls)
+        assertEquals("/cache/recent_7002.webp", viewModel.uiState.value.downloadedPaths[7002])
+        assertEquals("/cache/pack1_7102.webp", viewModel.uiState.value.downloadedPaths[7102])
+
+        // Second call is guarded while already loaded
+        viewModel.loadStickerPacks()
+        advanceUntilIdle()
+        assertEquals(1, fakeClient.getRecentStickersCalls)
+
+        // Switching to pack 4 lazy-loads it and downloads its thumbnails
+        viewModel.loadStickerSet(40L)
+        advanceUntilIdle()
+        assertEquals(listOf(10L, 20L, 30L, 40L), fakeClient.getStickerSetCalls)
+        assertEquals(listOf(pack4Sticker.copy(thumbnailLocalPath = "/cache/pack4_7402.webp")), viewModel.uiState.value.loadedStickerSets[40L])
+
+        // Already loaded pack is not fetched again
+        viewModel.loadStickerSet(40L)
+        advanceUntilIdle()
+        assertEquals(4, fakeClient.getStickerSetCalls.size)
+    }
+
+    @Test
+    fun sendStickerDispatchesToClientClearsReplyAndScrollsToBottom() = runTest {
+        val fakeClient = FakeTelegramClient().apply {
+            messagesByChat[910L] = mutableListOf(
+                TelegramChatMessage(
+                    id = 55L,
+                    chatId = 910L,
+                    senderName = "Frank",
+                    senderUserId = 910L,
+                    text = "Send me a sticker!",
+                    timestampEpochMs = 1_700_000_000_000L,
+                    isOutgoing = false,
+                ),
+            )
+        }
+        val viewModel = TelegramChatViewModel(
+            telegramClient = fakeClient,
+            chatId = 910L,
+            title = "Frank",
+            kind = TelegramChatKind.PRIVATE,
+            peerUserId = 910L,
+        )
+        advanceUntilIdle()
+
+        viewModel.startReply(viewModel.uiState.value.messages.single())
+        assertEquals(55L, viewModel.uiState.value.replyingTo?.id)
+
+        val sticker = TelegramStickerItem(
+            stickerFileId = 9901,
+            thumbnailFileId = 9900,
+            localPath = null,
+            thumbnailLocalPath = null,
+            emoji = "🎉",
+            width = 512,
+            height = 512,
+            format = TelegramStickerFormat.WEBP,
+            setId = 12L,
+        )
+        viewModel.sendSticker(sticker)
+        advanceUntilIdle()
+
+        assertEquals(
+            listOf(
+                FakeTelegramClient.SentStickerRecord(
+                    chatId = 910L,
+                    stickerFileId = 9901,
+                    width = 512,
+                    height = 512,
+                    emoji = "🎉",
+                    replyToMessageId = 55L,
+                ),
+            ),
+            fakeClient.sentStickers,
+        )
+        assertNull(viewModel.uiState.value.replyingTo)
+        assertFalse(viewModel.uiState.value.isSending)
+        assertEquals(1, viewModel.uiState.value.scrollToBottomNonce)
     }
 }

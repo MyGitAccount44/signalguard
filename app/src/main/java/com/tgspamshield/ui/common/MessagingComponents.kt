@@ -1274,7 +1274,7 @@ internal val GalleryPhotoIcon: ImageVector by lazy {
     }.build()
 }
 
-private val ComposerQuickEmojis = listOf(
+internal val ComposerQuickEmojis = listOf(
     "😀", "😂", "🤣", "❤️", "👍", "🔥", "🎉", "😍",
     "🤔", "😭", "🙌", "🙏", "😎", "🥺", "💯", "✨",
 )
@@ -1377,6 +1377,8 @@ fun FloatingComposerBar(
     onReceiveMediaUri: ((uri: Uri, mimeType: String) -> Unit)? = null,
     hasStagedMedia: Boolean = false,
     isEditing: Boolean = false,
+    isEmojiPickerOpen: Boolean? = null,
+    onToggleEmojiPicker: (() -> Unit)? = null,
 ) {
     val context = LocalContext.current
     val latestDraft by rememberUpdatedState(draft)
@@ -1384,6 +1386,8 @@ fun FloatingComposerBar(
     val latestOnReceiveMediaUri by rememberUpdatedState(onReceiveMediaUri)
     val effectiveSendEnabled = sendEnabled || hasStagedMedia
     var showEmojiStrip by remember { mutableStateOf(false) }
+    val useInternalEmojiStrip = onToggleEmojiPicker == null
+    val emojiButtonActive = isEmojiPickerOpen ?: showEmojiStrip
 
     val pillColor = MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.88f)
     val pillBorder = BorderStroke(
@@ -1396,7 +1400,7 @@ fun FloatingComposerBar(
             .fillMaxWidth()
             .padding(horizontal = 12.dp, vertical = 8.dp),
     ) {
-        if (showEmojiStrip) {
+        if (useInternalEmojiStrip && showEmojiStrip) {
             Surface(
                 shape = RoundedCornerShape(22.dp),
                 color = pillColor,
@@ -1443,7 +1447,13 @@ fun FloatingComposerBar(
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 IconButton(
-                    onClick = { showEmojiStrip = !showEmojiStrip },
+                    onClick = {
+                        if (onToggleEmojiPicker != null) {
+                            onToggleEmojiPicker()
+                        } else {
+                            showEmojiStrip = !showEmojiStrip
+                        }
+                    },
                     modifier = Modifier
                         .size(38.dp)
                         .testTag("btn_composer_emoji"),
@@ -1451,7 +1461,7 @@ fun FloatingComposerBar(
                     Icon(
                         imageVector = SentimentSatisfiedIcon,
                         contentDescription = "Emoji",
-                        tint = if (showEmojiStrip) {
+                        tint = if (emojiButtonActive) {
                             MaterialTheme.colorScheme.primary
                         } else {
                             MaterialTheme.colorScheme.onSurfaceVariant

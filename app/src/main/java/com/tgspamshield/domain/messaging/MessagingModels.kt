@@ -149,6 +149,29 @@ enum class TelegramStickerFormat {
     TGS,
 }
 
+data class TelegramStickerItem(
+    val stickerFileId: Int,
+    val thumbnailFileId: Int?,
+    val localPath: String?,
+    val thumbnailLocalPath: String?,
+    val emoji: String = "",
+    val width: Int = 512,
+    val height: Int = 512,
+    val format: TelegramStickerFormat = TelegramStickerFormat.WEBP,
+    val setId: Long = 0L,
+)
+
+data class TelegramStickerPackSummary(
+    val setId: Long,
+    val title: String,
+    val name: String,
+    val thumbnailFileId: Int?,
+    val thumbnailLocalPath: String?,
+    val coverStickerFileId: Int?,
+    val coverLocalPath: String?,
+    val stickers: List<TelegramStickerItem> = emptyList(),
+)
+
 data class TelegramMediaInfo(
     val kind: TelegramMediaKind,
     val fileId: Int,

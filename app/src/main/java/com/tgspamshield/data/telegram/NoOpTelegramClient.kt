@@ -6,6 +6,8 @@ import com.tgspamshield.domain.messaging.TelegramChatMessage
 import com.tgspamshield.domain.messaging.TelegramChatSummary
 import com.tgspamshield.domain.messaging.TelegramMessageReactor
 import com.tgspamshield.domain.messaging.TelegramReactionUpdate
+import com.tgspamshield.domain.messaging.TelegramStickerItem
+import com.tgspamshield.domain.messaging.TelegramStickerPackSummary
 import com.tgspamshield.domain.model.IncomingEvent
 import com.tgspamshield.domain.model.TelegramInlineResult
 import com.tgspamshield.domain.model.TelegramMentionSuggestion
@@ -201,6 +203,25 @@ class NoOpTelegramClient : TelegramClient {
         messageId: Long,
         dataBase64: String,
     ): Result<TelegramCallbackAnswer> = Result.success(TelegramCallbackAnswer())
+
+    override suspend fun getRecentStickers(): List<TelegramStickerItem> = emptyList()
+
+    override suspend fun getInstalledStickerSets(): List<TelegramStickerPackSummary> = emptyList()
+
+    override suspend fun getStickerSet(setId: Long): TelegramStickerPackSummary? = null
+
+    override suspend fun sendStickerMessage(
+        chatId: Long,
+        stickerFileId: Int,
+        width: Int,
+        height: Int,
+        emoji: String,
+        replyToMessageId: Long?,
+    ): Result<Unit> = if (stickerFileId <= 0) {
+        Result.failure(IllegalArgumentException("Invalid sticker file ID"))
+    } else {
+        Result.success(Unit)
+    }
 
     override suspend fun blockSender(userId: Long) {}
     override suspend fun unblockSender(userId: Long) {}
