@@ -14,6 +14,7 @@ import com.tgspamshield.domain.messaging.TelegramReplyKeyboard
 import com.tgspamshield.domain.messaging.TelegramStickerFormat
 import com.tgspamshield.domain.messaging.TelegramStickerItem
 import com.tgspamshield.domain.messaging.TelegramStickerPackSummary
+import com.tgspamshield.domain.messaging.VoiceWaveformCodec
 import com.tgspamshield.domain.messaging.formatInboxMediaLabel
 import com.tgspamshield.domain.messaging.formatNotificationMediaText
 import com.tgspamshield.domain.messaging.formatReplyMediaSnippet
@@ -416,6 +417,10 @@ fun TdApi.MessageContent?.extractMediaInfo(): TelegramMediaInfo? = when (this) {
                 isDownloading = file.isDownloadingNow(),
                 mimeType = voiceData.mimeType?.takeIf { it.isNotBlank() },
                 durationSec = voiceData.duration.takeIf { it > 0 },
+                waveformBars = voiceData.waveform
+                    ?.takeIf { it.isNotEmpty() }
+                    ?.let { VoiceWaveformCodec.decodeTdLibWaveform(it) }
+                    .orEmpty(),
             )
         }
     }

@@ -114,6 +114,18 @@ class NoOpTelegramClient : TelegramClient {
         replyToMessageId: Long,
     ): Boolean = false
 
+    override suspend fun sendVoiceNoteMessage(
+        chatId: Long,
+        filePath: String,
+        durationSec: Int,
+        waveform: ByteArray,
+        replyToMessageId: Long?,
+    ): Result<Unit> = if (filePath.isBlank()) {
+        Result.failure(IllegalArgumentException("Voice note file path is empty"))
+    } else {
+        Result.success(Unit)
+    }
+
     override suspend fun downloadFile(fileId: Int): String? = null
 
     override suspend fun toggleReaction(

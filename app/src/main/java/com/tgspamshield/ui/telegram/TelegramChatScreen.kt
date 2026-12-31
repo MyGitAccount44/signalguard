@@ -1,19 +1,28 @@
 package com.tgspamshield.ui.telegram
 
+import android.Manifest
 import android.content.ActivityNotFoundException
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.net.Uri
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.core.content.ContextCompat
 import androidx.core.content.FileProvider
 import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
 import androidx.compose.animation.scaleOut
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -55,6 +64,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ExitToApp
+import androidx.compose.material.icons.automirrored.rounded.Send
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Delete
@@ -86,10 +96,12 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -101,6 +113,9 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.draw.rotate
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.PathFillType
@@ -124,6 +139,7 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.tgspamshield.data.audio.VoiceNoteRecorder
 import com.tgspamshield.data.telegram.TelegramClient
 import com.tgspamshield.data.telegram.normalizeTelegramReactionEmoji
 import com.tgspamshield.domain.messaging.TelegramChatKind
@@ -139,6 +155,7 @@ import com.tgspamshield.domain.messaging.TelegramReactionCount
 import com.tgspamshield.domain.messaging.TelegramReplyKeyboard
 import com.tgspamshield.domain.messaging.TelegramStickerFormat
 import com.tgspamshield.domain.messaging.TelegramStickerItem
+import com.tgspamshield.domain.messaging.VoiceWaveformCodec
 import com.tgspamshield.domain.messaging.extractReplyThumbnail
 import com.tgspamshield.domain.messaging.formatGroupMemberCount
 import com.tgspamshield.domain.messaging.formatReplyMediaSnippet
@@ -163,6 +180,8 @@ import com.tgspamshield.ui.common.MessageDeliveryStatusIcon
 import com.tgspamshield.ui.common.SwipeToReplyBox
 import com.tgspamshield.ui.common.TelegramLinkPreviewCard
 import com.tgspamshield.ui.common.VideoLightboxDialog
+import com.tgspamshield.ui.common.VoiceNotePlayerCard
+import com.tgspamshield.ui.common.VoicePlaybackManager
 import com.tgspamshield.ui.common.ZoomableMediaContainer
 import com.tgspamshield.ui.common.computeBoundedMediaSizeDp
 import com.tgspamshield.ui.common.copyUriToShareCacheAsync
@@ -242,6 +261,57 @@ fun TelegramChatRoute(
         contract = ActivityResultContracts.OpenDocument(),
         onResult = handlePickedDocumentUri,
     )
+
+    val voiceRecorder = remember(context) { VoiceNoteRecorder(context) }
+    var isRecordingVoice by remember(uiState.chatId) { mutableStateOf(false) }
+    var voiceRecordingStartedAtMs by remember(uiState.chatId) { mutableLongStateOf(0L) }
+    var voiceRecordingElapsedSec by remember(uiState.chatId) { mutableIntStateOf(0) }
+    var voiceRecordingAmplitudes by remember(uiState.chatId) { mutableStateOf<List<Float>>(emptyList()) }
+
+    fun startVoiceRecording() {
+        if (voiceRecorder.start()) {
+            voiceRecordingStartedAtMs = System.currentTimeMillis()
+            voiceRecordingElapsedSec = 0
+            voiceRecordingAmplitudes = emptyList()
+            isRecordingVoice = true
+        } else {
+            scope.launch {
+                snackbarHostState.showSnackbar("Unable to start voice recording.")
+            }
+        }
+    }
+
+    val audioPermissionLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestPermission(),
+    ) { granted ->
+        if (granted) {
+            startVoiceRecording()
+        } else {
+            scope.launch {
+                snackbarHostState.showSnackbar("Microphone permission is required to record voice notes.")
+            }
+        }
+    }
+
+    LaunchedEffect(isRecordingVoice) {
+        if (isRecordingVoice) {
+            while (isRecordingVoice) {
+                val amp = voiceRecorder.sampleNormalizedAmplitude()
+                voiceRecordingAmplitudes = (voiceRecordingAmplitudes + amp).takeLast(40)
+                voiceRecordingElapsedSec = ((System.currentTimeMillis() - voiceRecordingStartedAtMs) / 1000L)
+                    .toInt()
+                    .coerceAtLeast(0)
+                delay(100L)
+            }
+        }
+    }
+
+    DisposableEffect(voiceRecorder) {
+        onDispose {
+            voiceRecorder.cancel()
+            VoicePlaybackManager.stopAll()
+        }
+    }
 
     LaunchedEffect(viewModel) {
         viewModel.effects.collect { effect ->
@@ -382,6 +452,40 @@ fun TelegramChatRoute(
         onPinMessage = viewModel::pinMessage,
         onUnpinMessage = viewModel::unpinMessage,
         onSendScheduledMessage = viewModel::sendScheduledMessage,
+        isRecordingVoice = isRecordingVoice,
+        voiceRecordingElapsedSec = voiceRecordingElapsedSec,
+        voiceRecordingAmplitudes = voiceRecordingAmplitudes,
+        onStartVoiceRecord = {
+            val granted = ContextCompat.checkSelfPermission(
+                context,
+                Manifest.permission.RECORD_AUDIO,
+            ) == PackageManager.PERMISSION_GRANTED
+            if (granted) {
+                startVoiceRecording()
+            } else {
+                audioPermissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
+            }
+        },
+        onCancelVoiceRecord = {
+            voiceRecorder.cancel()
+            isRecordingVoice = false
+            voiceRecordingElapsedSec = 0
+            voiceRecordingAmplitudes = emptyList()
+        },
+        onSendVoiceRecord = {
+            val recorded = voiceRecorder.stop()
+            isRecordingVoice = false
+            voiceRecordingElapsedSec = 0
+            voiceRecordingAmplitudes = emptyList()
+            if (recorded != null) {
+                val waveform = VoiceWaveformCodec.encodeTdLibWaveform(recorded.amplitudes)
+                viewModel.sendVoiceNote(
+                    filePath = recorded.filePath,
+                    durationSec = recorded.durationSec,
+                    waveform = waveform,
+                )
+            }
+        },
         snackbarHostState = snackbarHostState,
         modifier = modifier,
     )
@@ -447,6 +551,12 @@ fun TelegramChatContent(
     onPinMessage: (Long) -> Unit = {},
     onUnpinMessage: (Long) -> Unit = {},
     onSendScheduledMessage: (Int) -> Unit = {},
+    isRecordingVoice: Boolean = false,
+    voiceRecordingElapsedSec: Int = 0,
+    voiceRecordingAmplitudes: List<Float> = emptyList(),
+    onStartVoiceRecord: () -> Unit = {},
+    onCancelVoiceRecord: () -> Unit = {},
+    onSendVoiceRecord: () -> Unit = {},
     snackbarHostState: SnackbarHostState = remember { SnackbarHostState() },
     modifier: Modifier = Modifier,
 ) {
@@ -488,7 +598,8 @@ fun TelegramChatContent(
     var showEmojiPicker by remember(uiState.chatId) { mutableStateOf(false) }
     var showScheduleDialog by remember(uiState.chatId) { mutableStateOf(false) }
 
-    val hasActiveOverlayOrMode = uiState.showForwardPickerForIds.isNotEmpty() ||
+    val hasActiveOverlayOrMode = isRecordingVoice ||
+        uiState.showForwardPickerForIds.isNotEmpty() ||
         uiState.pendingDeleteMessageIds.isNotEmpty() ||
         showScheduleDialog ||
         activeVideoLightbox != null ||
@@ -504,6 +615,7 @@ fun TelegramChatContent(
 
     BackHandler(enabled = hasActiveOverlayOrMode) {
         when {
+            isRecordingVoice -> onCancelVoiceRecord()
             uiState.showForwardPickerForIds.isNotEmpty() -> onDismissForwardPicker()
             uiState.pendingDeleteMessageIds.isNotEmpty() -> onDismissDeleteDialog()
             showScheduleDialog -> showScheduleDialog = false
@@ -1636,121 +1748,133 @@ fun TelegramChatContent(
                         )
                     }
 
-                    FloatingComposerBar(
-                        draft = uiState.draft,
-                        onDraftChange = onDraftChange,
-                        placeholder = when {
-                            editingMessage != null -> "Edit message"
-                            pendingPhotoPath != null -> "Caption"
-                            else -> activeReplyKeyboard?.placeholder?.takeIf { it.isNotBlank() } ?: "Message"
-                        },
-                        sendEnabled = (uiState.draft.isNotBlank() || pendingPhotoPath != null) && !uiState.isSending,
-                        onSend = onSend,
-                        inputTestTag = "input_tg_message",
-                        sendButtonTestTag = "btn_tg_send",
-                        isEditing = editingMessage != null,
-                        isEmojiPickerOpen = showEmojiPicker,
-                        onToggleEmojiPicker = { showEmojiPicker = !showEmojiPicker },
-                        onLongClickSend = if (editingMessage == null && uiState.draft.isNotBlank() && !uiState.isSending) {
-                            { showScheduleDialog = true }
-                        } else {
-                            null
-                        },
-                        leadingAction = if (editingMessage == null) {
-                            {
-                                var showAttachMenu by remember { mutableStateOf(false) }
-                                Row(verticalAlignment = Alignment.CenterVertically) {
-                                    if (activeReplyKeyboard != null) {
-                                        IconButton(
-                                            onClick = onToggleReplyKeyboard,
-                                            modifier = Modifier
-                                                .size(38.dp)
-                                                .testTag("btn_toggle_reply_keyboard"),
-                                        ) {
-                                            Icon(
-                                                imageVector = ReplyKeyboardGridIcon,
-                                                contentDescription = if (uiState.isReplyKeyboardVisible) {
-                                                    "Hide bot keyboard"
-                                                } else {
-                                                    "Show bot keyboard"
-                                                },
-                                                tint = if (uiState.isReplyKeyboardVisible) {
-                                                    MaterialTheme.colorScheme.primary
-                                                } else {
-                                                    MaterialTheme.colorScheme.onSurfaceVariant
-                                                },
-                                            )
+                    if (isRecordingVoice) {
+                        VoiceRecordingBar(
+                            elapsedSec = voiceRecordingElapsedSec,
+                            amplitudes = voiceRecordingAmplitudes,
+                            onCancel = onCancelVoiceRecord,
+                            onSend = onSendVoiceRecord,
+                        )
+                    } else {
+                        FloatingComposerBar(
+                            draft = uiState.draft,
+                            onDraftChange = onDraftChange,
+                            placeholder = when {
+                                editingMessage != null -> "Edit message"
+                                pendingPhotoPath != null -> "Caption"
+                                else -> activeReplyKeyboard?.placeholder?.takeIf { it.isNotBlank() } ?: "Message"
+                            },
+                            sendEnabled = (uiState.draft.isNotBlank() || pendingPhotoPath != null) && !uiState.isSending,
+                            onSend = onSend,
+                            inputTestTag = "input_tg_message",
+                            sendButtonTestTag = "btn_tg_send",
+                            hasStagedMedia = pendingPhotoPath != null,
+                            isEditing = editingMessage != null,
+                            isEmojiPickerOpen = showEmojiPicker,
+                            onToggleEmojiPicker = { showEmojiPicker = !showEmojiPicker },
+                            onLongClickSend = if (editingMessage == null && uiState.draft.isNotBlank() && !uiState.isSending) {
+                                { showScheduleDialog = true }
+                            } else {
+                                null
+                            },
+                            showMicWhenEmpty = true,
+                            onStartVoiceRecord = onStartVoiceRecord,
+                            leadingAction = if (editingMessage == null) {
+                                {
+                                    var showAttachMenu by remember { mutableStateOf(false) }
+                                    Row(verticalAlignment = Alignment.CenterVertically) {
+                                        if (activeReplyKeyboard != null) {
+                                            IconButton(
+                                                onClick = onToggleReplyKeyboard,
+                                                modifier = Modifier
+                                                    .size(38.dp)
+                                                    .testTag("btn_toggle_reply_keyboard"),
+                                            ) {
+                                                Icon(
+                                                    imageVector = ReplyKeyboardGridIcon,
+                                                    contentDescription = if (uiState.isReplyKeyboardVisible) {
+                                                        "Hide bot keyboard"
+                                                    } else {
+                                                        "Show bot keyboard"
+                                                    },
+                                                    tint = if (uiState.isReplyKeyboardVisible) {
+                                                        MaterialTheme.colorScheme.primary
+                                                    } else {
+                                                        MaterialTheme.colorScheme.onSurfaceVariant
+                                                    },
+                                                )
+                                            }
                                         }
-                                    }
-                                    Box {
-                                        IconButton(
-                                            onClick = { showAttachMenu = true },
-                                            modifier = Modifier
-                                                .size(38.dp)
-                                                .testTag("btn_attach_photo"),
-                                        ) {
-                                            Icon(
-                                                imageVector = AttachFileIcon,
-                                                contentDescription = "Attach media",
-                                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                                                modifier = Modifier.rotate(-45f),
-                                            )
-                                        }
-                                        DropdownMenu(
-                                            expanded = showAttachMenu,
-                                            onDismissRequest = { showAttachMenu = false },
-                                            modifier = Modifier.testTag("attach_menu"),
-                                        ) {
-                                            DropdownMenuItem(
-                                                text = { Text("Take Photo") },
-                                                leadingIcon = {
-                                                    Icon(
-                                                        imageVector = CameraAltIcon,
-                                                        contentDescription = null,
-                                                    )
-                                                },
-                                                onClick = {
-                                                    showAttachMenu = false
-                                                    onTakePhoto()
-                                                },
-                                                modifier = Modifier.testTag("attach_option_camera"),
-                                            )
-                                            DropdownMenuItem(
-                                                text = { Text("Photo / Video") },
-                                                leadingIcon = {
-                                                    Icon(
-                                                        imageVector = PhotoImageIcon,
-                                                        contentDescription = null,
-                                                    )
-                                                },
-                                                onClick = {
-                                                    showAttachMenu = false
-                                                    onPickPhoto()
-                                                },
-                                                modifier = Modifier.testTag("attach_menu_photo"),
-                                            )
-                                            DropdownMenuItem(
-                                                text = { Text("File / Document") },
-                                                leadingIcon = {
-                                                    Icon(
-                                                        imageVector = DocumentDescriptionIcon,
-                                                        contentDescription = null,
-                                                    )
-                                                },
-                                                onClick = {
-                                                    showAttachMenu = false
-                                                    onPickDocument()
-                                                },
-                                                modifier = Modifier.testTag("attach_menu_document"),
-                                            )
+                                        Box {
+                                            IconButton(
+                                                onClick = { showAttachMenu = true },
+                                                modifier = Modifier
+                                                    .size(38.dp)
+                                                    .testTag("btn_attach_photo"),
+                                            ) {
+                                                Icon(
+                                                    imageVector = AttachFileIcon,
+                                                    contentDescription = "Attach media",
+                                                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                    modifier = Modifier.rotate(-45f),
+                                                )
+                                            }
+                                            DropdownMenu(
+                                                expanded = showAttachMenu,
+                                                onDismissRequest = { showAttachMenu = false },
+                                                modifier = Modifier.testTag("attach_menu"),
+                                            ) {
+                                                DropdownMenuItem(
+                                                    text = { Text("Take Photo") },
+                                                    leadingIcon = {
+                                                        Icon(
+                                                            imageVector = CameraAltIcon,
+                                                            contentDescription = null,
+                                                        )
+                                                    },
+                                                    onClick = {
+                                                        showAttachMenu = false
+                                                        onTakePhoto()
+                                                    },
+                                                    modifier = Modifier.testTag("attach_option_camera"),
+                                                )
+                                                DropdownMenuItem(
+                                                    text = { Text("Photo / Video") },
+                                                    leadingIcon = {
+                                                        Icon(
+                                                            imageVector = PhotoImageIcon,
+                                                            contentDescription = null,
+                                                        )
+                                                    },
+                                                    onClick = {
+                                                        showAttachMenu = false
+                                                        onPickPhoto()
+                                                    },
+                                                    modifier = Modifier.testTag("attach_menu_photo"),
+                                                )
+                                                DropdownMenuItem(
+                                                    text = { Text("File / Document") },
+                                                    leadingIcon = {
+                                                        Icon(
+                                                            imageVector = DocumentDescriptionIcon,
+                                                            contentDescription = null,
+                                                        )
+                                                    },
+                                                    onClick = {
+                                                        showAttachMenu = false
+                                                        onPickDocument()
+                                                    },
+                                                    modifier = Modifier.testTag("attach_menu_document"),
+                                                )
+                                            }
                                         }
                                     }
                                 }
-                            }
-                        } else {
-                            null
-                        },
-                    )
+                            } else {
+                                null
+                            },
+                        )
+                    }
                 }
             }
         }
@@ -2711,6 +2835,42 @@ private fun TelegramMessageBubble(
                                 }
                             }
                         }
+
+                        val caption = message.text.trim()
+                        val isBracketedLabel = caption.startsWith("[") && caption.endsWith("]")
+                        if (caption.isNotEmpty() && !isBracketedLabel) {
+                            LinkifiedMessageText(
+                                text = caption,
+                                color = contentColor,
+                                style = messageBodyStyle,
+                                onMentionClick = activeOnMentionClick,
+                                modifier = Modifier.fillMaxWidth(),
+                            )
+                        }
+                    }
+
+                    media != null && (media.kind == TelegramMediaKind.VOICE_NOTE || media.kind == TelegramMediaKind.AUDIO) -> {
+                        val effectiveLocalPath = media.localPath?.takeIf { it.isNotBlank() }
+                            ?: downloadedPaths[media.fileId]?.takeIf { it.isNotBlank() }
+                        val isDownloading = media.isDownloading || media.fileId in downloadingFileIds
+                        VoiceNotePlayerCard(
+                            messageId = message.id,
+                            localPath = effectiveLocalPath,
+                            isDownloading = isDownloading,
+                            durationSec = media.durationSec ?: 0,
+                            waveformBars = media.waveformBars,
+                            title = if (media.kind == TelegramMediaKind.AUDIO) {
+                                media.fileName?.trim()?.takeIf { it.isNotEmpty() }
+                            } else {
+                                null
+                            },
+                            contentColor = contentColor,
+                            onDownloadClick = {
+                                if (media.fileId > 0) {
+                                    onRequestMediaDownload(media.fileId)
+                                }
+                            },
+                        )
 
                         val caption = message.text.trim()
                         val isBracketedLabel = caption.startsWith("[") && caption.endsWith("]")
@@ -4771,4 +4931,130 @@ private fun ScheduleMessageDialog(
             }
         },
     )
+}
+
+@Composable
+private fun VoiceRecordingBar(
+    elapsedSec: Int,
+    amplitudes: List<Float>,
+    onCancel: () -> Unit,
+    onSend: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val infiniteTransition = rememberInfiniteTransition(label = "voiceRecPulse")
+    val dotAlpha by infiniteTransition.animateFloat(
+        initialValue = 1f,
+        targetValue = 0.25f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(durationMillis = 650),
+            repeatMode = RepeatMode.Reverse,
+        ),
+        label = "voiceRecDotAlpha",
+    )
+    val pillColor = MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.92f)
+    val pillBorder = BorderStroke(
+        width = 0.75.dp,
+        color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f),
+    )
+    val primaryColor = MaterialTheme.colorScheme.primary
+
+    Surface(
+        shape = RoundedCornerShape(28.dp),
+        color = pillColor,
+        border = pillBorder,
+        shadowElevation = 4.dp,
+        modifier = modifier
+            .fillMaxWidth()
+            .padding(horizontal = 12.dp, vertical = 8.dp)
+            .testTag("voice_recording_bar"),
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 10.dp, vertical = 6.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(10.dp)
+                    .clip(CircleShape)
+                    .background(Color(0xFFEF4444).copy(alpha = dotAlpha)),
+            )
+
+            Text(
+                text = VoiceWaveformCodec.formatVoiceDuration(elapsedSec),
+                style = MaterialTheme.typography.labelLarge,
+                fontWeight = FontWeight.SemiBold,
+                color = MaterialTheme.colorScheme.onSurface,
+                modifier = Modifier.testTag("text_voice_rec_timer"),
+            )
+
+            val barsToDraw = remember(amplitudes) {
+                val target = 24
+                if (amplitudes.isEmpty()) {
+                    List(target) { 0.15f }
+                } else if (amplitudes.size >= target) {
+                    amplitudes.takeLast(target)
+                } else {
+                    List(target - amplitudes.size) { 0.12f } + amplitudes
+                }
+            }
+
+            Canvas(
+                modifier = Modifier
+                    .weight(1f)
+                    .height(24.dp),
+            ) {
+                val count = barsToDraw.size.coerceAtLeast(1)
+                val slotWidth = size.width / count.toFloat()
+                val barWidth = (slotWidth * 0.55f).coerceIn(2.dp.toPx(), 4.dp.toPx())
+                val corner = CornerRadius(barWidth / 2f, barWidth / 2f)
+                val minHeight = 3.dp.toPx()
+
+                for (i in 0 until count) {
+                    val amp = barsToDraw[i].coerceIn(0.1f, 1f)
+                    val barHeight = (size.height * amp).coerceAtLeast(minHeight)
+                    val left = i * slotWidth + (slotWidth - barWidth) / 2f
+                    val top = (size.height - barHeight) / 2f
+                    drawRoundRect(
+                        color = primaryColor.copy(alpha = 0.85f),
+                        topLeft = Offset(left, top),
+                        size = Size(barWidth, barHeight),
+                        cornerRadius = corner,
+                    )
+                }
+            }
+
+            IconButton(
+                onClick = onCancel,
+                modifier = Modifier
+                    .size(38.dp)
+                    .testTag("btn_voice_cancel"),
+            ) {
+                Icon(
+                    imageVector = Icons.Default.Delete,
+                    contentDescription = "Cancel voice recording",
+                    tint = MaterialTheme.colorScheme.error,
+                )
+            }
+
+            Box(
+                contentAlignment = Alignment.Center,
+                modifier = Modifier
+                    .size(40.dp)
+                    .clip(CircleShape)
+                    .background(primaryColor)
+                    .clickable(onClick = onSend)
+                    .testTag("btn_voice_send"),
+            ) {
+                Icon(
+                    imageVector = Icons.AutoMirrored.Rounded.Send,
+                    contentDescription = "Send voice message",
+                    tint = MaterialTheme.colorScheme.onPrimary,
+                    modifier = Modifier.size(20.dp),
+                )
+            }
+        }
+    }
 }

@@ -6279,4 +6279,47 @@ class TdLibClientImplTest {
         val content = sentQuery.inputMessageContent as TdApi.InputMessageText
         assertEquals("Scheduled hello", content.text.text)
     }
+
+    @Test
+    fun sendVoiceNoteMessageSendsInputMessageVoiceNoteWithWaveformAndReplyTo() = runTest {
+        val fakeRaw = FakeTdRawClient()
+        val client = createClient(fakeRaw = fakeRaw)
+        bringClientToReady(client = client, fakeRaw = fakeRaw)
+
+        fakeRaw.registerHandler<TdApi.SendMessage> { query ->
+            tdMessage(
+                id = 800L,
+                chatId = query.chatId,
+                senderUserId = 1001L,
+                isOutgoing = true,
+            )
+        }
+
+        val blankResult = client.sendVoiceNoteMessage(
+            chatId = 555L,
+            filePath = "   ",
+            durationSec = 5,
+        )
+        assertTrue(blankResult.isFailure)
+
+        val waveformBytes = byteArrayOf(0x1F, 0x2A, 0x05)
+        val result = client.sendVoiceNoteMessage(
+            chatId = 555L,
+            filePath = "/cache/voice/voice_1.ogg",
+            durationSec = 7,
+            waveform = waveformBytes,
+            replyToMessageId = 42L,
+        )
+        assertTrue(result.isSuccess)
+
+        val sentQuery = fakeRaw.queriesOfType<TdApi.SendMessage>().single()
+        assertEquals(555L, sentQuery.chatId)
+        val reply = sentQuery.replyTo as TdApi.InputMessageReplyToMessage
+        assertEquals(42L, reply.messageId)
+        val content = sentQuery.inputMessageContent as TdApi.InputMessageVoiceNote
+        val localFile = content.voiceNote as TdApi.InputFileLocal
+        assertEquals("/cache/voice/voice_1.ogg", localFile.path)
+        assertEquals(7, content.duration)
+        assertTrue(content.waveform.contentEquals(waveformBytes))
+    }
 }

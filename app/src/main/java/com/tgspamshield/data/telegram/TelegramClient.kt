@@ -67,6 +67,13 @@ interface TelegramClient {
         caption: String = "",
         replyToMessageId: Long = 0L,
     ): Boolean
+    suspend fun sendVoiceNoteMessage(
+        chatId: Long,
+        filePath: String,
+        durationSec: Int,
+        waveform: ByteArray = ByteArray(0),
+        replyToMessageId: Long? = null,
+    ): Result<Unit> = Result.failure(UnsupportedOperationException("Voice notes are not supported"))
     suspend fun downloadFile(fileId: Int): String?
     suspend fun toggleReaction(chatId: Long, messageId: Long, emoji: String, currentlyChosen: Boolean)
     suspend fun getAvailableReactions(chatId: Long, messageId: Long): List<String> =

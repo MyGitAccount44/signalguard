@@ -188,6 +188,7 @@ data class TelegramMediaInfo(
     val fileName: String? = null,
     val fileSizeBytes: Long? = null,
     val durationSec: Int? = null,
+    val waveformBars: List<Float> = emptyList(),
     val width: Int? = null,
     val height: Int? = null,
     val thumbnailFileId: Int? = null,

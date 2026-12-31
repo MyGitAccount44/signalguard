@@ -18,6 +18,7 @@ import com.tgspamshield.domain.messaging.TelegramReplyPreview
 import com.tgspamshield.domain.messaging.TelegramStickerFormat
 import com.tgspamshield.domain.messaging.TelegramStickerItem
 import com.tgspamshield.domain.messaging.TelegramStickerPackSummary
+import com.tgspamshield.domain.messaging.VoiceWaveformCodec
 import com.tgspamshield.domain.messaging.formatReplyMediaSnippet
 import com.tgspamshield.domain.messaging.toReplyPreview
 import com.tgspamshield.domain.model.IncomingEvent
@@ -91,6 +92,33 @@ class FakeTelegramClient(
         val replyToMessageId: Long,
     )
 
+    data class SentVoiceNoteRecord(
+        val chatId: Long,
+        val filePath: String,
+        val durationSec: Int,
+        val waveform: ByteArray,
+        val replyToMessageId: Long?,
+    ) {
+        override fun equals(other: Any?): Boolean {
+            if (this === other) return true
+            if (other !is SentVoiceNoteRecord) return false
+            return chatId == other.chatId &&
+                filePath == other.filePath &&
+                durationSec == other.durationSec &&
+                waveform.contentEquals(other.waveform) &&
+                replyToMessageId == other.replyToMessageId
+        }
+
+        override fun hashCode(): Int {
+            var result = chatId.hashCode()
+            result = 31 * result + filePath.hashCode()
+            result = 31 * result + durationSec
+            result = 31 * result + waveform.contentHashCode()
+            result = 31 * result + (replyToMessageId?.hashCode() ?: 0)
+            return result
+        }
+    }
+
     data class ToggledReactionRecord(
         val chatId: Long,
         val messageId: Long,
@@ -126,6 +154,8 @@ class FakeTelegramClient(
     var failNextSendPhotoAlbum: Throwable? = null
     val sentDocuments: MutableList<SentDocumentRecord> = mutableListOf()
     var sendDocumentSuccess: Boolean = true
+    val sentVoiceNotes: MutableList<SentVoiceNoteRecord> = mutableListOf()
+    var failNextSendVoiceNote: Throwable? = null
     val downloadedFileIds: MutableList<Int> = mutableListOf()
     val downloadableFiles: MutableMap<Int, String> = mutableMapOf()
     val toggledReactions: MutableList<ToggledReactionRecord> = mutableListOf()
@@ -638,6 +668,67 @@ class FakeTelegramClient(
         chatMessages.add(message)
         chatUpdatesFlow.tryEmit(chatId)
         return true
+    }
+
+    override suspend fun sendVoiceNoteMessage(
+        chatId: Long,
+        filePath: String,
+        durationSec: Int,
+        waveform: ByteArray,
+        replyToMessageId: Long?,
+    ): Result<Unit> {
+        record("sendVoiceNoteMessage", chatId)
+        failNextSendVoiceNote?.let { error ->
+            failNextSendVoiceNote = null
+            return Result.failure(error)
+        }
+        val cleanPath = filePath.trim()
+        if (cleanPath.isEmpty()) {
+            return Result.failure(IllegalArgumentException("Voice note file path is empty"))
+        }
+        sentVoiceNotes.add(
+            SentVoiceNoteRecord(
+                chatId = chatId,
+                filePath = cleanPath,
+                durationSec = durationSec,
+                waveform = waveform.copyOf(),
+                replyToMessageId = replyToMessageId,
+            ),
+        )
+        val chatMessages = messagesByChat.getOrPut(chatId) { mutableListOf() }
+        val nextId = (chatMessages.maxOfOrNull { it.id } ?: 0L) + 1L
+        val nextTimestamp = maxOf(
+            System.currentTimeMillis(),
+            (chatMessages.maxOfOrNull { it.timestampEpochMs } ?: 0L) + 1L,
+        )
+        val effectiveReplyId = replyToMessageId?.takeIf { it > 0L }
+        val replyPreview = effectiveReplyId?.let { targetId ->
+            chatMessages.find { it.id == targetId }?.toReplyPreview()
+        }
+        val message = TelegramChatMessage(
+            id = nextId,
+            chatId = chatId,
+            senderName = formatCurrentUserName(),
+            senderUserId = currentUser.id,
+            text = "[Voice note]",
+            timestampEpochMs = nextTimestamp,
+            isOutgoing = true,
+            isMediaPlaceholder = true,
+            canBeEdited = false,
+            canBeDeletedForAll = true,
+            media = TelegramMediaInfo(
+                kind = TelegramMediaKind.VOICE_NOTE,
+                fileId = nextId.toInt(),
+                localPath = cleanPath,
+                durationSec = durationSec.coerceAtLeast(1),
+                waveformBars = VoiceWaveformCodec.decodeTdLibWaveform(waveform),
+            ),
+            replyToMessageId = effectiveReplyId,
+            replyPreview = replyPreview,
+        )
+        chatMessages.add(message)
+        chatUpdatesFlow.tryEmit(chatId)
+        return Result.success(Unit)
     }
 
     override suspend fun downloadFile(fileId: Int): String? {

@@ -826,6 +826,46 @@ class TdLibClientImpl(
         }
     }
 
+    override suspend fun sendVoiceNoteMessage(
+        chatId: Long,
+        filePath: String,
+        durationSec: Int,
+        waveform: ByteArray,
+        replyToMessageId: Long?,
+    ): Result<Unit> {
+        val cleanPath = filePath.trim()
+        if (cleanPath.isEmpty()) {
+            return Result.failure(IllegalArgumentException("Voice note file path is empty"))
+        }
+        val replyTo = replyToMessageId?.takeIf { it > 0L }?.let {
+            TdApi.InputMessageReplyToMessage(it, null, 0)
+        }
+        return try {
+            sendQuery<TdApi.Message>(
+                TdApi.SendMessage(
+                    /* chatId = */ chatId,
+                    /* topicId = */ null,
+                    /* replyTo = */ replyTo,
+                    /* options = */ null,
+                    /* replyMarkup = */ null,
+                    /* inputMessageContent = */ TdApi.InputMessageVoiceNote(
+                        /* voiceNote = */ TdApi.InputFileLocal(cleanPath),
+                        /* duration = */ durationSec.coerceAtLeast(1),
+                        /* waveform = */ waveform,
+                        /* caption = */ null,
+                        /* selfDestructType = */ null,
+                    ),
+                ),
+            )
+            _chatUpdates.tryEmit(chatId)
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (t: Throwable) {
+            Result.failure(t)
+        }
+    }
+
     override suspend fun downloadFile(fileId: Int): String? {
         if (fileId <= 0) return null
         val result = try {
