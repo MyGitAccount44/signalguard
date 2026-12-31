@@ -32,6 +32,7 @@ import androidx.compose.ui.test.click
 import androidx.compose.ui.test.doubleClick
 import androidx.compose.ui.test.hasAnyAncestor
 import androidx.compose.ui.test.hasTestTag
+import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.longClick
 import androidx.compose.ui.test.onAllNodesWithContentDescription
@@ -59,6 +60,7 @@ import com.tgspamshield.domain.messaging.TelegramLinkPreview
 import com.tgspamshield.domain.messaging.TelegramMediaInfo
 import com.tgspamshield.domain.messaging.TelegramMediaKind
 import com.tgspamshield.domain.messaging.TelegramMessageReactor
+import com.tgspamshield.domain.messaging.TelegramPinnedMessage
 import com.tgspamshield.domain.messaging.TelegramReactionCount
 import com.tgspamshield.domain.messaging.TelegramReactionSender
 import com.tgspamshield.domain.messaging.TelegramReactionUpdate
@@ -7484,5 +7486,207 @@ class TelegramChatScreenTest {
         }
         composeRule.waitForIdle()
         assertNull(viewModel.uiState.value.replyingTo)
+    }
+
+    @Test
+    fun inChatSearchOpensSearchesNavigatesAndClosesWithBackHandler() {
+        val chatId = 953L
+        val fakeClient = FakeTelegramClient().apply {
+            messagesByChat[chatId] = mutableListOf(
+                TelegramChatMessage(
+                    id = 1L,
+                    chatId = chatId,
+                    senderName = "Alice",
+                    text = "Hello old message",
+                    timestampEpochMs = 1_735_000_001_000L,
+                    isOutgoing = false,
+                ),
+                TelegramChatMessage(
+                    id = 2L,
+                    chatId = chatId,
+                    senderName = "Me",
+                    text = "Middle unrelated text",
+                    timestampEpochMs = 1_735_000_002_000L,
+                    isOutgoing = true,
+                ),
+                TelegramChatMessage(
+                    id = 3L,
+                    chatId = chatId,
+                    senderName = "Alice",
+                    text = "Hello newest message",
+                    timestampEpochMs = 1_735_000_003_000L,
+                    isOutgoing = false,
+                ),
+            )
+        }
+        val viewModel = TelegramChatViewModel(
+            telegramClient = fakeClient,
+            chatId = chatId,
+            title = "Alice",
+            kind = TelegramChatKind.PRIVATE,
+            peerUserId = 953L,
+        )
+        var backCalls = 0
+        lateinit var backDispatcher: OnBackPressedDispatcher
+
+        composeRule.setContent {
+            backDispatcher = LocalOnBackPressedDispatcherOwner.current!!.onBackPressedDispatcher
+            TgSpamShieldTheme {
+                TelegramChatRoute(
+                    viewModel = viewModel,
+                    onBack = { backCalls++ },
+                )
+            }
+        }
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithTag("btn_tg_chat_search").assertIsDisplayed().performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("in_chat_search_bar").assertIsDisplayed()
+
+        composeRule.onNodeWithTag("input_in_chat_search").performTextInput("hello")
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("text_search_match_count").assertIsDisplayed()
+        composeRule.onNodeWithText("1 / 2").assertIsDisplayed()
+
+        composeRule.onNodeWithTag("btn_search_next").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText("2 / 2").assertIsDisplayed()
+
+        composeRule.onNodeWithTag("btn_search_next").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText("1 / 2").assertIsDisplayed()
+
+        composeRule.onNodeWithTag("btn_search_close").performClick()
+        composeRule.waitForIdle()
+        assertEquals(0, composeRule.onAllNodesWithTag("in_chat_search_bar").fetchSemanticsNodes().size)
+        composeRule.onNodeWithTag("floating_chat_top_bar").assertIsDisplayed()
+
+        // Re-open search and verify BackHandler closes search without exiting chat
+        composeRule.onNodeWithTag("btn_tg_chat_search").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("in_chat_search_bar").assertIsDisplayed()
+
+        composeRule.runOnUiThread { backDispatcher.onBackPressed() }
+        composeRule.waitForIdle()
+        assertEquals(0, composeRule.onAllNodesWithTag("in_chat_search_bar").fetchSemanticsNodes().size)
+        assertEquals(0, backCalls)
+    }
+
+    @Test
+    fun pinnedMessageBannerVisibleJumpsUnpinsAndActionMenuPinsMessage() {
+        val chatId = 954L
+        val messages = (1L..25L).map { id ->
+            TelegramChatMessage(
+                id = id,
+                chatId = chatId,
+                senderName = if (id % 2L == 0L) "Me" else "Alice",
+                text = "Message #$id",
+                timestampEpochMs = 1_735_000_000_000L + id * 1000L,
+                isOutgoing = id % 2L == 0L,
+                isPinned = id == 1L,
+            )
+        }.toMutableList()
+        val fakeClient = FakeTelegramClient().apply {
+            messagesByChat[chatId] = messages
+            pinnedMessageByChat[chatId] = TelegramPinnedMessage(
+                messageId = 1L,
+                senderName = "Alice",
+                snippet = "Message #1",
+            )
+        }
+        val viewModel = TelegramChatViewModel(
+            telegramClient = fakeClient,
+            chatId = chatId,
+            title = "Alice",
+            kind = TelegramChatKind.PRIVATE,
+            peerUserId = 954L,
+        )
+
+        composeRule.setContent {
+            TgSpamShieldTheme {
+                TelegramChatRoute(
+                    viewModel = viewModel,
+                    onBack = {},
+                )
+            }
+        }
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithTag("pinned_message_banner").assertIsDisplayed()
+        composeRule.onNodeWithText("Pinned Message").assertIsDisplayed()
+        composeRule.onNodeWithText("Message #1").assertIsDisplayed()
+
+        // Tap banner -> jumps to older message 1
+        composeRule.onNodeWithTag("pinned_message_banner").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("tg_message_1").assertIsDisplayed()
+
+        // Tap X to unpin
+        composeRule.onNodeWithTag("btn_unpin_message").performClick()
+        composeRule.waitForIdle()
+        assertEquals(0, composeRule.onAllNodesWithTag("pinned_message_banner").fetchSemanticsNodes().size)
+        assertEquals(listOf(chatId to 1L), fakeClient.unpinChatMessageCalls)
+
+        // Scroll back to bottom (newest message 25) and pin via action menu
+        composeRule.onNodeWithTag("btn_scroll_to_bottom").performClick()
+        composeRule.mainClock.advanceTimeBy(600L)
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("tg_bubble_25").performClick()
+        composeRule.mainClock.advanceTimeBy(400L)
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("message_action_dialog").assertIsDisplayed()
+        composeRule.onNodeWithTag("action_pin_message").assertIsDisplayed().performClick()
+        composeRule.waitForIdle()
+
+        assertEquals(listOf(Triple(chatId, 25L, false)), fakeClient.pinChatMessageCalls)
+        composeRule.onNodeWithTag("pinned_message_banner").assertIsDisplayed()
+        composeRule.onNode(
+            hasText("Message #25") and hasAnyAncestor(hasTestTag("pinned_message_banner")),
+            useUnmergedTree = true,
+        ).assertIsDisplayed()
+    }
+
+    @Test
+    fun longPressSendOpensScheduleMessageDialogSelectsPresetAndConfirms() {
+        val chatId = 955L
+        val fakeClient = FakeTelegramClient()
+        val viewModel = TelegramChatViewModel(
+            telegramClient = fakeClient,
+            chatId = chatId,
+            title = "Alice",
+            kind = TelegramChatKind.PRIVATE,
+            peerUserId = 955L,
+        )
+
+        composeRule.setContent {
+            TgSpamShieldTheme {
+                TelegramChatRoute(
+                    viewModel = viewModel,
+                    onBack = {},
+                )
+            }
+        }
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithTag("input_tg_message").performTextInput("Scheduled check-in")
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithTag("btn_tg_send").performTouchInput { longClick() }
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithTag("schedule_message_dialog").assertIsDisplayed()
+        composeRule.onNodeWithTag("schedule_preset_30m").assertIsDisplayed()
+        composeRule.onNodeWithTag("schedule_preset_tomorrow").assertIsDisplayed()
+        composeRule.onNodeWithTag("schedule_preset_1h").assertIsDisplayed().performClick()
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithTag("btn_confirm_schedule").assertIsDisplayed().performClick()
+        composeRule.waitForIdle()
+
+        assertEquals(0, composeRule.onAllNodesWithTag("schedule_message_dialog").fetchSemanticsNodes().size)
+        assertEquals("", viewModel.uiState.value.draft)
+        assertEquals(1, fakeClient.scheduledTextMessages.size)
+        assertEquals("Scheduled check-in", fakeClient.scheduledTextMessages.single().text)
     }
 }

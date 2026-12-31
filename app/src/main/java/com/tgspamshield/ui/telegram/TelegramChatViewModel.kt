@@ -6,6 +6,7 @@ import androidx.lifecycle.viewModelScope
 import com.tgspamshield.SharedMediaItem
 import com.tgspamshield.data.telegram.TelegramClient
 import com.tgspamshield.data.telegram.normalizeTelegramReactionEmoji
+import com.tgspamshield.domain.messaging.ChatSearchMatcher
 import com.tgspamshield.domain.messaging.TelegramChatKind
 import com.tgspamshield.domain.messaging.TelegramChatMessage
 import com.tgspamshield.domain.messaging.TelegramChatSummary
@@ -14,6 +15,7 @@ import com.tgspamshield.domain.messaging.TelegramInlineKeyboardButton
 import com.tgspamshield.domain.messaging.TelegramMediaInfo
 import com.tgspamshield.domain.messaging.TelegramMediaKind
 import com.tgspamshield.domain.messaging.TelegramMessageReactor
+import com.tgspamshield.domain.messaging.TelegramPinnedMessage
 import com.tgspamshield.domain.messaging.TelegramReactionCount
 import com.tgspamshield.domain.messaging.TelegramReplyKeyboard
 import com.tgspamshield.domain.messaging.TelegramReplyPreview
@@ -51,6 +53,10 @@ import kotlinx.coroutines.flow.conflate
 import kotlinx.coroutines.flow.filter
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import java.time.Instant
+import java.time.ZoneId
+import java.time.format.DateTimeFormatter
+import java.util.Locale
 
 sealed interface TelegramChatEffect {
     data class OpenUrl(val url: String) : TelegramChatEffect
@@ -112,6 +118,12 @@ data class TelegramChatUiState(
     val installedStickerPacks: List<TelegramStickerPackSummary> = emptyList(),
     val loadedStickerSets: Map<Long, List<TelegramStickerItem>> = emptyMap(),
     val isLoadingStickers: Boolean = false,
+    val isSearchOpen: Boolean = false,
+    val searchQuery: String = "",
+    val searchMatchIds: List<Long> = emptyList(),
+    val activeSearchMatchIndex: Int = -1,
+    val searchJumpNonce: Int = 0,
+    val pinnedMessage: TelegramPinnedMessage? = null,
 )
 
 class TelegramChatViewModel(
@@ -347,6 +359,13 @@ class TelegramChatViewModel(
                 } catch (_: Exception) {
                     _uiState.value.lastReadOutboxMessageId
                 }
+                val pinned = try {
+                    telegramClient.getPinnedMessage(chatId)
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (_: Exception) {
+                    _uiState.value.pinnedMessage
+                }
                 var mergedForMedia: List<TelegramChatMessage> = emptyList()
                 _uiState.update { state ->
                     val downloaded = state.downloadedPaths
@@ -389,10 +408,19 @@ class TelegramChatViewModel(
                         else -> state.isReplyKeyboardVisible
                     }
                     lastReplyKeyboardMessageId = derivedReplyKeyboardMsgId
+                    val (recomputedMatches, recomputedIndex) = recomputeSearchMatches(
+                        messages = merged,
+                        isSearchOpen = state.isSearchOpen,
+                        query = state.searchQuery,
+                        previousMatchId = state.searchMatchIds.getOrNull(state.activeSearchMatchIndex),
+                    )
                     state.copy(
                         messages = merged,
                         actionMenuMessage = updatedActionMenu,
                         lastReadOutboxMessageId = readOutboxId,
+                        pinnedMessage = pinned,
+                        searchMatchIds = recomputedMatches,
+                        activeSearchMatchIndex = recomputedIndex,
                         activeReplyKeyboard = derivedReplyKeyboard,
                         isReplyKeyboardVisible = nextReplyKeyboardVisible,
                         isLoading = false,
@@ -478,8 +506,16 @@ class TelegramChatViewModel(
                     }
                     newlyAddedMessages = (dedupedOlder + newlyResolvedReplies).distinctBy { it.id }
                     val newlyAddedCount = merged.size - existingIds.size
+                    val (recomputedMatches, recomputedIndex) = recomputeSearchMatches(
+                        messages = merged,
+                        isSearchOpen = state.isSearchOpen,
+                        query = state.searchQuery,
+                        previousMatchId = state.searchMatchIds.getOrNull(state.activeSearchMatchIndex),
+                    )
                     state.copy(
                         messages = merged,
+                        searchMatchIds = recomputedMatches,
+                        activeSearchMatchIndex = recomputedIndex,
                         isLoadingOlder = false,
                         hasMoreOlderMessages = newlyAddedCount > 0,
                     )
@@ -2159,6 +2195,197 @@ class TelegramChatViewModel(
         }
     }
 
+    fun openSearch() {
+        _uiState.update { state ->
+            val (matches, index) = recomputeSearchMatches(
+                messages = state.messages,
+                isSearchOpen = true,
+                query = state.searchQuery,
+                previousMatchId = null,
+            )
+            state.copy(
+                isSearchOpen = true,
+                searchMatchIds = matches,
+                activeSearchMatchIndex = index,
+                searchJumpNonce = if (matches.isNotEmpty()) state.searchJumpNonce + 1 else state.searchJumpNonce,
+            )
+        }
+    }
+
+    fun closeSearch() {
+        _uiState.update {
+            it.copy(
+                isSearchOpen = false,
+                searchQuery = "",
+                searchMatchIds = emptyList(),
+                activeSearchMatchIndex = -1,
+            )
+        }
+    }
+
+    fun onSearchQueryChange(query: String) {
+        _uiState.update { state ->
+            val (matches, index) = recomputeSearchMatches(
+                messages = state.messages,
+                isSearchOpen = true,
+                query = query,
+                previousMatchId = null,
+            )
+            state.copy(
+                isSearchOpen = true,
+                searchQuery = query,
+                searchMatchIds = matches,
+                activeSearchMatchIndex = index,
+                searchJumpNonce = if (matches.isNotEmpty()) state.searchJumpNonce + 1 else state.searchJumpNonce,
+            )
+        }
+    }
+
+    fun nextSearchMatch() {
+        _uiState.update { state ->
+            val count = state.searchMatchIds.size
+            if (count == 0) return@update state
+            val nextIndex = if (state.activeSearchMatchIndex < 0) 0 else (state.activeSearchMatchIndex + 1) % count
+            state.copy(
+                activeSearchMatchIndex = nextIndex,
+                searchJumpNonce = state.searchJumpNonce + 1,
+            )
+        }
+    }
+
+    fun prevSearchMatch() {
+        _uiState.update { state ->
+            val count = state.searchMatchIds.size
+            if (count == 0) return@update state
+            val prevIndex = if (state.activeSearchMatchIndex <= 0) {
+                count - 1
+            } else {
+                (state.activeSearchMatchIndex - 1 + count) % count
+            }
+            state.copy(
+                activeSearchMatchIndex = prevIndex,
+                searchJumpNonce = state.searchJumpNonce + 1,
+            )
+        }
+    }
+
+    fun pinMessage(messageId: Long) {
+        if (messageId <= 0L) return
+        _uiState.update { it.copy(actionMenuMessage = null) }
+        viewModelScope.launch {
+            try {
+                telegramClient.pinChatMessage(chatId, messageId, disableNotification = false)
+                    .onSuccess {
+                        _uiState.update { it.copy(statusMessage = "Message pinned") }
+                        refresh()
+                    }
+                    .onFailure { error ->
+                        _uiState.update {
+                            it.copy(errorMessage = error.message ?: "Failed to pin message.")
+                        }
+                    }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                _uiState.update {
+                    it.copy(errorMessage = e.message ?: "Failed to pin message.")
+                }
+            }
+        }
+    }
+
+    fun unpinMessage(messageId: Long? = _uiState.value.pinnedMessage?.messageId) {
+        val targetId = messageId?.takeIf { it > 0L } ?: return
+        _uiState.update { it.copy(actionMenuMessage = null) }
+        viewModelScope.launch {
+            try {
+                telegramClient.unpinChatMessage(chatId, targetId)
+                    .onSuccess {
+                        _uiState.update { state ->
+                            state.copy(
+                                pinnedMessage = if (state.pinnedMessage?.messageId == targetId) {
+                                    null
+                                } else {
+                                    state.pinnedMessage
+                                },
+                                statusMessage = "Message unpinned",
+                            )
+                        }
+                        refresh()
+                    }
+                    .onFailure { error ->
+                        _uiState.update {
+                            it.copy(errorMessage = error.message ?: "Failed to unpin message.")
+                        }
+                    }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                _uiState.update {
+                    it.copy(errorMessage = e.message ?: "Failed to unpin message.")
+                }
+            }
+        }
+    }
+
+    fun sendScheduledMessage(sendDateEpochSec: Int) {
+        val current = _uiState.value
+        if (current.kind == TelegramChatKind.CHANNEL || current.isSending || current.editingMessage != null) {
+            return
+        }
+        val text = current.draft.trim()
+        if (text.isEmpty()) return
+        val replyToId = current.replyingTo?.id
+        _uiState.update { it.copy(isSending = true, errorMessage = null) }
+        viewModelScope.launch {
+            try {
+                val result = telegramClient.sendScheduledTextMessage(
+                    chatId = chatId,
+                    text = text,
+                    sendDateEpochSec = sendDateEpochSec,
+                    replyToMessageId = replyToId,
+                )
+                if (result.isSuccess) {
+                    mentionSearchJob?.cancel()
+                    inlineQueryJob?.cancel()
+                    clearSavedDraft()
+                    val formattedTime = formatScheduledTimeLabel(sendDateEpochSec)
+                    _uiState.update {
+                        it.copy(
+                            draft = "",
+                            replyingTo = null,
+                            mentionSuggestions = emptyList(),
+                            showQuickBotChips = false,
+                            quickBotSuggestions = emptyList(),
+                            activeInlineBotUsername = null,
+                            inlineResults = emptyList(),
+                            isLoadingInlineResults = false,
+                            isSending = false,
+                            errorMessage = null,
+                            statusMessage = "Message scheduled for $formattedTime",
+                        )
+                    }
+                } else {
+                    _uiState.update {
+                        it.copy(
+                            isSending = false,
+                            errorMessage = result.exceptionOrNull()?.message ?: "Failed to schedule message.",
+                        )
+                    }
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                _uiState.update {
+                    it.copy(
+                        isSending = false,
+                        errorMessage = e.message ?: "Failed to schedule message.",
+                    )
+                }
+            }
+        }
+    }
+
     fun dismissError() {
         _uiState.update { it.copy(errorMessage = null) }
     }
@@ -2528,3 +2755,30 @@ private fun TelegramStickerPackSummary.withDownloadedPaths(
         this
     }
 }
+
+private fun recomputeSearchMatches(
+    messages: List<TelegramChatMessage>,
+    isSearchOpen: Boolean,
+    query: String,
+    previousMatchId: Long?,
+): Pair<List<Long>, Int> {
+    if (!isSearchOpen || query.isBlank()) {
+        return emptyList<Long>() to -1
+    }
+    val matches = ChatSearchMatcher.findMatchingMessageIds(
+        messages = messages.map { it.id to it.text },
+        query = query,
+    )
+    if (matches.isEmpty()) return emptyList<Long>() to -1
+    val preservedIdx = previousMatchId?.let { matches.indexOf(it) }?.takeIf { it >= 0 } ?: 0
+    return matches to preservedIdx
+}
+
+private val ScheduledTimeFormatter: DateTimeFormatter =
+    DateTimeFormatter.ofPattern("MMM d, h:mm a", Locale.getDefault())
+
+private fun formatScheduledTimeLabel(sendDateEpochSec: Int): String =
+    ScheduledTimeFormatter
+        .withZone(ZoneId.systemDefault())
+        .format(Instant.ofEpochSecond(sendDateEpochSec.toLong()))
+

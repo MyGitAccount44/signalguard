@@ -61,6 +61,7 @@ import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.KeyboardArrowUp
 import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.KeyboardArrowDown
 import androidx.compose.material.icons.rounded.PlayArrow
@@ -133,6 +134,7 @@ import com.tgspamshield.domain.messaging.TelegramInlineKeyboardButton
 import com.tgspamshield.domain.messaging.TelegramMediaInfo
 import com.tgspamshield.domain.messaging.TelegramMediaKind
 import com.tgspamshield.domain.messaging.TelegramMessageReactor
+import com.tgspamshield.domain.messaging.TelegramPinnedMessage
 import com.tgspamshield.domain.messaging.TelegramReactionCount
 import com.tgspamshield.domain.messaging.TelegramReplyKeyboard
 import com.tgspamshield.domain.messaging.TelegramStickerFormat
@@ -153,6 +155,7 @@ import com.tgspamshield.ui.common.CompactMessageTextWithMeta
 import com.tgspamshield.ui.common.ConversationAvatar
 import com.tgspamshield.ui.common.FloatingChatTopBar
 import com.tgspamshield.ui.common.FloatingComposerBar
+import com.tgspamshield.ui.common.InChatSearchBar
 import com.tgspamshield.ui.common.InlineVideoPlayerView
 import com.tgspamshield.ui.common.LinkifiedMessageText
 import com.tgspamshield.ui.common.LoopingGifVideoView
@@ -177,6 +180,8 @@ import kotlinx.coroutines.withContext
 import java.io.File
 import java.time.Instant
 import java.time.ZoneId
+import java.time.ZonedDateTime
+import java.time.format.DateTimeFormatter
 import java.util.Locale
 
 private val QUICK_REACTION_EMOJIS = TelegramClient.DEFAULT_TELEGRAM_REACTIONS
@@ -369,6 +374,14 @@ fun TelegramChatRoute(
         onLoadStickerPacks = viewModel::loadStickerPacks,
         onSelectStickerPack = viewModel::loadStickerSet,
         onSendSticker = viewModel::sendSticker,
+        onOpenSearch = viewModel::openSearch,
+        onCloseSearch = viewModel::closeSearch,
+        onSearchQueryChange = viewModel::onSearchQueryChange,
+        onSearchPrevMatch = viewModel::prevSearchMatch,
+        onSearchNextMatch = viewModel::nextSearchMatch,
+        onPinMessage = viewModel::pinMessage,
+        onUnpinMessage = viewModel::unpinMessage,
+        onSendScheduledMessage = viewModel::sendScheduledMessage,
         snackbarHostState = snackbarHostState,
         modifier = modifier,
     )
@@ -426,6 +439,14 @@ fun TelegramChatContent(
     onLoadStickerPacks: () -> Unit = {},
     onSelectStickerPack: (Long) -> Unit = {},
     onSendSticker: (TelegramStickerItem) -> Unit = {},
+    onOpenSearch: () -> Unit = {},
+    onCloseSearch: () -> Unit = {},
+    onSearchQueryChange: (String) -> Unit = {},
+    onSearchPrevMatch: () -> Unit = {},
+    onSearchNextMatch: () -> Unit = {},
+    onPinMessage: (Long) -> Unit = {},
+    onUnpinMessage: (Long) -> Unit = {},
+    onSendScheduledMessage: (Int) -> Unit = {},
     snackbarHostState: SnackbarHostState = remember { SnackbarHostState() },
     modifier: Modifier = Modifier,
 ) {
@@ -465,9 +486,11 @@ fun TelegramChatContent(
     }
     var activeVideoLightbox by remember(uiState.chatId) { mutableStateOf<String?>(null) }
     var showEmojiPicker by remember(uiState.chatId) { mutableStateOf(false) }
+    var showScheduleDialog by remember(uiState.chatId) { mutableStateOf(false) }
 
     val hasActiveOverlayOrMode = uiState.showForwardPickerForIds.isNotEmpty() ||
         uiState.pendingDeleteMessageIds.isNotEmpty() ||
+        showScheduleDialog ||
         activeVideoLightbox != null ||
         uiState.lightboxVideoPath != null ||
         uiState.lightboxPhotoPath != null ||
@@ -476,12 +499,14 @@ fun TelegramChatContent(
         isMultiSelectMode ||
         showEmojiPicker ||
         uiState.editingMessage != null ||
-        uiState.replyingTo != null
+        uiState.replyingTo != null ||
+        uiState.isSearchOpen
 
     BackHandler(enabled = hasActiveOverlayOrMode) {
         when {
             uiState.showForwardPickerForIds.isNotEmpty() -> onDismissForwardPicker()
             uiState.pendingDeleteMessageIds.isNotEmpty() -> onDismissDeleteDialog()
+            showScheduleDialog -> showScheduleDialog = false
             activeVideoLightbox != null || uiState.lightboxVideoPath != null -> {
                 activeVideoLightbox = null
                 onCloseVideoLightbox()
@@ -493,6 +518,7 @@ fun TelegramChatContent(
             showEmojiPicker -> showEmojiPicker = false
             uiState.editingMessage != null -> onCancelEdit()
             uiState.replyingTo != null -> onCancelReply()
+            uiState.isSearchOpen -> onCloseSearch()
         }
     }
 
@@ -578,6 +604,20 @@ fun TelegramChatContent(
         if (highlightedMessageId != null) {
             delay(1500L)
             highlightedMessageId = null
+        }
+    }
+
+    val activeSearchMatchId = uiState.searchMatchIds.getOrNull(uiState.activeSearchMatchIndex)
+    LaunchedEffect(uiState.isSearchOpen, activeSearchMatchId, uiState.searchJumpNonce) {
+        if (uiState.isSearchOpen && activeSearchMatchId != null) {
+            val targetIndex = computeTelegramMessageLazyIndex(
+                messages = currentUiState.messages,
+                targetMessageId = activeSearchMatchId,
+            )
+            if (targetIndex != null) {
+                listState.animateScrollToItem(targetIndex)
+                highlightedMessageId = activeSearchMatchId
+            }
         }
     }
 
@@ -716,10 +756,13 @@ fun TelegramChatContent(
 
     val actionMenuMessage = uiState.actionMenuMessage
     if (actionMenuMessage != null) {
+        val isActionMessagePinned = actionMenuMessage.isPinned ||
+            uiState.pinnedMessage?.messageId == actionMenuMessage.id
         MessageActionDialog(
             message = actionMenuMessage,
             quickReactionEmojis = uiState.availableReactions.ifEmpty { QUICK_REACTION_EMOJIS },
             allowReply = uiState.kind != TelegramChatKind.CHANNEL,
+            isPinned = isActionMessagePinned,
             onToggleReaction = onToggleReaction,
             onReply = onStartReply,
             onCopy = { msg ->
@@ -728,10 +771,27 @@ fun TelegramChatContent(
             },
             onForward = { msg -> onRequestForward(listOf(msg.id)) },
             onEdit = onStartEdit,
+            onTogglePin = { msg ->
+                if (isActionMessagePinned) {
+                    onUnpinMessage(msg.id)
+                } else {
+                    onPinMessage(msg.id)
+                }
+            },
             onDelete = { msg -> onRequestDelete(listOf(msg.id)) },
             onSelect = { msg -> onEnterSelectionMode(msg.id) },
             onInspectReactions = { msg -> onInspectMessageReactions(msg.id, null) },
             onDismiss = onCloseMessageActions,
+        )
+    }
+
+    if (showScheduleDialog) {
+        ScheduleMessageDialog(
+            onConfirm = { sendDateEpochSec ->
+                showScheduleDialog = false
+                onSendScheduledMessage(sendDateEpochSec)
+            },
+            onDismiss = { showScheduleDialog = false },
         )
     }
 
@@ -871,7 +931,11 @@ fun TelegramChatContent(
         },
     ) { innerPadding ->
         val statusBarTopPadding = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
-        val topListPadding = if (isMultiSelectMode) 12.dp else statusBarTopPadding + 76.dp
+        val topListPadding = if (isMultiSelectMode) {
+            12.dp
+        } else {
+            statusBarTopPadding + if (uiState.pinnedMessage != null) 128.dp else 76.dp
+        }
         val density = LocalDensity.current
         var bottomOverlayHeightPx by remember { mutableIntStateOf(0) }
         val bottomOverlayHeightDp = with(density) {
@@ -1105,55 +1169,97 @@ fun TelegramChatContent(
                         .fillMaxWidth(),
                 ) {
                     if (!isMultiSelectMode) {
-                        val showOnlineSubtitle =
-                            !uiState.isBot && uiState.kind == TelegramChatKind.PRIVATE && uiState.isPeerOnline
-                        val subtitle = when {
-                            uiState.isBot -> "bot"
-                            showOnlineSubtitle -> "Online"
-                            uiState.kind == TelegramChatKind.BASIC_GROUP ||
-                                uiState.kind == TelegramChatKind.SUPERGROUP -> {
-                                if (uiState.memberCount != null) {
-                                    formatGroupMemberCount(uiState.memberCount)
-                                } else {
-                                    uiState.chatSubtitle
-                                }
-                            }
-                            else -> uiState.chatSubtitle
-                        }
-                        FloatingChatTopBar(
-                            title = headerTitle,
-                            subtitle = subtitle,
-                            subtitleColor = if (showOnlineSubtitle) {
-                                Color(0xFF22C55E)
-                            } else {
-                                MaterialTheme.colorScheme.onSurfaceVariant
-                            },
-                            avatarLocalPath = uiState.chatAvatarLocalPath,
-                            avatarTestTag = "chat_topbar_avatar",
-                            showOnlineIndicator = uiState.isPeerOnline && !uiState.isBot,
-                            onBack = onBack,
-                            backButtonTestTag = "btn_tg_chat_back",
-                            barTestTag = "floating_chat_top_bar",
-                            trailingAction = { pillColor, borderColor ->
-                                Surface(
-                                    onClick = onOpenInTelegram,
-                                    shape = CircleShape,
-                                    color = pillColor,
-                                    contentColor = MaterialTheme.colorScheme.onSurface,
-                                    border = BorderStroke(0.5.dp, borderColor),
-                                    modifier = Modifier
-                                        .size(42.dp)
-                                        .testTag("btn_open_in_telegram"),
-                                ) {
-                                    Box(contentAlignment = Alignment.Center) {
-                                        Icon(
-                                            imageVector = Icons.AutoMirrored.Filled.ExitToApp,
-                                            contentDescription = "Open in Telegram",
-                                        )
+                        if (uiState.isSearchOpen) {
+                            InChatSearchBar(
+                                query = uiState.searchQuery,
+                                onQueryChange = onSearchQueryChange,
+                                activeMatchIndex = uiState.activeSearchMatchIndex,
+                                totalMatches = uiState.searchMatchIds.size,
+                                onPrevMatch = onSearchPrevMatch,
+                                onNextMatch = onSearchNextMatch,
+                                onClose = onCloseSearch,
+                            )
+                        } else {
+                            val showOnlineSubtitle =
+                                !uiState.isBot && uiState.kind == TelegramChatKind.PRIVATE && uiState.isPeerOnline
+                            val subtitle = when {
+                                uiState.isBot -> "bot"
+                                showOnlineSubtitle -> "Online"
+                                uiState.kind == TelegramChatKind.BASIC_GROUP ||
+                                    uiState.kind == TelegramChatKind.SUPERGROUP -> {
+                                    if (uiState.memberCount != null) {
+                                        formatGroupMemberCount(uiState.memberCount)
+                                    } else {
+                                        uiState.chatSubtitle
                                     }
                                 }
-                            },
-                        )
+                                else -> uiState.chatSubtitle
+                            }
+                            FloatingChatTopBar(
+                                title = headerTitle,
+                                subtitle = subtitle,
+                                subtitleColor = if (showOnlineSubtitle) {
+                                    Color(0xFF22C55E)
+                                } else {
+                                    MaterialTheme.colorScheme.onSurfaceVariant
+                                },
+                                avatarLocalPath = uiState.chatAvatarLocalPath,
+                                avatarTestTag = "chat_topbar_avatar",
+                                showOnlineIndicator = uiState.isPeerOnline && !uiState.isBot,
+                                onBack = onBack,
+                                backButtonTestTag = "btn_tg_chat_back",
+                                barTestTag = "floating_chat_top_bar",
+                                trailingAction = { pillColor, borderColor ->
+                                    Row(
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                    ) {
+                                        Surface(
+                                            onClick = onOpenSearch,
+                                            shape = CircleShape,
+                                            color = pillColor,
+                                            contentColor = MaterialTheme.colorScheme.onSurface,
+                                            border = BorderStroke(0.5.dp, borderColor),
+                                            modifier = Modifier
+                                                .size(42.dp)
+                                                .testTag("btn_tg_chat_search"),
+                                        ) {
+                                            Box(contentAlignment = Alignment.Center) {
+                                                Icon(
+                                                    imageVector = Icons.Default.Search,
+                                                    contentDescription = "Search in chat",
+                                                )
+                                            }
+                                        }
+                                        Surface(
+                                            onClick = onOpenInTelegram,
+                                            shape = CircleShape,
+                                            color = pillColor,
+                                            contentColor = MaterialTheme.colorScheme.onSurface,
+                                            border = BorderStroke(0.5.dp, borderColor),
+                                            modifier = Modifier
+                                                .size(42.dp)
+                                                .testTag("btn_open_in_telegram"),
+                                        ) {
+                                            Box(contentAlignment = Alignment.Center) {
+                                                Icon(
+                                                    imageVector = Icons.AutoMirrored.Filled.ExitToApp,
+                                                    contentDescription = "Open in Telegram",
+                                                )
+                                            }
+                                        }
+                                    }
+                                },
+                            )
+                        }
+                        val pinnedMessage = uiState.pinnedMessage
+                        if (pinnedMessage != null) {
+                            PinnedMessageBanner(
+                                pinnedMessage = pinnedMessage,
+                                onJumpToMessage = { onJumpToMessage(pinnedMessage.messageId) },
+                                onUnpin = { onUnpinMessage(pinnedMessage.messageId) },
+                            )
+                        }
                     }
 
                     if (uiState.errorMessage != null) {
@@ -1545,6 +1651,11 @@ fun TelegramChatContent(
                         isEditing = editingMessage != null,
                         isEmojiPickerOpen = showEmojiPicker,
                         onToggleEmojiPicker = { showEmojiPicker = !showEmojiPicker },
+                        onLongClickSend = if (editingMessage == null && uiState.draft.isNotBlank() && !uiState.isSending) {
+                            { showScheduleDialog = true }
+                        } else {
+                            null
+                        },
                         leadingAction = if (editingMessage == null) {
                             {
                                 var showAttachMenu by remember { mutableStateOf(false) }
@@ -3030,11 +3141,13 @@ private fun MessageActionDialog(
     message: TelegramChatMessage,
     quickReactionEmojis: List<String>,
     allowReply: Boolean,
+    isPinned: Boolean = false,
     onToggleReaction: (TelegramChatMessage, String) -> Unit,
     onReply: (TelegramChatMessage) -> Unit,
     onCopy: (TelegramChatMessage) -> Unit,
     onForward: (TelegramChatMessage) -> Unit,
     onEdit: (TelegramChatMessage) -> Unit,
+    onTogglePin: (TelegramChatMessage) -> Unit = {},
     onDelete: (TelegramChatMessage) -> Unit,
     onSelect: (TelegramChatMessage) -> Unit,
     onInspectReactions: (TelegramChatMessage) -> Unit = {},
@@ -3240,6 +3353,13 @@ private fun MessageActionDialog(
                             label = "Edit",
                             onClick = { onEdit(message) },
                             testTag = "btn_edit_message",
+                        )
+                    }
+                    if (allowReply && !message.isPending) {
+                        MessageActionMenuItem(
+                            label = if (isPinned) "Unpin" else "Pin",
+                            onClick = { onTogglePin(message) },
+                            testTag = "action_pin_message",
                         )
                     }
                     if (message.reactions.isNotEmpty()) {
@@ -4413,4 +4533,242 @@ private val ReplyKeyboardGridIcon: ImageVector by lazy {
             close()
         }
     }.build()
+}
+
+@Composable
+private fun PinnedMessageBanner(
+    pinnedMessage: TelegramPinnedMessage,
+    onJumpToMessage: () -> Unit,
+    onUnpin: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    Surface(
+        onClick = onJumpToMessage,
+        shape = RoundedCornerShape(18.dp),
+        color = MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.88f),
+        border = BorderStroke(
+            width = 0.75.dp,
+            color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f),
+        ),
+        shadowElevation = 4.dp,
+        modifier = modifier
+            .fillMaxWidth()
+            .padding(horizontal = 12.dp, vertical = 2.dp)
+            .testTag("pinned_message_banner"),
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(start = 12.dp, end = 6.dp, top = 6.dp, bottom = 6.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            Box(
+                modifier = Modifier
+                    .width(3.dp)
+                    .height(28.dp)
+                    .clip(RoundedCornerShape(2.dp))
+                    .background(MaterialTheme.colorScheme.primary),
+            )
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = "Pinned Message",
+                    style = MaterialTheme.typography.labelMedium,
+                    fontWeight = FontWeight.SemiBold,
+                    color = MaterialTheme.colorScheme.primary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                Text(
+                    text = pinnedMessage.snippet.ifBlank { "Message" },
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+            IconButton(
+                onClick = onUnpin,
+                modifier = Modifier
+                    .size(32.dp)
+                    .testTag("btn_unpin_message"),
+            ) {
+                Icon(
+                    imageVector = Icons.Default.Close,
+                    contentDescription = "Unpin message",
+                    modifier = Modifier.size(18.dp),
+                )
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun ScheduleMessageDialog(
+    onConfirm: (Int) -> Unit,
+    onDismiss: () -> Unit,
+) {
+    val zoneId = remember { ZoneId.systemDefault() }
+    var targetDateTime by remember {
+        mutableStateOf(
+            ZonedDateTime.now(zoneId).plusMinutes(30).withSecond(0).withNano(0),
+        )
+    }
+    val formatter = remember {
+        DateTimeFormatter.ofPattern("EEE, MMM d · h:mm a", Locale.getDefault())
+    }
+    val minAllowed = ZonedDateTime.now(zoneId).plusMinutes(1).withSecond(0).withNano(0)
+    fun updateTarget(candidate: ZonedDateTime) {
+        targetDateTime = if (candidate.isBefore(minAllowed)) minAllowed else candidate
+    }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        modifier = Modifier.testTag("schedule_message_dialog"),
+        title = { Text("Schedule Message") },
+        text = {
+            Column(
+                modifier = Modifier.fillMaxWidth(),
+                verticalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                Surface(
+                    shape = RoundedCornerShape(12.dp),
+                    color = MaterialTheme.colorScheme.surfaceContainerHighest,
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Text(
+                        text = formatter.format(targetDateTime),
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.SemiBold,
+                        color = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier
+                            .padding(horizontal = 12.dp, vertical = 10.dp)
+                            .testTag("text_schedule_target_time"),
+                    )
+                }
+
+                FlowRow(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    FilterChip(
+                        selected = false,
+                        onClick = {
+                            targetDateTime = ZonedDateTime.now(zoneId)
+                                .plusMinutes(30)
+                                .withSecond(0)
+                                .withNano(0)
+                        },
+                        label = { Text("In 30 min") },
+                        modifier = Modifier.testTag("schedule_preset_30m"),
+                    )
+                    FilterChip(
+                        selected = false,
+                        onClick = {
+                            targetDateTime = ZonedDateTime.now(zoneId)
+                                .plusHours(1)
+                                .withSecond(0)
+                                .withNano(0)
+                        },
+                        label = { Text("In 1 hour") },
+                        modifier = Modifier.testTag("schedule_preset_1h"),
+                    )
+                    FilterChip(
+                        selected = false,
+                        onClick = {
+                            targetDateTime = ZonedDateTime.now(zoneId)
+                                .plusDays(1)
+                                .withHour(9)
+                                .withMinute(0)
+                                .withSecond(0)
+                                .withNano(0)
+                        },
+                        label = { Text("Tomorrow 9:00 AM") },
+                        modifier = Modifier.testTag("schedule_preset_tomorrow"),
+                    )
+                }
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(
+                        text = "Hour",
+                        style = MaterialTheme.typography.labelLarge,
+                    )
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        TextButton(
+                            onClick = { updateTarget(targetDateTime.minusHours(1)) },
+                            modifier = Modifier.testTag("btn_schedule_hour_minus"),
+                        ) {
+                            Text("-1h")
+                        }
+                        Text(
+                            text = String.format(Locale.getDefault(), "%02d", targetDateTime.hour),
+                            style = MaterialTheme.typography.bodyLarge,
+                            fontWeight = FontWeight.Medium,
+                        )
+                        TextButton(
+                            onClick = { updateTarget(targetDateTime.plusHours(1)) },
+                            modifier = Modifier.testTag("btn_schedule_hour_plus"),
+                        ) {
+                            Text("+1h")
+                        }
+                    }
+                }
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(
+                        text = "Minute",
+                        style = MaterialTheme.typography.labelLarge,
+                    )
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        TextButton(
+                            onClick = { updateTarget(targetDateTime.minusMinutes(5)) },
+                            modifier = Modifier.testTag("btn_schedule_minute_minus"),
+                        ) {
+                            Text("-5m")
+                        }
+                        Text(
+                            text = String.format(Locale.getDefault(), "%02d", targetDateTime.minute),
+                            style = MaterialTheme.typography.bodyLarge,
+                            fontWeight = FontWeight.Medium,
+                        )
+                        TextButton(
+                            onClick = { updateTarget(targetDateTime.plusMinutes(5)) },
+                            modifier = Modifier.testTag("btn_schedule_minute_plus"),
+                        ) {
+                            Text("+5m")
+                        }
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            Button(
+                onClick = { onConfirm(targetDateTime.toEpochSecond().toInt()) },
+                modifier = Modifier.testTag("btn_confirm_schedule"),
+            ) {
+                Text("Schedule")
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) {
+                Text("Cancel")
+            }
+        },
+    )
 }
