@@ -1,5 +1,6 @@
 package com.tgspamshield.data.telegram
 
+import com.tgspamshield.domain.messaging.TelegramActiveChatAction
 import com.tgspamshield.domain.messaging.TelegramCallbackAnswer
 import com.tgspamshield.domain.messaging.TelegramChatKind
 import com.tgspamshield.domain.messaging.TelegramChatMessage
@@ -10,6 +11,7 @@ import com.tgspamshield.domain.messaging.TelegramReactionUpdate
 import com.tgspamshield.domain.messaging.TelegramScheduledMessage
 import com.tgspamshield.domain.messaging.TelegramStickerItem
 import com.tgspamshield.domain.messaging.TelegramStickerPackSummary
+import com.tgspamshield.domain.messaging.TelegramUserPresence
 import com.tgspamshield.domain.model.IncomingEvent
 import com.tgspamshield.domain.model.TelegramInlineResult
 import com.tgspamshield.domain.model.TelegramMentionSuggestion
@@ -31,6 +33,8 @@ class NoOpTelegramClient : TelegramClient {
     override val chatReadOutboxUpdates: Flow<Pair<Long, Long>> = emptyFlow()
     override val reactionUpdates: Flow<TelegramReactionUpdate> = emptyFlow()
     override val onlineUserIds: StateFlow<Set<Long>> = MutableStateFlow(emptySet())
+    override val userPresences: StateFlow<Map<Long, TelegramUserPresence>> = MutableStateFlow(emptyMap())
+    override val activeChatActions: StateFlow<Map<Long, TelegramActiveChatAction>> = MutableStateFlow(emptyMap())
     override val cachedChats: StateFlow<List<TelegramChatSummary>> = MutableStateFlow(emptyList())
 
     override suspend fun initialize() {}
@@ -149,6 +153,8 @@ class NoOpTelegramClient : TelegramClient {
     override suspend fun openChat(chatId: Long) {}
 
     override suspend fun closeChat(chatId: Long) {}
+
+    override suspend fun sendTypingAction(chatId: Long) {}
 
     override suspend fun viewMessages(chatId: Long, messageIds: List<Long>) {}
 

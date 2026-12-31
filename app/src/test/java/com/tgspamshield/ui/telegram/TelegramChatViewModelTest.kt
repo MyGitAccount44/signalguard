@@ -2,6 +2,7 @@ package com.tgspamshield.ui.telegram
 
 import com.tgspamshield.SharedMediaItem
 import com.tgspamshield.domain.messaging.TelegramCallbackAnswer
+import com.tgspamshield.domain.messaging.TelegramChatActionType
 import com.tgspamshield.domain.messaging.TelegramChatKind
 import com.tgspamshield.domain.messaging.TelegramChatMessage
 import com.tgspamshield.domain.messaging.TelegramChatSummary
@@ -13,11 +14,13 @@ import com.tgspamshield.domain.messaging.TelegramScheduledMessage
 import com.tgspamshield.domain.messaging.TelegramStickerFormat
 import com.tgspamshield.domain.messaging.TelegramStickerItem
 import com.tgspamshield.domain.messaging.TelegramStickerPackSummary
+import com.tgspamshield.domain.messaging.TelegramUserPresence
 import com.tgspamshield.domain.model.UserProfile
 import com.tgspamshield.domain.model.UserType
 import com.tgspamshield.domain.repository.DraftRepository
 import com.tgspamshield.domain.repository.InMemoryDraftRepository
 import com.tgspamshield.fakes.FakeTelegramClient
+import java.time.ZoneOffset
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -985,6 +988,145 @@ class TelegramChatViewModelTest {
         assertFalse(viewModel.uiState.value.isMuted)
         assertEquals("Notifications unmuted", viewModel.uiState.value.statusMessage)
         assertEquals(listOf(chatId to true, chatId to false), fakeClient.chatMutedCalls)
+    }
+
+    @Test
+    fun headerSubtitlePrioritizesTypingActionOverPresenceBotAndMemberCount() = runTest {
+        val nowMs = 1_713_000_000_000L
+        val nowSec = nowMs / 1000L
+        val chatId = 801L
+        val peerUserId = 801L
+        val fakeClient = FakeTelegramClient().apply {
+            setUserPresence(peerUserId, TelegramUserPresence.Offline((nowSec - 300L).toInt()))
+        }
+        val viewModel = TelegramChatViewModel(
+            telegramClient = fakeClient,
+            chatId = chatId,
+            title = "Remy",
+            kind = TelegramChatKind.PRIVATE,
+            peerUserId = peerUserId,
+            nowEpochMs = { nowMs },
+            zoneId = ZoneOffset.UTC,
+        )
+        advanceUntilIdle()
+
+        // Offline DM peer -> last seen 5m ago
+        assertEquals("last seen 5m ago", viewModel.uiState.value.chatSubtitle)
+        assertFalse(viewModel.uiState.value.isPeerOnline)
+
+        // Peer comes online -> Online
+        fakeClient.setUserPresence(peerUserId, TelegramUserPresence.Online)
+        advanceUntilIdle()
+        assertEquals("Online", viewModel.uiState.value.chatSubtitle)
+        assertTrue(viewModel.uiState.value.isPeerOnline)
+
+        // Typing action overrides Online
+        fakeClient.setActiveChatAction(
+            chatId = chatId,
+            senderUserId = peerUserId,
+            senderName = "Remy",
+            action = TelegramChatActionType.TYPING,
+        )
+        advanceUntilIdle()
+        assertEquals("typing…", viewModel.uiState.value.chatSubtitle)
+
+        // Clearing action restores Online
+        fakeClient.clearActiveChatAction(chatId)
+        advanceUntilIdle()
+        assertEquals("Online", viewModel.uiState.value.chatSubtitle)
+
+        // Bot chat shows "bot" when idle, and "typing…" when bot is typing
+        val botChatId = 802L
+        fakeClient.users[botChatId] = UserProfile(
+            id = botChatId,
+            firstName = "HelperBot",
+            type = UserType.BOT,
+        )
+        val botViewModel = TelegramChatViewModel(
+            telegramClient = fakeClient,
+            chatId = botChatId,
+            title = "HelperBot",
+            kind = TelegramChatKind.PRIVATE,
+            peerUserId = botChatId,
+            nowEpochMs = { nowMs },
+            zoneId = ZoneOffset.UTC,
+        )
+        advanceUntilIdle()
+        assertEquals("bot", botViewModel.uiState.value.chatSubtitle)
+
+        botViewModel.let {
+            fakeClient.setActiveChatAction(botChatId, botChatId, "HelperBot", TelegramChatActionType.TYPING)
+            advanceUntilIdle()
+            assertEquals("typing…", it.uiState.value.chatSubtitle)
+            fakeClient.clearActiveChatAction(botChatId)
+            advanceUntilIdle()
+            assertEquals("bot", it.uiState.value.chatSubtitle)
+        }
+
+        // Group chat shows sender name in typing action, then reverts to member count
+        val groupChatId = -100803L
+        fakeClient.chats += TelegramChatSummary(
+            chatId = groupChatId,
+            title = "Devs",
+            kind = TelegramChatKind.BASIC_GROUP,
+            memberCount = 4,
+        )
+        val groupViewModel = TelegramChatViewModel(
+            telegramClient = fakeClient,
+            chatId = groupChatId,
+            title = "Devs",
+            kind = TelegramChatKind.BASIC_GROUP,
+            peerUserId = null,
+            nowEpochMs = { nowMs },
+            zoneId = ZoneOffset.UTC,
+        )
+        advanceUntilIdle()
+        assertEquals("4 members", groupViewModel.uiState.value.chatSubtitle)
+        fakeClient.setActiveChatAction(groupChatId, 10L, "Remy", TelegramChatActionType.RECORDING_VOICE)
+        advanceUntilIdle()
+        assertEquals("Remy is recording voice…", groupViewModel.uiState.value.chatSubtitle)
+        fakeClient.clearActiveChatAction(groupChatId)
+        advanceUntilIdle()
+        assertEquals("4 members", groupViewModel.uiState.value.chatSubtitle)
+    }
+
+    @Test
+    fun onDraftTextChangedThrottlesSendTypingActionEveryFourSeconds() = runTest {
+        var currentMs = 10_000L
+        val chatId = 810L
+        val fakeClient = FakeTelegramClient()
+        val viewModel = TelegramChatViewModel(
+            telegramClient = fakeClient,
+            chatId = chatId,
+            title = "Alice",
+            kind = TelegramChatKind.PRIVATE,
+            peerUserId = chatId,
+            nowEpochMs = { currentMs },
+        )
+        advanceUntilIdle()
+
+        // Blank text does not send typing
+        viewModel.onDraftTextChanged("   ")
+        advanceUntilIdle()
+        assertTrue(fakeClient.sentTypingActions.isEmpty())
+
+        // First non-blank keystroke sends typing
+        viewModel.onDraftTextChanged("H")
+        advanceUntilIdle()
+        assertEquals(listOf(chatId), fakeClient.sentTypingActions)
+
+        // Rapid keystrokes within 4s are throttled
+        currentMs += 2_000L
+        viewModel.onDraftTextChanged("He")
+        viewModel.onDraftTextChanged("Hel")
+        advanceUntilIdle()
+        assertEquals(listOf(chatId), fakeClient.sentTypingActions)
+
+        // After >= 4s, next non-blank keystroke sends typing again
+        currentMs += 2_000L
+        viewModel.onDraftTextChanged("Hello")
+        advanceUntilIdle()
+        assertEquals(listOf(chatId, chatId), fakeClient.sentTypingActions)
     }
 }
 

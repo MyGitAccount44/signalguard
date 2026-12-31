@@ -70,6 +70,7 @@ import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.KeyboardArrowUp
+import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.Notifications
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Search
@@ -157,6 +158,8 @@ import com.tgspamshield.domain.messaging.TelegramReplyKeyboard
 import com.tgspamshield.domain.messaging.TelegramScheduledMessage
 import com.tgspamshield.domain.messaging.TelegramStickerFormat
 import com.tgspamshield.domain.messaging.TelegramStickerItem
+import com.tgspamshield.domain.messaging.TelegramUserPresence
+import com.tgspamshield.domain.messaging.UserPresenceFormatter
 import com.tgspamshield.domain.messaging.VoiceWaveformCodec
 import com.tgspamshield.domain.messaging.extractReplyThumbnail
 import com.tgspamshield.domain.messaging.formatGroupMemberCount
@@ -609,6 +612,7 @@ fun TelegramChatContent(
     var showScheduleDialog by remember(uiState.chatId) { mutableStateOf(false) }
     var showScheduledMessagesSheet by remember(uiState.chatId) { mutableStateOf(false) }
     var pendingPinMessageId by remember(uiState.chatId) { mutableStateOf<Long?>(null) }
+    var showTopBarOverflowMenu by remember(uiState.chatId) { mutableStateOf(false) }
 
     LaunchedEffect(uiState.scheduledMessages.isEmpty()) {
         if (uiState.scheduledMessages.isEmpty()) {
@@ -1350,29 +1354,41 @@ fun TelegramChatContent(
                                 onClose = onCloseSearch,
                             )
                         } else {
-                            val showOnlineSubtitle =
-                                !uiState.isBot && uiState.kind == TelegramChatKind.PRIVATE && uiState.isPeerOnline
+                            val isGroupChat = uiState.kind == TelegramChatKind.BASIC_GROUP ||
+                                uiState.kind == TelegramChatKind.SUPERGROUP
+                            val activeActionSubtitle = uiState.activeChatAction?.let { action ->
+                                UserPresenceFormatter.formatChatActionSubtitle(action, isGroup = isGroupChat)
+                            }
+                            val showOnlineSubtitle = activeActionSubtitle == null &&
+                                !uiState.isBot &&
+                                uiState.kind == TelegramChatKind.PRIVATE &&
+                                (uiState.peerPresence is TelegramUserPresence.Online || uiState.isPeerOnline)
                             val subtitle = when {
+                                activeActionSubtitle != null -> activeActionSubtitle
                                 uiState.isBot -> "bot"
                                 showOnlineSubtitle -> "Online"
-                                uiState.kind == TelegramChatKind.BASIC_GROUP ||
-                                    uiState.kind == TelegramChatKind.SUPERGROUP -> {
-                                    if (uiState.memberCount != null) {
-                                        formatGroupMemberCount(uiState.memberCount)
-                                    } else {
-                                        uiState.chatSubtitle
-                                    }
+                                isGroupChat -> if (uiState.memberCount != null) {
+                                    formatGroupMemberCount(uiState.memberCount)
+                                } else {
+                                    uiState.chatSubtitle
                                 }
-                                else -> uiState.chatSubtitle
+                                else -> uiState.chatSubtitle ?: uiState.peerPresence?.let { presence ->
+                                    UserPresenceFormatter.formatPresenceSubtitle(
+                                        presence = presence,
+                                        nowEpochSec = System.currentTimeMillis() / 1000L,
+                                    )
+                                }
+                            }
+                            val subtitleColor = when {
+                                activeActionSubtitle != null -> MaterialTheme.colorScheme.primary
+                                showOnlineSubtitle -> Color(0xFF22C55E)
+                                else -> MaterialTheme.colorScheme.onSurfaceVariant
                             }
                             FloatingChatTopBar(
                                 title = headerTitle,
                                 subtitle = subtitle,
-                                subtitleColor = if (showOnlineSubtitle) {
-                                    Color(0xFF22C55E)
-                                } else {
-                                    MaterialTheme.colorScheme.onSurfaceVariant
-                                },
+                                subtitleColor = subtitleColor,
+                                subtitleTestTag = "text_chat_subtitle",
                                 avatarLocalPath = uiState.chatAvatarLocalPath,
                                 avatarTestTag = "chat_topbar_avatar",
                                 showOnlineIndicator = uiState.isPeerOnline && !uiState.isBot,
@@ -1380,72 +1396,83 @@ fun TelegramChatContent(
                                 backButtonTestTag = "btn_tg_chat_back",
                                 barTestTag = "floating_chat_top_bar",
                                 trailingAction = { pillColor, borderColor ->
-                                    Row(
-                                        horizontalArrangement = Arrangement.spacedBy(6.dp),
-                                        verticalAlignment = Alignment.CenterVertically,
-                                    ) {
+                                    Box {
                                         Surface(
-                                            onClick = onOpenSearch,
+                                            onClick = { showTopBarOverflowMenu = true },
                                             shape = CircleShape,
                                             color = pillColor,
                                             contentColor = MaterialTheme.colorScheme.onSurface,
                                             border = BorderStroke(0.5.dp, borderColor),
                                             modifier = Modifier
-                                                .size(40.dp)
-                                                .testTag("btn_tg_chat_search"),
+                                                .size(42.dp)
+                                                .testTag("btn_tg_chat_more"),
                                         ) {
                                             Box(contentAlignment = Alignment.Center) {
                                                 Icon(
-                                                    imageVector = Icons.Default.Search,
-                                                    contentDescription = "Search in chat",
+                                                    imageVector = Icons.Default.MoreVert,
+                                                    contentDescription = "Chat options",
                                                 )
                                             }
                                         }
-                                        Surface(
-                                            onClick = onToggleMute,
-                                            shape = CircleShape,
-                                            color = pillColor,
-                                            contentColor = if (uiState.isMuted) {
-                                                MaterialTheme.colorScheme.primary
-                                            } else {
-                                                MaterialTheme.colorScheme.onSurface
-                                            },
-                                            border = BorderStroke(0.5.dp, borderColor),
-                                            modifier = Modifier
-                                                .size(40.dp)
-                                                .testTag("btn_tg_toggle_mute"),
+                                        DropdownMenu(
+                                            expanded = showTopBarOverflowMenu,
+                                            onDismissRequest = { showTopBarOverflowMenu = false },
+                                            modifier = Modifier.testTag("menu_tg_chat_overflow"),
                                         ) {
-                                            Box(contentAlignment = Alignment.Center) {
-                                                Icon(
-                                                    imageVector = if (uiState.isMuted) {
-                                                        MutedBellIcon
-                                                    } else {
-                                                        Icons.Default.Notifications
-                                                    },
-                                                    contentDescription = if (uiState.isMuted) {
-                                                        "Unmute notifications"
-                                                    } else {
-                                                        "Mute notifications"
-                                                    },
-                                                )
-                                            }
-                                        }
-                                        Surface(
-                                            onClick = onOpenInTelegram,
-                                            shape = CircleShape,
-                                            color = pillColor,
-                                            contentColor = MaterialTheme.colorScheme.onSurface,
-                                            border = BorderStroke(0.5.dp, borderColor),
-                                            modifier = Modifier
-                                                .size(40.dp)
-                                                .testTag("btn_open_in_telegram"),
-                                        ) {
-                                            Box(contentAlignment = Alignment.Center) {
-                                                Icon(
-                                                    imageVector = Icons.AutoMirrored.Filled.ExitToApp,
-                                                    contentDescription = "Open in Telegram",
-                                                )
-                                            }
+                                            DropdownMenuItem(
+                                                text = { Text("Search") },
+                                                leadingIcon = {
+                                                    Icon(
+                                                        imageVector = Icons.Default.Search,
+                                                        contentDescription = null,
+                                                    )
+                                                },
+                                                onClick = {
+                                                    showTopBarOverflowMenu = false
+                                                    onOpenSearch()
+                                                },
+                                                modifier = Modifier.testTag("menu_tg_chat_search"),
+                                            )
+                                            DropdownMenuItem(
+                                                text = {
+                                                    Text(
+                                                        text = if (uiState.isMuted) {
+                                                            "Unmute notifications"
+                                                        } else {
+                                                            "Mute notifications"
+                                                        },
+                                                    )
+                                                },
+                                                leadingIcon = {
+                                                    Icon(
+                                                        imageVector = if (uiState.isMuted) {
+                                                            Icons.Default.Notifications
+                                                        } else {
+                                                            MutedBellIcon
+                                                        },
+                                                        contentDescription = null,
+                                                    )
+                                                },
+                                                onClick = {
+                                                    showTopBarOverflowMenu = false
+                                                    onToggleMute()
+                                                },
+                                                modifier = Modifier.testTag("menu_tg_toggle_mute"),
+                                            )
+                                            DropdownMenuItem(
+                                                text = { Text("Open in Telegram") },
+                                                leadingIcon = {
+                                                    Icon(
+                                                        imageVector = Icons.AutoMirrored.Filled.ExitToApp,
+                                                        contentDescription = null,
+                                                    )
+                                                },
+                                                onClick = {
+                                                    showTopBarOverflowMenu = false
+                                                    onOpenInTelegram()
+                                                },
+                                                modifier = Modifier.testTag("menu_tg_open_telegram"),
+                                            )
                                         }
                                     }
                                 },
